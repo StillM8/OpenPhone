@@ -65,12 +65,12 @@ def until(test, seconds=15):
 
 
 def windows():
-    return sh("dumpsys window windows")
+    return sh("dumpsys window windows; dumpsys window displays | grep mCurrentFocus")
 
 
 def ours():
-    """Overlay windows of the app: the bubble, panels and the cursor."""
-    return len(re.findall(r"Window #\d+ Window\{[^}]*\}", "\n".join(b for b in re.split(r"(?=  Window #\d+)", windows()) if f"package={PKG}" in b and "ty=ACCESSIBILITY_OVERLAY" in b)))
+    """How many windows the app draws over others: the bubble or a panel, and the cursor."""
+    return len(set(re.findall(rf"Window #\d+ Window\{{(\w+) u0 {re.escape(PKG)}\}}", windows())))
 
 
 def prefs(**extra):
@@ -83,9 +83,12 @@ def prefs(**extra):
     adb("push", "prefs.xml", "/data/local/tmp/prefs.xml", check=True)
     sh(f"run-as {PKG} mkdir -p shared_prefs")
     sh(f"cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
+    # Opening the app once is what a person does too; Android won't start the service of an app that was never opened.
+    sh(f"am start -W -n {PKG}/.MainActivity")
     service(True)
-    until(lambda: PKG in sh("dumpsys accessibility | grep -i 'Bound services'"), 20)
-    time.sleep(2)
+    bound = until(lambda: "AgentService" in sh("dumpsys activity services " + PKG), 30)
+    print("service running:", bound, flush=True)
+    time.sleep(3)
 
 
 def service(on):

@@ -56,7 +56,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
-    override fun onInterrupt() = stop()
+    override fun onInterrupt() { if (::overlay.isInitialized) stop() }
 
     /** The accessibility shortcut, such as holding both volume keys. */
     private val button = object : AccessibilityButtonController.AccessibilityButtonCallback() {
@@ -97,7 +97,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (running === this) running = null
         run++
         cancelRequest()
-        overlay.removeAll()
+        // Android can end the service before it was ever connected.
+        if (::overlay.isInitialized) overlay.removeAll()
         worker.shutdownNow()
         shots.shutdown()
         super.onDestroy()
