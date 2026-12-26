@@ -662,11 +662,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (byLabel && element == null) {
             // Looking through the rest of a list needs no model: first the way it was going, then the other way.
             val pkg = now.pkg
-            // An inbox or a feed has no end, and by then the model knows better.
-            val enough = System.currentTimeMillis() + 7000
+            // An inbox or a feed has no end, and by then the model knows better. On its side the phone shows little at a time.
+            val most = resources.displayMetrics.let { if (it.widthPixels > it.heightPixels) 12_000 else 6000 }
+            main.post { if (id == run) overlay.showStatus("Looking for \"${(action as Action.Tap).label}\"") }
             for (down in if (lastSwipe == "down") listOf(false, true) else listOf(true, false)) {
                 var scrolls = 0
-                while (element == null && scrolls++ < 12 && id == run && now.pkg == pkg && System.currentTimeMillis() < enough) {
+                val enough = System.currentTimeMillis() + most
+                while (element == null && scrolls++ < 20 && id == run && now.pkg == pkg && System.currentTimeMillis() < enough) {
                     val lists = now.lists()
                     val b = (lists.firstOrNull() ?: break).bounds
                     val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * if (down) 0.7f else 0.35f) }
