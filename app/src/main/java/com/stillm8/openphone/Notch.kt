@@ -17,7 +17,11 @@ object Notch {
         /** Without buttons it only has to hold the camera. */
         fun of(style: NotchStyle, density: Float): Shape {
             val less = if (style.buttons || style == NotchStyle.HIDDEN) 0 else minOf(((SIDE - 7) * density).toInt(), width / 2 - (9 * density).toInt()).coerceAtLeast(0)
-            return Shape(left + less, top, width - 2 * less, height + if (less > 0) (4 * density).toInt() else 0)
+            val held = Shape(left + less, top, width - 2 * less, height + if (less > 0) (4 * density).toInt() else 0)
+            if (style != NotchStyle.CIRCLE) return held
+            // As wide as it is high, down where the lens is, and just clear of the edge.
+            val size = minOf(held.width, held.height - (2 * density).toInt())
+            return Shape(held.center - size / 2, held.top + held.height - size, size, size)
         }
     }
 

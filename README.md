@@ -60,7 +60,7 @@ Try things like:
   <img src="docs/images/notch.png" alt="OpenPhone beside the camera hole: resting, working and showing an answer" width="100%">
 </p>
 
-**Made to fit your notch.** OpenPhone can rest around the camera, with or without the bubble, and open below the clock and icons while it works. Choose from five styles, then drag the shape until it fits your camera.
+**Made to fit your notch.** OpenPhone can rest around the camera, with or without the bubble, and open below the clock and icons while it works. Choose from six styles, then drag the shape until it fits your camera.
 
 OpenPhone can also remember things you tell it to.
 

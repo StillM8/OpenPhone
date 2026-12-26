@@ -24,6 +24,7 @@ import android.text.InputType
 import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -149,9 +150,13 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top, see [side]. */
     private fun notch(): Notch.Shape? =
-        if (!config.notch || sideways) null else context.resources.displayMetrics.density.let { Notch.place(context).shape(config.fitting, it).of(config.notchStyle, it) }
+        if (!config.notch || sideways) null else context.resources.displayMetrics.density.let { Notch.place(context).shape(config.fitting, it).of(if (config.notchStyle == NotchStyle.CIRCLE) NotchStyle.RING else config.notchStyle, it) }
 
-    /** The same shape while the phone lies on its side. The camera is at the left or right then. */
+    /** What rests there. Only the circle is smaller than what panels grow out of. */
+    private fun rest(n: Notch.Shape): Notch.Shape =
+        if (config.notchStyle != NotchStyle.CIRCLE) n else context.resources.displayMetrics.density.let { Notch.place(context).shape(config.fitting, it).of(NotchStyle.CIRCLE, it) }
+
+    /** Where that would be while the phone lies on its side, for panels to open beside the camera. Nothing rests there, as that is where videos and games are. */
     private fun side(): Notch.Side? =
         if (!config.notch || !sideways) null else Notch.side(context, config.fitting, config.notchStyle, context.resources.displayMetrics.density)
 
@@ -345,36 +350,12 @@ class Overlay(private val context: Context, private val host: Host) {
             else ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
         view.background = look(n)
         val back = lastSize.first > n.width
-        show(view, anchored().apply { width = n.width; height = n.height })
+        show(view, anchored().apply { width = n.width; height = n.height; y = n.top })
         lastSize = n.width to n.height
         val wait = if (back) 170L else 0L
         // The buttons come out from behind the camera; the other styles spread out from it.
         if (style.buttons) { slide(logo, side.toFloat(), 0f, wait); slide(mic, -side.toFloat(), 0f, wait) }
         else { view.pivotX = n.width / 2f; view.scaleX = 0.4f; view.animate().scaleX(1f).setStartDelay(wait).setDuration(300).setInterpolator(ui.ease).start() }
-        movable(view, anchor = true, onHold = talk) { showControls() }
-        movable(logo, anchor = true, onHold = talk) { showControls() }
-        mic.setOnClickListener { talk() }
-    }
-
-    /** The same while the phone lies on its side: one button above the camera, one below. It fades, as that is where videos and games are. */
-    private fun showSide(s: Notch.Side) {
-        val style = config.notchStyle
-        clear(); lastSize = 0 to 0
-        if (style == NotchStyle.HIDDEN) return
-        val size = dp(Notch.SIDE)
-        fun end(res: Int, name: String, big: Int) = ImageView(context).apply {
-            setImageResource(res); contentDescription = name
-            val p = (size - dp(big)) / 2; setPadding(p, p, p, p)
-            layoutParams = LinearLayout.LayoutParams(size, size)
-        }
-        val talk = { host.onOpen(); showListening(false) }
-        val logo = end(R.drawable.logo, HOLD, 19)
-        val mic = end(R.drawable.ic_mic, "Talk", 17)
-        val view = if (!style.buttons) View(context).apply { contentDescription = HOLD }
-            else ui.column(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) }, mic).apply { gravity = Gravity.CENTER_HORIZONTAL }
-        view.background = Turned(NotchLook(style, context.resources.displayMetrics.density, s.inset == 0), s.right)
-        show(view, params(s.out, Gravity.TOP or if (s.right) Gravity.RIGHT else Gravity.LEFT, false).apply { overStatusBar(); x = s.inset; y = s.y; height = s.height })
-        view.animate().alpha(0.4f).setStartDelay(2500).setDuration(600).start()
         movable(view, anchor = true, onHold = talk) { showControls() }
         movable(logo, anchor = true, onHold = talk) { showControls() }
         mic.setOnClickListener { talk() }
@@ -501,11 +482,12 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Follows the finger while the user fits the shape: changes the one that is there, which is smoother than a new one. */
     fun refit() {
-        val n = notch(); val view = panel
+        val view = panel
+        val n = notch()?.let(::rest)
         if (!idle || n == null || view == null) return refresh()
         view.background = look(n)
         lastSize = n.width to n.height
-        move(view, anchored().apply { width = n.width; height = n.height })
+        move(view, anchored().apply { width = n.width; height = n.height; y = n.top })
     }
 
     /** Opens and closes once, to see what working around the notch looks like. */
@@ -581,14 +563,13 @@ class Overlay(private val context: Context, private val host: Host) {
         popCursor()
         val n = notch()
         val rollUp = if (n != null) release() else ({})
-        val s = side()
         parts = emptyList()
-        if (n != null) showIsland(n) else if (s != null) showSide(s) else clear()
+        if (n != null) showIsland(rest(n)) else { clear(); lastSize = 0 to 0 }
         rollUp()
         idle = true
         if (config.hideBubble) return
         val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
-        if (put(view, atEdge().apply { width = dp(44); height = dp(44); if (s != null && s.right == config.anchorRight) x = s.out + dp(6) })) bubble = view
+        if (put(view, atEdge().apply { width = dp(44); height = dp(44) })) bubble = view
         movable(view, anchor = true, floats = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
     }
 
@@ -658,7 +639,8 @@ class Overlay(private val context: Context, private val host: Host) {
             setPadding(dp(8), 0, dp(4), 0)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_GO
-            setOnEditorActionListener { v, _, _ -> send(v.text.toString(), add); true }
+            // A real Enter key reports twice, going down and coming up.
+            setOnEditorActionListener { v, _, key -> if (key == null || key.action == KeyEvent.ACTION_DOWN && key.repeatCount == 0) send(v.text.toString(), add); true }
             layoutParams = ui.lp(0, dp(44), 1f)
         }
         val talk = ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(add) }

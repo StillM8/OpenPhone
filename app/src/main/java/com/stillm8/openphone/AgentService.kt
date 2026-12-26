@@ -773,7 +773,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
                         Thread.sleep(onMain { overlay.cursorTo(b.exactCenterX(), from) })
                         if (id != run) return Next.END
                         flick(b.centerX(), from.toInt(), !down, b.height() * 0.8f, true)
+                        val old = now
                         now = settle()
+                        // Never further than a page, or something could be passed unseen.
+                        val far = now.moved(old)
+                        if (far != null && far > b.height() / 4) more = Flick.learn(more, far.toFloat(), pushed, resources.displayMetrics.density)
+                        else if (far == null && now.pkg == pkg) more = minOf(3.0, more * 1.4)
                     }
                     // Some pages don't follow a finger there. The list's own way works on those.
                     if (now.outline() == before) { if (!list.node.performAction(way)) break; rest(300); now = settle(); if (now.outline() == before) break }
@@ -1048,13 +1053,18 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
     }
 
+    /** How much further pages roll here than on plain Android, and the speed of the last push. Xiaomi's roll almost twice as far. */
+    private var more = if (XIAOMI) 1.8 else 1.0
+    private var pushed = 0.0
+
     /** Pushes the page at [x],[y] so that it rolls about [far] pixels, and waits until it has come to rest. */
     private fun flick(x: Int, y: Int, down: Boolean, far: Float, guide: Boolean): Boolean {
         val density = resources.displayMetrics.density
-        val speed = Flick.speed(far, density)
+        val speed = Flick.speed(far, density, more)
+        pushed = speed
         val push = (speed * Flick.DOWN / 1000).toInt()
         val ok = gesture(x, y, x, (if (down) y + push else y - push).coerceIn(1, resources.displayMetrics.heightPixels - 1), Flick.DOWN, guide)
-        if (ok) rest(Flick.time(speed, density))
+        if (ok) rest((Flick.time(speed, density) * more).toLong())
         return ok
     }
 

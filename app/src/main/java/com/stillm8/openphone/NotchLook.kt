@@ -16,7 +16,7 @@ import android.view.View
 
 /** What rests around the camera while nothing is going on. */
 enum class NotchStyle(val title: String, val buttons: Boolean = false) {
-    BUTTONS("Buttons", true), SKY("Sky", true), RING("Ring"), LINE("Line"), HIDDEN("Hidden")
+    BUTTONS("Buttons", true), SKY("Sky", true), RING("Ring"), CIRCLE("Circle"), LINE("Line"), HIDDEN("Hidden")
 }
 
 /** Draws a style, without its buttons. [d] is pixels per dp, and [hangs] is true when it touches the top of the screen. */
@@ -34,8 +34,10 @@ class NotchLook(private val style: NotchStyle, private val d: Float, private val
                 if (style == NotchStyle.SKY) paint.shader = LinearGradient(b.left, 0f, b.right, b.bottom, Tone.INDIGO, Tone.SKY, Shader.TileMode.CLAMP)
                 c.drawPath(path, paint); paint.shader = null
             }
-            NotchStyle.RING -> {
+            NotchStyle.RING, NotchStyle.CIRCLE -> {
                 val line = 2 * d
+                // The circle is whole, right around the lens. The ring reaches up to the edge.
+                val hangs = hangs && style == NotchStyle.RING
                 b.inset(line / 2, line / 2)
                 if (hangs) b.top = -line
                 val low = minOf(b.width(), b.height()) / 2; val top = if (hangs) 0f else low
@@ -60,22 +62,6 @@ class NotchLook(private val style: NotchStyle, private val d: Float, private val
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
-/** Draws [look] turned with the phone, hanging from the left or the [right] edge. */
-class Turned(private val look: Drawable, private val right: Boolean) : Drawable() {
-    override fun draw(c: Canvas) {
-        val b = bounds
-        look.setBounds(0, 0, b.height(), b.width())
-        c.save()
-        if (right) { c.translate(b.right.toFloat(), b.top.toFloat()); c.rotate(90f) } else { c.translate(b.left.toFloat(), b.bottom.toFloat()); c.rotate(-90f) }
-        look.draw(c)
-        c.restore()
-    }
-
-    override fun setAlpha(alpha: Int) = Unit
-    override fun setColorFilter(filter: ColorFilter?) = Unit
-    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
-}
-
 /** A small picture of one style, to choose from. */
 @SuppressLint("ViewConstructor")
 class NotchTile(context: Context, private val style: NotchStyle, private val on: Boolean) : View(context) {
@@ -88,7 +74,10 @@ class NotchTile(context: Context, private val style: NotchStyle, private val on:
         paint.shader = LinearGradient(0f, 0f, 0f, h, Color.rgb(74, 124, 196), Color.rgb(30, 52, 104), Shader.TileMode.CLAMP)
         c.drawRoundRect(0f, 0f, w, h, r, r, paint); paint.shader = null
         val half = (if (style.buttons) 23 else 13) * d; val low = 23 * d
-        NotchLook(style, d * 0.75f, true).apply { setBounds((w / 2 - half).toInt(), 0, (w / 2 + half).toInt(), low.toInt()) }.draw(c)
+        NotchLook(style, d * 0.75f, true).apply {
+            if (style == NotchStyle.CIRCLE) setBounds((w / 2 - 9 * d).toInt(), d.toInt(), (w / 2 + 9 * d).toInt(), (19 * d).toInt())
+            else setBounds((w / 2 - half).toInt(), 0, (w / 2 + half).toInt(), low.toInt())
+        }.draw(c)
         if (style.buttons) {
             paint.color = Color.WHITE
             c.drawCircle(w / 2 - 15 * d, 11 * d, 3 * d, paint); c.drawCircle(w / 2 + 15 * d, 11 * d, 3 * d, paint)

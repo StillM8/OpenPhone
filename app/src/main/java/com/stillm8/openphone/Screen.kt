@@ -15,6 +15,15 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
     /** What the screen is made of, ignoring numbers so running clocks and counters don't look like loading. */
     fun outline(): String = pkg + elements.joinToString("|") { it.kind + it.label.filterNot(Char::isDigit) + it.bounds.centerX() + "," + it.bounds.centerY() }
 
+    /** How many pixels the page moved up or down since [old], going by what is on both. Null when nothing is. */
+    fun moved(old: Screen): Int? {
+        fun once(s: Screen) = s.elements.filter { it.label.isNotBlank() }.groupBy { it.kind + it.label }.filter { it.value.size == 1 }.mapValues { it.value[0].bounds.centerY() }
+        val before = once(old)
+        val by = once(this).mapNotNull { (k, y) -> before[k]?.let { kotlin.math.abs(it - y) } }
+        // Bars and titles stay where they are.
+        return by.filter { it > 0 }.sorted().let { it.getOrNull(it.size / 2) } ?: by.firstOrNull()?.takeIf { by.size > 3 }
+    }
+
     /** Whether [text] can be read anywhere on the screen. */
     fun shows(text: String): Boolean = elements.any { it.label.contains(text.trim(), true) }
 

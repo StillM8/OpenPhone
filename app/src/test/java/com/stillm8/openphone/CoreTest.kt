@@ -15,7 +15,24 @@ import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
 class CoreTest {
+    @Test fun aCircleSitsAroundTheLens() {
+        // The camera hole of a POCO X3 Pro.
+        val c = Notch.Place(Notch.Hole(504, 0, 576, 91), 1080).shape(Notch.Fitting(), 2.75f).of(NotchStyle.CIRCLE, 2.75f)
+        assertEquals(c.width, c.height); assertEquals(540, c.center)
+        assertTrue(c.top > 0 && c.top + c.height in 91..110)
+        // Without a camera it still is a circle on the screen.
+        val none = Notch.Place(Notch.Hole(540, 0, 540, 80), 1080).shape(Notch.Fitting(), 2.75f).of(NotchStyle.CIRCLE, 2.75f)
+        assertEquals(none.width, none.height); assertTrue(none.top >= 0 && none.width > 20)
+    }
+
     @Test fun flicks() {
+        val far = 1600f
+        val v2 = Flick.speed(far, 2.75f, 1.8)
+        assertTrue(v2 < Flick.speed(far, 2.75f))
+        // A phone that rolls 1.8 times as far is found out within a few flicks.
+        var more = 1.0
+        repeat(6) { val v = Flick.speed(far, 2.75f, more); more = Flick.learn(more, (v * Flick.DOWN / 1000 + 1.8 * Flick.roll(v, 2.75f)).toFloat(), v, 2.75f) }
+        assertEquals(1.8, more, 0.05)
         for (far in listOf(400f, 900f, 1600f, 2400f)) {
             val v = Flick.speed(far, 2.75f)
             assertEquals(far.toDouble(), v * Flick.DOWN / 1000 + Flick.roll(v, 2.75f), 2.0)
