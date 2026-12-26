@@ -1,7 +1,9 @@
 package com.stillm8.openphone
 
+import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -12,6 +14,9 @@ import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.provider.AlarmClock
 import android.util.Base64
 import android.util.Log
@@ -20,6 +25,7 @@ import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.widget.Toast
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -44,12 +50,50 @@ class AgentService : AccessibilityService(), Overlay.Host {
         overlay = Overlay(this, this)
         running = this
         overlay.showBubble()
+        accessibilityButtonController.registerAccessibilityButtonCallback(button)
+        applyWays()
         worker.execute { loadApps() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = stop()
+
+    /** The accessibility shortcut, such as holding both volume keys. */
+    private val button = object : AccessibilityButtonController.AccessibilityButtonCallback() {
+        override fun onClicked(controller: AccessibilityButtonController) { if (!locked()) onAssist(null) }
+    }
+
+    private var wake: Wake? = null
+    private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
+
+    /** Puts changed settings for opening OpenPhone into effect. */
+    fun applyWays() {
+        val config = Config(this)
+        overlay.refresh()
+        Ways.notify(this, config)
+        if (config.wake && wake == null && WakeModel.ready(this)) {
+            val power = getSystemService(PowerManager::class.java)
+            val audio = getSystemService(AudioManager::class.java)
+            // Never on a dark or locked phone, during a call, or while the user is already talking to OpenPhone.
+            wake = Wake(this, { power.isInteractive && !locked() && !overlay.hearing && audio.mode == AudioManager.MODE_NORMAL }) {
+                main.post {
+                    getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+                    warmUp(); overlay.assist(Ways.TALK)
+                }
+            }
+        } else if (!config.wake) { wake?.stop(); wake = null }
+    }
+
+    override fun onHide() {
+        Config(this).hideBubble = true
+        applyWays()
+        Toast.makeText(this, "Bubble hidden. Open OpenPhone from the notification, or bring the bubble back in the app.", Toast.LENGTH_LONG).show()
+    }
+
     override fun onDestroy() {
+        wake?.stop(); wake = null
+        runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(button) }
+        Ways.clear(this)
         if (running === this) running = null
         run++
         cancelRequest()
@@ -125,7 +169,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
-    fun onAssist() { main.postDelayed({ warmUp(); overlay.assist() }, 150) }
+    fun onAssist(how: String?) { main.postDelayed({ warmUp(); overlay.assist(how) }, 150) }
     fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
     fun onVoiceText(heard: List<String>, problem: String?) { main.postDelayed({ overlay.voiceText(heard, problem) }, 150) }
 
@@ -133,7 +177,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         overlay.showBubble()
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
-    override fun onControl(action: Action) { worker.execute { runCatching { perform(action, null) } } }
+    override fun onControl(action: Action) { worker.execute { runCatching { perform(action, null, guide = false) } } }
 
     /** Things the user added while the task was running. */
     private val notes = ConcurrentLinkedQueue<String>()
@@ -238,7 +282,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (id != run) return
         paused = false
         remember(current, message)
-        main.post { if (id == run) overlay.showResult(message) }
+        main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message) } }
     }
 
     private fun readScreen(): Screen {
@@ -446,7 +490,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
             var scrolls = 0
             while (element == null && scrolls++ < 8 && id == run) {
                 val list = now.elements.filter { it.node.isScrollable }.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: break
-                if (!onMain { list.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }) break
+                val b = list.bounds
+                val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * 0.7f) }
+                Thread.sleep(there)
+                if (id != run) return Next.END
+                if (!onMain { list.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD).also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * 0.35f, 260) } }) break
                 val pkg = now.pkg
                 now = settle()
                 if (now.pkg != pkg) break
@@ -460,7 +508,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             return Next.ASK_AGAIN
         }
         if (action is Action.Point) {
-            main.post { if (id == run) overlay.point(element!!.bounds, action.caption) }
+            main.post { if (id == run) { overlay.point(element!!.bounds, action.caption); overlay.cursorTo(element.bounds.exactCenterX(), element.bounds.exactCenterY()) } }
             return Next.END
         }
         if (element?.node?.isPassword == true && action !is Action.Tap) {
@@ -476,13 +524,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
             now.elements.filter { it.kind == "text" }.take(3).joinToString(" ") { it.label }, draft != null,
         )
         val asked = level != Policy.Level.GO
+        // The cursor sets off now, so while a question is open it already shows what would be pressed.
+        val arrives = aim(action, element)
         val about = draft?.takeIf { level == Policy.Level.SOON }?.let { "“${it.take(200)}”" } ?: step.reason
         if (asked && !approve(id, "$text\n$about", under, if (level == Policy.Level.SOON) COUNTDOWN else 0)) {
             finish(id, "Stopped. Nothing further was done.")
             return Next.END
         }
+        while (id == run && System.currentTimeMillis() < arrives) Thread.sleep(8)
         // The screen may have changed while the model was thinking or the question was open.
-        if ((asked || seen) && (needsElement || action is Action.Swipe || byPosition)) {
+        if ((asked || seen || arrives > 0 && element?.node?.isClickable != true) && (needsElement || action is Action.Swipe || byPosition)) {
             val fresh = onMain { readScreen() }
             val target = element
             val same = fresh.pkg == now.pkg && (target == null || fresh.elements.any {
@@ -579,31 +630,50 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return answered && yes && id == run
     }
 
-    private fun perform(a: Action, e: Element?): Boolean = when (a) {
+    /** Where a finger starts and ends for a swipe. */
+    private fun swipe(direction: String): IntArray {
+        val w = resources.displayMetrics.widthPixels
+        val h = resources.displayMetrics.heightPixels
+        return when (direction) {
+            "up" -> intArrayOf(w / 2, h * 7 / 10, w / 2, h * 3 / 10)
+            "down" -> intArrayOf(w / 2, h * 3 / 10, w / 2, h * 7 / 10)
+            "left" -> intArrayOf(w * 8 / 10, h / 2, w * 2 / 10, h / 2)
+            else -> intArrayOf(w * 2 / 10, h / 2, w * 8 / 10, h / 2)
+        }
+    }
+
+    /** Sends the cursor to where [a] will happen. Returns the time it gets there, or 0 when it has nowhere to go. */
+    private fun aim(a: Action, e: Element?): Long {
+        val (x, y) = when {
+            a is Action.Swipe -> swipe(a.direction).let { it[0] to it[1] }
+            a is Action.Tap || a is Action.Type -> (e?.bounds?.centerX() ?: (a as? Action.Tap)?.x) to (e?.bounds?.centerY() ?: (a as? Action.Tap)?.y)
+            else -> return 0
+        }
+        if (x == null || y == null) return 0
+        val ms = onMain { overlay.cursorTo(x.toFloat(), y.toFloat()) }
+        return if (ms == 0L) 0 else System.currentTimeMillis() + ms
+    }
+
+    /** [guide] shows the step with the cursor; the control buttons don't need it. */
+    private fun perform(a: Action, e: Element?, guide: Boolean = true): Boolean = when (a) {
         is Action.Tap -> {
             val x = e?.bounds?.centerX() ?: a.x!!
             val y = e?.bounds?.centerY() ?: a.y!!
+            if (guide) main.post { overlay.cursorClick() }
             // Pressing the control itself is quicker than a finger gesture and cannot land on our own panel.
             val clicked = !a.long && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
             clicked || gesture(x, y, x, y, if (a.long) 700 else 60)
         }
         is Action.Type -> onMain {
+            if (guide) overlay.cursorClick()
             val args = Bundle().apply {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, a.text)
             }
             e!!.node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args)
         }
         is Action.Swipe -> {
-            val w = resources.displayMetrics.widthPixels
-            val h = resources.displayMetrics.heightPixels
-            val cx = w / 2
-            val cy = h / 2
-            when (a.direction) {
-                "up" -> gesture(cx, h * 7 / 10, cx, h * 3 / 10, 300)
-                "down" -> gesture(cx, h * 3 / 10, cx, h * 7 / 10, 300)
-                "left" -> gesture(w * 8 / 10, cy, w * 2 / 10, cy, 300)
-                else -> gesture(w * 2 / 10, cy, w * 8 / 10, cy, 300)
-            }
+            val s = swipe(a.direction)
+            gesture(s[0], s[1], s[2], s[3], 300, guide)
         }
         Action.Enter -> onMain { e!!.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
         Action.Wait -> { Thread.sleep(1000); true }
@@ -685,7 +755,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
     }
 
-    private fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long): Boolean {
+    private fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long, guide: Boolean = false): Boolean {
         if (minOf(x1, y1, x2, y2) < 0) return false
         val latch = CountDownLatch(1)
         var ok = false
@@ -698,7 +768,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 override fun onCompleted(d: GestureDescription?) { ok = true; latch.countDown() }
                 override fun onCancelled(d: GestureDescription?) = latch.countDown()
             }, null)
-            if (!sent) latch.countDown()
+            if (!sent) latch.countDown() else if (guide) overlay.cursorDrag(x2.toFloat(), y2.toFloat(), ms)
         }
         latch.await(5, TimeUnit.SECONDS)
         onMain { overlay.setTouchable(true) }

@@ -1,3 +1,6 @@
 <resources>
     <string name="service_description">Lets OpenPhone see the screen and tap, type and scroll for you while a task you started is running. Screen contents are sent only to the AI provider you set up.</string>
+    <string name="bar_description">Type or say a task from your home screen</string>
+    <string name="talk">Talk</string>
+    <string name="type">Type</string>
 </resources>

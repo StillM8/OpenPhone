@@ -15,8 +15,7 @@ taps, types and scrolls until the task is finished. It works with your ChatGPT a
 
 > [!NOTE]
 > This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
-> In 0.8.0, typed tasks and memory were tried briefly on that phone. The new voice recognition and send countdown have only been
-> checked in simulation.
+> In 0.9.0, the cursor, the wake phrase and the new ways to open it have only been checked in simulation so far.
 
 ## What it can do
 
@@ -51,10 +50,31 @@ Try things like:
   </tr>
 </table>
 
-It can also be your phone's default assistant, and remember things you tell it to.
+<p align="center">
+  <img src="docs/images/cursor.png" alt="The blue cursor pointing, tapping and bursting into drops when the task ends" width="100%">
+</p>
+
+**A cursor you can follow.** It glides to what it is about to tap, drags along when it scrolls, and pops when the task is over.
+
+OpenPhone can also remember things you tell it to.
+
+## Ways to open it
+
+Choose any of these under **Ways to open**. The bubble is optional: drag it onto the × to hide it.
+
+| Way | How |
+| --- | --- |
+| **Bubble** | Tap for controls, hold to talk |
+| **Notification** | Talk, Type and Controls, always one swipe away |
+| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Listens on the phone only, while the screen is on and unlocked |
+| **Top panel button** | Next to Wi-Fi and Bluetooth |
+| **Home screen bar** | Type or talk from your home screen |
+| **App icon** | Hold it, then choose Talk or Type |
+| **Default assistant** | Your phone's assistant button or gesture |
+| **Volume keys** | Hold both, once the shortcut is on in Accessibility |
 
 <p align="center">
-  <img src="docs/images/screens.png" alt="Welcome, settings, memory and voice screens" width="100%">
+  <img src="docs/images/screens.png" alt="Settings, ways to open, memory and voice screens" width="100%">
 </p>
 
 <sub>Images are rendered from the app's own screens with example data.</sub>
@@ -101,6 +121,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Screen:** the text on your screen goes to the AI you chose while a task runs. A picture is sent only when the text isn't enough,
   never while a password field is showing, and you can turn pictures off. Either can include private content.
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
+- **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
 - **Sign-in, keys and memory** are encrypted on the phone with the Android Keystore.
 

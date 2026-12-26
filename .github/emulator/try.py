@@ -1,0 +1,161 @@
+"""Installs OpenPhone on an emulator and has it do a short task. A small server plays the AI, so no account is needed."""
+import json, os, re, subprocess, sys, threading, time
+import xml.etree.ElementTree as ET
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+PKG = "com.stillm8.openphone"
+OUT = "out"
+os.makedirs(OUT, exist_ok=True)
+asked, problems = [], []
+
+
+class FakeAI(BaseHTTPRequestHandler):
+    def do_POST(self):
+        prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        text = json.dumps(prompt, ensure_ascii=False)
+        asked.append(text)
+        turn = len(asked)
+        if turn == 1:
+            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "up"}, {"action": "swipe", "direction": "down"},
+                     {"action": "tap", "label": "Display"}]
+        else:
+            steps = [{"action": "done", "summary": "Display settings are open"}]
+        reply = json.dumps({"steps": steps, "left": ""})
+        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": reply}}]}).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, *a):
+        pass
+
+
+def adb(*a, check=False, binary=False):
+    r = subprocess.run(["adb", *a], capture_output=True, timeout=120)
+    if check and r.returncode:
+        raise SystemExit(f"adb {a}: {r.stdout.decode()} {r.stderr.decode()}")
+    return r.stdout if binary else r.stdout.decode(errors="replace")
+
+
+def sh(c):
+    return adb("shell", c)
+
+
+def shot(name):
+    with open(f"{OUT}/{name}.png", "wb") as f:
+        f.write(adb("exec-out", "screencap", "-p", binary=True))
+
+
+def expect(what, ok):
+    print(("ok      " if ok else "FAILED  ") + what, flush=True)
+    if not ok:
+        problems.append(what)
+        shot("failed-" + re.sub(r"\W+", "-", what)[:40])
+
+
+def until(test, seconds=15):
+    end = time.time() + seconds
+    while time.time() < end:
+        if test():
+            return True
+        time.sleep(0.4)
+    return False
+
+
+def windows():
+    return sh("dumpsys window windows")
+
+
+def ours():
+    """Overlay windows of the app: the bubble, panels and the cursor."""
+    return len(re.findall(r"Window #\d+ Window\{[^}]*\}", "\n".join(b for b in re.split(r"(?=  Window #\d+)", windows()) if f"package={PKG}" in b and "ty=ACCESSIBILITY_OVERLAY" in b)))
+
+
+def prefs(**extra):
+    values = {"url": "http://10.0.2.2:8099/v1", "model": "fake", "setupDone": True, "lastVoice": False, **extra}
+    xml = "<map>" + "".join(
+        f'<boolean name="{k}" value="{str(v).lower()}" />' if isinstance(v, bool) else f'<string name="{k}">{v}</string>' for k, v in values.items()) + "</map>"
+    open("prefs.xml", "w").write(xml)
+    service(False)
+    sh(f"am force-stop {PKG}")
+    adb("push", "prefs.xml", "/data/local/tmp/prefs.xml", check=True)
+    sh(f"run-as {PKG} mkdir -p shared_prefs")
+    sh(f"cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
+    service(True)
+    until(lambda: PKG in sh("dumpsys accessibility | grep -i 'Bound services'"), 20)
+    time.sleep(2)
+
+
+def service(on):
+    if on:
+        sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
+    else:
+        sh("settings delete secure enabled_accessibility_services")
+        time.sleep(1)
+
+
+def open_with(how):
+    sh(f"am start -n {PKG}/.VoiceActivity -a {PKG}.OPEN.{how} --es how {how}")
+
+
+threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8099), FakeAI).serve_forever, daemon=True).start()
+adb("install", "-r", "-g", sys.argv[1], check=True)
+sh("input keyevent 82; wm dismiss-keyguard; settings put secure show_ime_with_hard_keyboard 1")
+adb("logcat", "-c")
+
+prefs()
+sh("input keyevent 3")
+expect("the bubble shows", until(lambda: ours() == 1))
+shot("1-bubble")
+
+open_with("type")
+expect("the text box opens", until(lambda: f"mCurrentFocus" in windows() and re.search(rf"mCurrentFocus=Window\{{[^}}]*{PKG}\}}", windows()) is not None))
+sh("input text 'open%sthe%sdisplay%spage'")
+time.sleep(1)
+shot("2-typing")
+rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "25", "/sdcard/task.mp4"])
+time.sleep(1.5)
+sh("input keyevent 66")
+expect("the cursor appears", until(lambda: ours() >= 2, 20))
+expect("the task finishes", until(lambda: len(asked) >= 2, 30))
+time.sleep(0.6)
+shot("3-result")
+expect("Display settings are open", "isplay" in json.dumps(asked[-1]) and "com.android.settings" in asked[-1] if asked else False)
+expect("the cursor is gone afterwards", until(lambda: ours() == 1, 10))
+rec.wait()
+adb("pull", "/sdcard/task.mp4", f"{OUT}/task.mp4")
+
+prefs(hideBubble=True, notification=True)
+sh("input keyevent 3")
+time.sleep(1)
+expect("a hidden bubble stays hidden", ours() == 0)
+expect("the notification shows", until(lambda: f"pkg={PKG}" in sh("dumpsys notification --noredact")))
+sh("cmd statusbar expand-notifications")
+time.sleep(2)
+shot("4-notification")
+sh("cmd statusbar collapse")
+
+sh(f"cmd statusbar add-tile {PKG}/.OpenTile")
+time.sleep(2)
+sh("cmd statusbar expand-settings")
+time.sleep(2)
+shot("5-top-panel")
+sh(f"cmd statusbar click-tile {PKG}/.OpenTile")
+expect("the top panel button opens it", until(lambda: ours() == 1))
+time.sleep(1)
+shot("6-from-top-panel")
+
+sh("cmd statusbar collapse")
+prefs()
+sh(f"am start -n {PKG}/.MainActivity")
+time.sleep(3)
+shot("7-settings")
+
+log = adb("logcat", "-d")
+open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
+expect("nothing crashed", f"Process: {PKG}" not in log)
+if problems:
+    raise SystemExit("Failed: " + "; ".join(problems))
+print("Everything worked")

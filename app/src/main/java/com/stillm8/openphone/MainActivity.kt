@@ -24,7 +24,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -60,7 +60,7 @@ class MainActivity : Activity() {
 
     /** Permissions change outside the app, so show their real state on the way back. */
     override fun onResume() { super.onResume(); if (page != Page.KEY) render() }
-    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) = render()
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() { back()?.let { open(it) } ?: super.onBackPressed() }
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.MORE -> Page.HOME
+        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
     }
@@ -141,6 +141,7 @@ class MainActivity : Activity() {
             Page.PERMISSIONS -> permissions()
             Page.MEMORY -> memory()
             Page.VOICE -> voice()
+            Page.WAYS -> ways()
             Page.KEY -> key()
             Page.MORE -> more()
         }
@@ -228,7 +229,7 @@ class MainActivity : Activity() {
             .apply { isSelected = on }
 
     private fun switchRow(title: String, second: String, on: Boolean, change: (Boolean) -> Unit): View {
-        val t = Toggle(this, on)
+        val t = Toggle(this, on).apply { layoutParams = ui.lp(WRAP, WRAP, left = 12) }
         lateinit var row: View
         row = item(title, second, end = t) { t.on = !t.on; row.stateDescription = if (t.on) "On" else "Off"; change(t.on) }
         row.stateDescription = if (on) "On" else "Off"
@@ -362,7 +363,7 @@ class MainActivity : Activity() {
         val missing = when { !hasAi -> "Choose an AI to start"; !screenOn -> "Turn on See and tap to start"; else -> "" }
         addView(ui.row(
             ui.logo(44),
-            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
+            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
                 .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14) },
         ).apply { setPadding(ui.dp(8), 0, ui.dp(8), 0); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
         addView(ui.column(
@@ -373,8 +374,11 @@ class MainActivity : Activity() {
                 end = chevron()) { open(Page.MEMORY) }, line(),
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
-            item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Open OpenPhone with your phone’s assistant button or gesture",
-                end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
+            item("Ways to open", listOfNotNull(
+                "Bubble".takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey OpenPhone”".takeIf { config.wake },
+                "assistant button".takeIf { isAssistant },
+            ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
+            switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
             switchRow("Send pictures of the screen", "Only when the text on it isn’t enough", config.sendScreenshots) { config.sendScreenshots = it }, line(),
             item("More", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}", end = chevron()) { open(Page.MORE) },
         ).apply { background = ui.surface(); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
@@ -451,6 +455,46 @@ class MainActivity : Activity() {
         choice("Every action", "Slower. You approve each step", config.askEveryTime) { config.askEveryTime = true; render() },
         hint("In banking and payment apps it always asks. It never opens password apps or fills in passwords. You can press Stop at any time."),
     )
+
+    /** Settings that change what is on screen take effect at once. */
+    private fun changed() { AgentService.running?.applyWays() }
+
+    private val notesOn get() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+    private fun askNotes() { if (!notesOn) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
+
+    private fun ways() = sheet("Ways to open",
+        switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
+        switchRow("Notification", "Stays quietly at the top, with Talk, Type and Controls", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
+        switchRow("Say “Hey OpenPhone”", "Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
+            if (it) startWake() else { config.wake = false; changed() }
+        }, line(),
+        item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
+        item("Home screen bar", "Type or talk from your home screen", end = chevron()) { addBar() }, line(),
+        item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
+            end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
+        item("Volume keys", "Hold both for a few seconds. Turn on the OpenPhone shortcut in Accessibility first", end = chevron()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        hint("You can also hold the OpenPhone app icon and choose Talk or Type, or drag one of them onto your home screen."),
+    )
+
+    /** The listening engine comes with the first use, not with the app. */
+    private fun startWake() {
+        fun on() { config.wake = true; if (!micOn) askMic() else askNotes(); changed() }
+        if (WakeModel.ready(this)) return on()
+        background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
+    }
+
+    private fun addTile() {
+        if (Build.VERSION.SDK_INT < 33) return
+        getSystemService(android.app.StatusBarManager::class.java).requestAddTileService(
+            android.content.ComponentName(this, OpenTile::class.java), "OpenPhone", android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_mark), mainExecutor,
+        ) { if (it == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) toast("It is already there") }
+    }
+
+    private fun addBar() {
+        val manager = getSystemService(android.appwidget.AppWidgetManager::class.java)
+        if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(android.content.ComponentName(this, OpenBar::class.java), null, null))
+            toast("Hold an empty spot on your home screen, choose Widgets, then OpenPhone")
+    }
 
     private fun memory() = sheet("Memory").apply {
         val box = getChildAt(0) as LinearLayout

@@ -24,3 +24,13 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+## Wake phrase
+
+The app does not include these. They are downloaded when "Hey OpenPhone" is turned on; only a short connecting file
+(`com/k2fsa/sherpa/onnx/KeywordSpotter.kt`, shortened from sherpa-onnx) is part of the app.
+
+"Hey OpenPhone" is recognised on the phone by [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) with its keyword model
+[icefall-kws-zipformer-zh-en-3M-2025-12-20](https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20),
+both under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The library includes
+[ONNX Runtime](https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under the MIT License.

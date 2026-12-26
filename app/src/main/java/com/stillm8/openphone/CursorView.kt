@@ -1,0 +1,204 @@
+package com.stillm8.openphone
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.content.Context
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.CornerPathEffect
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RadialGradient
+import android.graphics.Shader
+import android.view.View
+import android.view.animation.PathInterpolator
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
+
+/**
+ * Shows where OpenPhone is about to act. It glides between places, presses, drags along with a scroll,
+ * and bursts like a drop when the task is over. It fills the screen but never takes a touch.
+ * It only draws while something moves, so a waiting cursor costs nothing.
+ */
+class CursorView(context: Context) : View(context) {
+    private val d = resources.displayMetrics.density
+    private val ease = PathInterpolator(0.3f, 0f, 0.1f, 1f)
+    private val at = IntArray(2)
+
+    /** The tip, in screen pixels. */
+    var tipX = 0f; private set
+    var tipY = 0f; private set
+
+    private var size = 0f
+    private var lean = 0f
+    private var press = 0f
+    private var ripple = -1f
+    private var burst = -1f
+    private var move: ValueAnimator? = null
+    private var grow: ValueAnimator? = null
+    private var tap: ValueAnimator? = null
+    private var end: ValueAnimator? = null
+
+    private val shape = Path().apply {
+        moveTo(0f, 0f); lineTo(21f, 8.4f); lineTo(11.6f, 12.1f); lineTo(8f, 21.4f); close()
+    }
+    private val round = CornerPathEffect(3.4f)
+    private val fill = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        pathEffect = round
+        shader = LinearGradient(0f, 0f, 16f, 19f, intArrayOf(Tone.ICE, Tone.SKY, Tone.ACCENT), floatArrayOf(0f, 0.38f, 1f), Shader.TileMode.CLAMP)
+    }
+    private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        pathEffect = round; style = Paint.Style.STROKE; strokeWidth = 3.4f; strokeJoin = Paint.Join.ROUND; color = Color.WHITE
+        setShadowLayer(5f, 0f, 2f, Color.argb(110, 4, 16, 44))
+    }
+    private val halo = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        shader = RadialGradient(0f, 0f, 30f, intArrayOf(Color.argb(105, 38, 139, 255), Color.argb(0, 38, 139, 255)), null, Shader.TileMode.CLAMP)
+    }
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+
+    private fun run(ms: Long, curve: android.animation.TimeInterpolator?, step: (Float) -> Unit, done: () -> Unit = {}) =
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = ms; interpolator = curve
+            addUpdateListener { step(it.animatedValue as Float); invalidate() }
+            addListener(object : AnimatorListenerAdapter() {
+                private var stopped = false
+                override fun onAnimationCancel(a: Animator) { stopped = true }
+                override fun onAnimationEnd(a: Animator) { if (!stopped) done() }
+            })
+            start()
+        }
+
+    /** Comes out of [x],[y], which is where OpenPhone itself sits on screen. */
+    fun appear(x: Float, y: Float) {
+        tipX = x; tipY = y
+        grow = run(220, PathInterpolator(0.2f, 1.5f, 0.4f, 1f), { size = it })
+    }
+
+    /** How long a move takes: quick, but slow enough to follow with the eye. */
+    fun glideTime(x: Float, y: Float) = time(hypot(x - tipX, y - tipY) / d)
+
+    fun glide(x: Float, y: Float) {
+        move?.cancel()
+        val fromX = tipX; val fromY = tipY
+        val far = hypot(x - fromX, y - fromY)
+        if (far < d) { tipX = x; tipY = y; invalidate(); return }
+        // A slight curve reads as a hand moving instead of a slide.
+        val bend = minOf(far * 0.12f, 46 * d) * if (x >= fromX) -1 else 1
+        val sideX = -(y - fromY) / far * bend; val sideY = (x - fromX) / far * bend
+        val tilt = ((x - fromX) / (170 * d)).coerceIn(-1f, 1f) * 13
+        move = run(glideTime(x, y), ease, { t ->
+            val arc = sin(t * PI).toFloat()
+            tipX = fromX + (x - fromX) * t + sideX * arc
+            tipY = fromY + (y - fromY) * t + sideY * arc
+            lean = tilt * arc
+        }, { tipX = x; tipY = y; lean = 0f })
+    }
+
+    fun click() {
+        tap?.cancel()
+        tap = run(420, null, { t ->
+            press = if (t < 0.22f) t / 0.22f else maxOf(0f, 1 - (t - 0.22f) / 0.3f)
+            ripple = t
+        }, { press = 0f; ripple = -1f })
+    }
+
+    /** Presses down and drags to [x],[y] at the same pace as the real gesture. */
+    fun drag(x: Float, y: Float, ms: Long) {
+        move?.cancel(); tap?.cancel()
+        val fromX = tipX; val fromY = tipY
+        ripple = -1f; lean = 0f
+        move = run(ms, null, { t ->
+            press = minOf(1f, t * 6)
+            tipX = fromX + (x - fromX) * t; tipY = fromY + (y - fromY) * t
+        }, { tap = run(160, null, { press = 1 - it }, { press = 0f }) })
+    }
+
+    /** Draws in, swells and bursts. Calls [done] when nothing is left to see. */
+    fun pop(done: () -> Unit) {
+        if (end != null) return
+        move?.cancel(); grow?.cancel(); tap?.cancel()
+        press = 0f; ripple = -1f; lean = 0f
+        end = run(620, null, { burst = it }, done)
+    }
+
+    override fun onDetachedFromWindow() {
+        listOf(move, grow, tap, end).forEach { it?.cancel() }
+        super.onDetachedFromWindow()
+    }
+
+    /** For still pictures of a single moment. */
+    fun freeze(x: Float, y: Float, press: Float = 0f, ripple: Float = -1f, burst: Float = -1f) {
+        tipX = x; tipY = y; size = 1f
+        this.press = press; this.ripple = ripple; this.burst = burst
+    }
+
+    override fun onDraw(c: Canvas) {
+        getLocationOnScreen(at)
+        c.save()
+        c.translate(tipX - at[0], tipY - at[1]); c.scale(d, d)
+        if (burst >= 0) drawBurst(c) else {
+            if (ripple >= 0) {
+                val out = 1 - (1 - ripple) * (1 - ripple)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f * (1 - ripple) + 0.5f
+                paint.color = Tone.SKY; paint.alpha = (230 * (1 - ripple)).toInt()
+                c.drawCircle(0f, 0f, 5 + 23 * out, paint)
+                paint.style = Paint.Style.FILL; paint.alpha = (70 * (1 - ripple)).toInt()
+                c.drawCircle(0f, 0f, 5 + 23 * out, paint)
+            }
+            drawArrow(c, size * (1 - 0.2f * press))
+        }
+        c.restore()
+    }
+
+    private fun drawArrow(c: Canvas, scale: Float) {
+        if (scale <= 0) return
+        c.save(); c.scale(scale, scale); c.rotate(lean)
+        c.save(); c.translate(9f, 9f); c.drawCircle(0f, 0f, 30f, halo); c.restore()
+        c.drawPath(shape, edge); c.drawPath(shape, fill)
+        c.restore()
+    }
+
+    private fun drawBurst(c: Canvas) {
+        c.translate(9f, 9f)
+        if (burst < POP) {
+            // Draw in first, then swell. The little pause before the burst is what makes it feel good.
+            val t = burst / POP
+            val s = if (t < 0.45f) 1 - 0.22f * sin(t / 0.45f * PI / 2).toFloat() else 0.78f + 0.6f * ((t - 0.45f) / 0.55f).let { it * it }
+            c.save(); c.scale(s, s); c.rotate(-16 * t); c.translate(-9f, -9f); drawArrow(c, 1f); c.restore()
+            return
+        }
+        val t = (burst - POP) / (1 - POP)
+        val out = 1 - (1 - t) * (1 - t) * (1 - t)
+        val left = 1 - t
+        paint.style = Paint.Style.STROKE
+        paint.color = Color.WHITE; paint.alpha = (200 * left * left).toInt(); paint.strokeWidth = 5f * left * left + 0.3f
+        c.drawCircle(0f, 0f, 9 + 25 * out, paint)
+        paint.color = Tone.SKY; paint.alpha = (255 * left).toInt(); paint.strokeWidth = 3f * left + 0.3f
+        c.drawCircle(0f, 0f, 7 + 25 * out, paint)
+        paint.style = Paint.Style.FILL
+        for (i in 0 until DROPS) {
+            val far = 0.78f + 0.36f * Ridge.hash(i + 3.0).toFloat()
+            val angle = 2 * PI * i / DROPS + Ridge.hash(i + 40.0) * 0.35
+            val r = (10 + 32 * out) * far
+            val size = (if (i % 2 == 0) 3.7f else 2.5f) * (1 - t * t)
+            val x = cos(angle).toFloat() * r; val y = sin(angle).toFloat() * r + 7 * t * t
+            // A pale edge keeps the drops visible on blue and dark pages alike.
+            paint.color = Color.WHITE; paint.alpha = (190 * (1 - t * t)).toInt()
+            c.drawCircle(x, y, size + 0.9f, paint)
+            paint.color = COLORS[i % COLORS.size]; paint.alpha = (255 * (1 - t * t)).toInt()
+            c.drawCircle(x, y, size, paint)
+        }
+    }
+
+    companion object {
+        private const val POP = 0.36f
+        private const val DROPS = 10
+        private val COLORS = intArrayOf(Tone.SKY, Tone.ICE, Tone.ACCENT, Tone.ICE, Tone.INDIGO)
+
+        fun time(dp: Float): Long = (150 + dp * 0.3f).toLong().coerceIn(150, 340)
+    }
+}

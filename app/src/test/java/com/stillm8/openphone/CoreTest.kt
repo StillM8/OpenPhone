@@ -226,4 +226,18 @@ class CoreTest {
         assertEquals("en-PK", Speech.accent(java.util.Locale.UK, "pk"))
         assertEquals("en-GB", Speech.accent(java.util.Locale.UK, ""))
     }
+
+    @Test fun wakeModelIsCompleteBeforeUse() {
+        fun zip(vararg names: String) = java.io.ByteArrayOutputStream().also { o ->
+            java.util.zip.ZipOutputStream(o).use { z -> names.forEach { z.putNextEntry(java.util.zip.ZipEntry(it)); z.write(it.toByteArray()); z.closeEntry() } }
+        }.toByteArray().inputStream()
+        val root = java.nio.file.Files.createTempDirectory("wake").toFile()
+        val folder = java.io.File(root, "wake-1")
+        assertTrue(runCatching { WakeModel.install(zip("encoder.onnx"), folder) }.isFailure)
+        assertFalse(folder.exists())
+        WakeModel.install(zip(*WakeModel.FILES.toTypedArray(), "../evil.txt", "LICENSE.txt"), folder)
+        assertEquals(WakeModel.FILES.toSet(), folder.list()!!.toSet())
+        assertEquals(listOf("wake-1"), root.list()!!.toList())
+        root.deleteRecursively()
+    }
 }

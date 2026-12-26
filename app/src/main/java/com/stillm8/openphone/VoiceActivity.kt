@@ -28,7 +28,7 @@ class VoiceActivity : Activity() {
                 startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 finish()
             }
-            !intent.hasExtra(HELP) -> { answered = true; finish(); agent.onAssist() }
+            !intent.hasExtra(HELP) -> { answered = true; finish(); agent.onAssist(intent.getStringExtra(HOW)) }
             savedInstanceState != null -> Unit
             intent.getStringExtra(HELP) == ASK && !micOn() -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             else -> phoneVoice()
@@ -71,6 +71,8 @@ class VoiceActivity : Activity() {
     }
 
     companion object {
+        /** How to open: one of the names in [Ways]. */
+        const val HOW = "how"
         const val HELP = "help"
         const val ASK = "ask"
         const val PHONE = "phone"

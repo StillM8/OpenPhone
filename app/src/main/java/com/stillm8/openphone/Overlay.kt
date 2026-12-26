@@ -1,6 +1,7 @@
 package com.stillm8.openphone
 
 import android.Manifest
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.Intent
@@ -51,6 +52,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onPause(paused: Boolean)
         fun onAdd(text: String, others: List<String> = emptyList())
         fun appNames(): List<String>
+        /** The user dropped the bubble on the ×. */
+        fun onHide()
     }
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -124,15 +127,97 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun clear() {
         recognizer?.destroy(); recognizer = null
+        hearing = false; idle = false
+        hideBin()
         mark?.let { wm.removeView(it) }; mark = null
         panel?.let { wm.removeView(it) }; panel = null
     }
 
-    fun removeAll() { cancelApproval(); clear() }
+    fun removeAll() {
+        cancelApproval(); clear()
+        cursor?.let { runCatching { wm.removeView(it) } }; cursor = null
+    }
+
+    // ---- the cursor
+
+    private var cursor: CursorView? = null
+
+    private fun wholeScreen() = params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP or Gravity.LEFT, false).apply {
+        height = WindowManager.LayoutParams.MATCH_PARENT
+        flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+
+    /** Sends the cursor to a place and returns how many milliseconds it needs to get there. */
+    fun cursorTo(x: Float, y: Float): Long {
+        if (!config.showCursor) return 0
+        val view = cursor ?: CursorView(context).also { new ->
+            // It comes out of OpenPhone itself, or from the bottom of the screen when nothing is showing.
+            val at = IntArray(2)
+            panel?.takeIf { it.isLaidOut }?.getLocationOnScreen(at) ?: run { at[0] = screenW / 2; at[1] = screenH }
+            wm.addView(new, wholeScreen())
+            cursor = new
+            new.appear(at[0] + (panel?.height ?: 0) / 2f, at[1] + (panel?.height ?: 0) / 2f)
+        }
+        val ms = view.glideTime(x, y)
+        view.glide(x, y)
+        return if (ValueAnimator.areAnimatorsEnabled()) ms else 0
+    }
+
+    fun cursorClick() { cursor?.click() }
+    fun cursorDrag(x: Float, y: Float, ms: Long) { cursor?.drag(x, y, ms) }
+
+    /** The task is over: the cursor bursts and is gone. */
+    fun popCursor() {
+        val view = cursor ?: return
+        cursor = null
+        view.pop { view.post { runCatching { wm.removeView(view) } } }
+    }
+
+    // ---- hiding the bubble
+
+    private var bin: View? = null
+
+    private fun showBin() {
+        if (bin != null) return
+        val view = ui.column(
+            ui.icon(R.drawable.ic_close, 22), ui.text("Hide", 12, Tone.TEXT2, lines = 1).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) },
+        ).apply { gravity = Gravity.CENTER; background = ui.surface(36); alpha = 0f; scaleX = 0.7f; scaleY = 0.7f }
+        bin = view
+        wm.addView(view, params(dp(72), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply {
+            height = dp(72); y = dp(36); flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+        })
+        view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(ui.ease).start()
+    }
+
+    private fun overBin(x: Float, y: Float): Boolean {
+        val view = bin?.takeIf { it.isLaidOut } ?: return false
+        val at = IntArray(2).also { view.getLocationOnScreen(it) }
+        val over = hypot(x - at[0] - view.width / 2, y - at[1] - view.height / 2) < dp(64)
+        if (over != view.isActivated) {
+            view.isActivated = over
+            view.background = if (over) ui.glow(36) else ui.surface(36)
+            view.performHapticFeedback(android.view.HapticFeedbackConstants.CLOCK_TICK)
+        }
+        return over
+    }
+
+    private fun hideBin() { bin?.let { wm.removeView(it) }; bin = null }
+
+    /** True while nothing is going on, whether or not the bubble shows. */
+    private var idle = false
+
+    /** True while the user is talking or about to, so nobody else may hold the microphone. */
+    @Volatile var hearing = false
+        private set
+
+    /** Applies a changed bubble setting right away, unless something is on screen. */
+    fun refresh() { if (idle) showBubble() }
 
     /** Lets [handle] drag the current window. A press without movement is a tap; a long one is a hold. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun movable(handle: View, anchor: Boolean, onHold: (() -> Unit)? = null, onTap: (() -> Unit)? = null) {
+    private fun movable(handle: View, anchor: Boolean, onHold: (() -> Unit)? = null, onHide: (() -> Unit)? = null, onTap: (() -> Unit)? = null) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f; var downY = 0f; var fromX = 0; var fromY = 0
         var moved = false; var held = false
@@ -151,6 +236,7 @@ class Overlay(private val context: Context, private val host: Host) {
                     val dy = (e.rawY - downY).toInt()
                     if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold) }
                     if (moved) {
+                        if (onHide != null) { showBin(); overBin(e.rawX, e.rawY) }
                         p.x = fromX + if (p.gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.RIGHT) -dx else dx
                         p.y = (fromY + if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM) -dy else dy)
                             .coerceIn(0, maxOf(0, screenH - view.height))
@@ -159,7 +245,10 @@ class Overlay(private val context: Context, private val host: Host) {
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(hold)
-                    if (!moved) onTap?.invoke()
+                    val hide = moved && onHide != null && overBin(e.rawX, e.rawY)
+                    hideBin()
+                    if (hide) onHide!!()
+                    else if (!moved) onTap?.invoke()
                     else if (anchor) {
                         config.anchorRight = e.rawX > screenW / 2
                         config.anchorY = (p.y.toFloat() / screenH).coerceIn(0f, 0.85f)
@@ -168,7 +257,7 @@ class Overlay(private val context: Context, private val host: Host) {
                         wm.updateViewLayout(view, p)
                     }
                 }
-                MotionEvent.ACTION_CANCEL -> v.removeCallbacks(hold)
+                MotionEvent.ACTION_CANCEL -> { v.removeCallbacks(hold); hideBin() }
             }
             true
         }
@@ -179,11 +268,14 @@ class Overlay(private val context: Context, private val host: Host) {
     /** Tap for controls, hold to talk, drag to move. */
     fun showBubble() {
         adding = false
+        popCursor()
+        if (config.hideBubble) { clear(); idle = true; return }
         val bubble = ui.logo(44).apply {
-            alpha = 0.94f; contentDescription = "OpenPhone. Tap for controls, hold to talk"
+            alpha = 0.94f; contentDescription = "OpenPhone. Tap for controls, hold to talk, drag down to hide"
         }
         show(bubble, anchored().apply { width = dp(44); height = dp(44) })
-        movable(bubble, anchor = true, onHold = { host.onOpen(); showListening(false) }) { showControls() }
+        idle = true
+        movable(bubble, anchor = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
     }
 
     private fun showControls() {
@@ -289,10 +381,15 @@ class Overlay(private val context: Context, private val host: Host) {
     private var voiceAdd = false
 
     /** The assistant button or gesture. While a task runs it adds to that task. */
-    fun assist() {
+    fun assist(how: String? = null) {
         if (answer != null || adding || recognizer != null) return
         val add = panel?.tag is TextView
-        if (config.lastVoice) showListening(add) else showType(add)
+        when (how) {
+            Ways.TALK -> showListening(add)
+            Ways.TYPE -> showType(add)
+            Ways.CONTROLS -> if (!add) showControls()
+            else -> if (config.lastVoice) showListening(add) else showType(add)
+        }
     }
 
     fun voiceReady() = showListening(voiceAdd)
@@ -312,6 +409,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) }))
         }
         show(view, anchored())
+        hearing = true
         movable(heard, anchor = true)
         return Triple(view, heard, wave)
     }
@@ -468,18 +566,14 @@ class Overlay(private val context: Context, private val host: Host) {
                 ring(12f, 1f, Color.argb(50, 124, 196, 255)); ring(7f, 0f, Color.WHITE); ring(3f, 0f, Tone.ACCENT)
             }
         }
-        val p = params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP, false).apply {
-            height = WindowManager.LayoutParams.MATCH_PARENT
-            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        }
         mark = view
-        wm.addView(view, p)
+        wm.addView(view, wholeScreen())
     }
 
     fun setVisible(visible: Boolean) {
         panel?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         mark?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        cursor?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     /** Lets an injected gesture pass through our own panel. */

@@ -63,6 +63,25 @@ class Config(context: Context) {
         get() = prefs.getFloat("anchorY", 0.45f)
         set(v) = prefs.edit().putFloat("anchorY", v).apply()
 
+    /** The bubble can be put away; the other ways to open OpenPhone keep working. */
+    var hideBubble: Boolean
+        get() = prefs.getBoolean("hideBubble", false)
+        set(v) = prefs.edit().putBoolean("hideBubble", v).apply()
+
+    /** The quiet notification. On by itself while the bubble is hidden, so there is always a way back. */
+    var notification: Boolean
+        get() = prefs.getBoolean("notification", hideBubble)
+        set(v) = prefs.edit().putBoolean("notification", v).apply()
+
+    /** Listening for "Hey OpenPhone". */
+    var wake: Boolean
+        get() = prefs.getBoolean("wake", false)
+        set(v) = prefs.edit().putBoolean("wake", v).apply()
+
+    var showCursor: Boolean
+        get() = prefs.getBoolean("showCursor", true)
+        set(v) = prefs.edit().putBoolean("showCursor", v).apply()
+
     var remembers: Boolean
         get() = prefs.getBoolean("remembers", true)
         set(v) = prefs.edit().putBoolean("remembers", v).apply()

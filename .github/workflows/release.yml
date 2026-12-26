@@ -1,0 +1,36 @@
+name: release
+# Push a tag such as v0.9.0 and the app is tested, built and attached to a new release.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 17 }
+      - uses: gradle/actions/setup-gradle@v4
+        with: { gradle-version: 8.11.1 }
+      - name: Use the same signing key every time, so updates install over the old version
+        env:
+          KEY: ${{ secrets.SIGNING_KEYSTORE }}
+        run: |
+          test -n "$KEY"
+          mkdir -p ~/.android
+          echo "$KEY" | base64 -d > ~/.android/debug.keystore
+      - name: The tag must match the version in the app
+        run: grep -q "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
+      - run: gradle testDebugUnitTest assembleDebug
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          apk="OpenPhone-${GITHUB_REF_NAME#v}.apk"
+          cp app/build/outputs/apk/debug/app-debug.apk "$apk"
+          "$(ls -d "$ANDROID_HOME"/build-tools/* | tail -1)/apksigner" verify --print-certs "$apk" | grep -qi 8fb64aa306f8164d9c094edde40c80aa69ab5d048b184c4d9db7c958f99b4b29
+          notes="docs/releases/${GITHUB_REF_NAME}.md"
+          if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
+          gh release create "$GITHUB_REF_NAME" "$apk" --prerelease --title "OpenPhone ${GITHUB_REF_NAME#v}" "$@"

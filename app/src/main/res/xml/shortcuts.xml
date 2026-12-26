@@ -1,0 +1,8 @@
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="talk" android:icon="@drawable/shortcut_talk" android:shortcutShortLabel="@string/talk">
+        <intent android:action="com.stillm8.openphone.OPEN.talk" android:targetPackage="com.stillm8.openphone" android:targetClass="com.stillm8.openphone.VoiceActivity"><extra android:name="how" android:value="talk" /></intent>
+    </shortcut>
+    <shortcut android:shortcutId="type" android:icon="@drawable/shortcut_type" android:shortcutShortLabel="@string/type">
+        <intent android:action="com.stillm8.openphone.OPEN.type" android:targetPackage="com.stillm8.openphone" android:targetClass="com.stillm8.openphone.VoiceActivity"><extra android:name="how" android:value="type" /></intent>
+    </shortcut>
+</shortcuts>
