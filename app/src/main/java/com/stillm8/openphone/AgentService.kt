@@ -99,6 +99,9 @@ class AgentService : AccessibilityService() {
                 Thread.sleep(800)
                 return@repeat
             }
+            if (Policy.blockedApp(screen.pkg)) {
+                return finish(id, "I don't operate password or authenticator apps. Please do that part yourself.").let { }
+            }
             val shot = if (config.sendScreenshots && !screen.hasPassword) screenshot() else null
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
@@ -145,14 +148,17 @@ class AgentService : AccessibilityService() {
             }
 
             val text = describe(action, element)
-            if (Policy.needsApproval(step, element?.label, config.askEveryTime)) {
+            if (Policy.needsApproval(step, element?.label, config.askEveryTime, screen.pkg, element?.kind)) {
                 if (!approve(id, "$text\n${step.reason}", element)) {
                     return finish(id, "Stopped. Nothing further was done.").let { }
                 }
-                // The screen may have changed while the question was open.
+            }
+            // The screen may have changed while the model was thinking or the question was open.
+            if (action is Action.Tap || action is Action.Type || action is Action.Swipe) {
                 val now = onMain { readScreen() }
-                val same = now.pkg == screen.pkg && (elementId == null || now.elements.getOrNull(elementId)
-                    ?.let { Policy.sameLabel(element!!.label, it.label, step.risky) && it.bounds == element.bounds } == true)
+                val same = now.pkg == screen.pkg && (elementId == null || now.elements.getOrNull(elementId)?.let {
+                    Policy.sameLabel(element!!.label, it.label, step.risky) && it.bounds == element.bounds
+                } == true)
                 if (!same) {
                     history.add("Screen changed, skipped: $text")
                     return@repeat

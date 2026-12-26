@@ -22,7 +22,7 @@ class Config(context: Context) {
         get() = prefs.getString("model", "")!!
         set(v) = prefs.edit().putString("model", v.trim()).apply()
     var askEveryTime: Boolean
-        get() = prefs.getBoolean("askAll", true)
+        get() = prefs.getBoolean("askAll", false)
         set(v) = prefs.edit().putBoolean("askAll", v).apply()
     var sendScreenshots: Boolean
         get() = prefs.getBoolean("shots", true)

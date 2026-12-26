@@ -1,7 +1,7 @@
 # OpenPhone
 
 Tell your Android phone what to do by text or voice. OpenPhone reads the screen, taps, types and scrolls,
-and can highlight where to tap. Actions wait for your approval. Android 11 or newer.
+and can highlight where to tap. It asks before anything consequential. Android 11 or newer.
 
 ## Setup
 1. Install the APK and open OpenPhone.
@@ -14,7 +14,11 @@ and can highlight where to tap. Actions wait for your approval. Android 11 or ne
 4. Tap the blue OP bubble.
 
 ## Safety
-- "Ask before every action" is on by default. When off, risky or unreadable taps and all typing still ask.
+- Acts on its own by default. It still asks before sending, posting, calling, paying, ordering, deleting,
+  installing or granting access, before flipping a system setting, before tapping something it can't read,
+  and before every step inside banking, payment or trading apps.
+- It will not operate password manager or authenticator apps.
+- "Ask before every action" turns on confirmation for everything.
 - Stop cancels the task. Tasks end after 25 steps.
 - Password fields are never read or typed into, and no screenshot is sent while one is on screen.
 - Screenshots and on-screen text go to your provider and may include private content.

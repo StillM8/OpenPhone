@@ -10,16 +10,28 @@ object Policy {
         RegexOption.IGNORE_CASE,
     )
 
-    fun needsApproval(step: Step, label: String?, askEveryTime: Boolean): Boolean {
+    /** Password managers and authenticator apps are never operated or sent to the model. */
+    private val SECRET_APPS = Regex("bitwarden|lastpass|1password|onepassword|keepass|dashlane|enpass|authenticator|authy|proton\\.android\\.pass")
+
+    /** Banking, payment and trading apps: every action is confirmed. */
+    private val MONEY_APPS = Regex("bank|wallet|paisa|jazzcash|mobilinkcustomer|telenor\\.phoenix|easypaisa|sadapay|nayapay|paypal|payoneer|binance|transferwise|crypto|trading|finance")
+
+    fun blockedApp(pkg: String) = SECRET_APPS.containsMatchIn(pkg.lowercase())
+    fun moneyApp(pkg: String) = MONEY_APPS.containsMatchIn(pkg.lowercase())
+
+    fun needsApproval(step: Step, label: String?, askEveryTime: Boolean, pkg: String = "", kind: String? = null): Boolean {
         val a = step.action
         if (a is Action.Done || a is Action.Point || a is Action.Wait) return false
         if (askEveryTime || step.risky) return true
-        return when (a) {
-            // A tap with no readable label (coordinates, icon-only) cannot be judged, so ask.
-            is Action.Tap -> label.isNullOrBlank() || RISKY.containsMatchIn(label)
-            is Action.Type -> true
-            else -> false
-        }
+        // Opening, going back and going home change nothing by themselves.
+        if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return false
+        if (moneyApp(pkg)) return true
+        if (a !is Action.Tap) return false
+        // Flipping a system setting is a change the user should see first.
+        if ("settings" in pkg && kind?.startsWith("switch") == true) return true
+        if (kind == "input") return false
+        // A tap with no readable label (coordinates, icon-only) cannot be judged, so ask.
+        return label.isNullOrBlank() || RISKY.containsMatchIn(label)
     }
 
     /**

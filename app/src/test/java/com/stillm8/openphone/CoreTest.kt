@@ -32,7 +32,7 @@ class CoreTest {
         assertFalse(Policy.needsApproval(tap, "Settings", false))
         assertTrue(Policy.needsApproval(tap, "Settings", true))
         assertTrue(Policy.needsApproval(tap.copy(risky = true), "Settings", false))
-        assertTrue(Policy.needsApproval(Step(Action.Type(1, "hi"), "", false), "Search", false))
+        assertFalse(Policy.needsApproval(Step(Action.Type(1, "hi"), "", false), "Search", false))
         assertFalse(Policy.needsApproval(Step(Action.Done("ok"), "", true), null, true))
     }
 
@@ -88,5 +88,16 @@ class CoreTest {
         assertFalse(Policy.sameLabel("Pay 5", "Pay 50", false))
         assertFalse(Policy.sameLabel("Item 1", "Item 2", true))
         assertFalse(Policy.sameLabel("Inbox", "Trash", false))
+    }
+
+    @Test fun guardRails() {
+        val tap = Step(Action.Tap(1, null, null, false), "", false)
+        assertFalse(Policy.needsApproval(tap, "Battery", false, "com.android.settings", "button"))
+        assertTrue(Policy.needsApproval(tap, "Wi-Fi", false, "com.android.settings", "switch(on)"))
+        assertTrue(Policy.needsApproval(tap, "History", false, "com.binance.dev", "button"))
+        assertFalse(Policy.needsApproval(tap, "Play", false, "com.android.vending", "button"))
+        assertTrue(Policy.blockedApp("com.x8bit.bitwarden"))
+        assertTrue(Policy.blockedApp("com.google.android.apps.authenticator2"))
+        assertFalse(Policy.blockedApp("com.android.chrome"))
     }
 }
