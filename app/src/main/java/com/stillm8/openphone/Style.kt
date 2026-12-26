@@ -56,7 +56,7 @@ const val FILL_WIDTH = LinearLayout.LayoutParams.MATCH_PARENT
 /** Builds the shared parts. */
 class Style(private val context: Context) {
     val ease = PathInterpolator(0.2f, 0.8f, 0.2f, 1f)
-    private val bold = Typeface.create(Typeface.DEFAULT, 600, false)
+    val bold: Typeface = Typeface.create(Typeface.DEFAULT, 600, false)
 
     fun dp(v: Number) = (v.toFloat() * context.resources.displayMetrics.density).toInt()
 
@@ -73,6 +73,21 @@ class Style(private val context: Context) {
 
     fun glow(radius: Int) = GradientDrawable(GradientDrawable.Orientation.TL_BR, intArrayOf(Tone.ICE, Tone.SKY, Tone.INDIGO))
         .apply { cornerRadius = dp(radius).toFloat() }
+
+    /** A dotted line along the bottom, for text that can be changed in place. */
+    fun dotted(color: Int): Drawable = object : Drawable() {
+        private val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+            this.color = color; style = android.graphics.Paint.Style.STROKE; strokeCap = android.graphics.Paint.Cap.ROUND
+            strokeWidth = dp(1) * 1.5f; pathEffect = android.graphics.DashPathEffect(floatArrayOf(0.1f, dp(4).toFloat()), 0f)
+        }
+        override fun draw(c: android.graphics.Canvas) {
+            val y = bounds.bottom - paint.strokeWidth
+            c.drawLine(bounds.left + paint.strokeWidth, y, bounds.right.toFloat(), y, paint)
+        }
+        override fun setAlpha(alpha: Int) { paint.alpha = alpha }
+        override fun setColorFilter(filter: android.graphics.ColorFilter?) { paint.colorFilter = filter }
+        @Deprecated("Deprecated in Java") override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
+    }
 
     fun pressable(back: Drawable?, radius: Int, light: Boolean = false) =
         RippleDrawable(ColorStateList.valueOf(if (light) Color.argb(50, 10, 35, 80) else Tone.FILL_ON), back, flat(Color.WHITE, radius))

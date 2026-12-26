@@ -425,7 +425,7 @@ class Overlay(private val context: Context, private val host: Host) {
         val view = box().apply {
             setPadding(dp(8), dp(6), dp(8), dp(8))
             val head = bar(
-                field("Ask OpenPhone…") { showType(false) },
+                field("Ask ${config.name}…") { showType(false) },
                 ui.round(R.drawable.ic_gear, "Settings") { host.onSettings() },
                 ui.round(R.drawable.ic_close, "Close") { showBubble() },
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(false) },

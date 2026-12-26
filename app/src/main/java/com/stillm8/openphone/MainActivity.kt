@@ -18,6 +18,9 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.text.InputType
+import android.view.inputmethod.InputMethodManager
+import android.view.inputmethod.EditorInfo
+import android.text.InputFilter
 import android.util.Log
 import android.view.Gravity
 import android.view.View
@@ -409,7 +412,7 @@ class MainActivity : Activity() {
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || stopped || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
-                (if (config.notch) "Notch" else "Bubble").takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey OpenPhone”".takeIf { config.wake },
+                (if (config.notch) "Notch" else "Bubble").takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
             ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
             switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
@@ -511,9 +514,9 @@ class MainActivity : Activity() {
         switchRow(if (config.notch) "Show it at the notch" else "Bubble", if (config.notch) "Off: it only comes out while it works" else "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
         item("Fit around the notch", if (config.notch) "On. Drag it to fit your camera" else "Sit around the camera instead of at the edge", end = chevron()) { open(Page.NOTCH) }, line(),
         switchRow("Notification", "Talk, Type and Controls at the top. It also keeps OpenPhone running", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
-        switchRow("Say “Hey OpenPhone”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
+        named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
             if (it) startWake() else { config.wake = false; changed() }
-        }, line(),
+        }), line(),
         item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
         item("Home screen bar", "Type or talk from your home screen", end = chevron()) { addBar() }, line(),
         item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
@@ -522,9 +525,46 @@ class MainActivity : Activity() {
         hint("You can also hold the OpenPhone app icon and choose Talk or Type, or drag one of them onto your home screen."),
     )
 
+    /** Turns the name in a row's title into a field: grey over a dotted line until someone types their own. */
+    private fun named(row: View): View {
+        val column = (row as LinearLayout).getChildAt(0) as LinearLayout
+        val name = EditText(this).apply {
+            hint = Names.DEFAULT; setText(config.name.takeIf { it != Names.DEFAULT }.orEmpty())
+            textSize = 15f; typeface = ui.bold; letterSpacing = -0.015f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
+            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(48); minHeight = 0; minimumHeight = 0
+            isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(Names.LONGEST))
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = "Name to call it by"
+            setOnEditorActionListener { v, _, _ ->
+                v.clearFocus(); getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0); true
+            }
+            setOnFocusChangeListener { _, on -> if (!on) rename(text.toString()) }
+        }
+        column.removeViewAt(0)
+        column.addView(ui.row(ui.text("Say “Hey ", 15, strong = true), name, ui.text("”", 15, strong = true)), 0)
+        // Otherwise the field would take the focus as soon as the page opens.
+        column.isFocusableInTouchMode = true
+        return row
+    }
+
+    private fun rename(typed: String) {
+        val name = Names.clean(typed)
+        if (name == config.name) return
+        config.name = name
+        Thread {
+            val sounds = WakeModel.sounds(applicationContext, name)
+            runOnUiThread {
+                if (config.name != name) return@runOnUiThread
+                config.phrases = sounds
+                changed()
+                if (Names.short(sounds)) toast("Short names are easy to mishear, so it may open by accident. A longer one works better")
+            }
+        }.start()
+    }
+
     /** The listening engine comes with the first use, not with the app. */
     private fun startWake() {
-        fun on() { config.wake = true; if (!micOn) askMic() else askNotes(); changed() }
+        fun on() { config.wake = true; if (!micOn) askMic(); changed() }
         if (WakeModel.ready(this)) return on()
         background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
     }

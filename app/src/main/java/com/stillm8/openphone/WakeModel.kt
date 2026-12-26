@@ -3,6 +3,7 @@ package com.stillm8.openphone
 import android.annotation.SuppressLint
 import android.content.Context
 import android.os.Build
+import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
@@ -13,6 +14,7 @@ import java.io.IOException
 import java.io.InputStream
 import okhttp3.Request
 import java.security.MessageDigest
+import java.util.zip.GZIPInputStream
 import java.util.zip.ZipInputStream
 
 /** The listening engine and its small model. They are only downloaded when someone turns on "Hey OpenPhone". */
@@ -28,8 +30,26 @@ object WakeModel {
         "armeabi-v7a" to "9a7638ab572e4b9ba7feab711faad811b792415e177a52907f1a6eb68e0a1327",
     )
 
-    /** The phrase as sounds, how much to favour it, and how sure the model has to be. */
-    private const val PHRASE = "HH EY1 OW1 P AH0 N F OW1 N :2 #0.15 @HEY_OPENPHONE\n"
+    /** How English words are said. Only fetched when someone picks another name. */
+    private const val WORDS = "names-1.txt.gz"
+    private const val WORDS_SUM = "07bc85383b428e0f547dbe01fbc8d8f545ead6e386e475bf212893f17c8e57f6"
+
+    /** Works out the sounds of [name]. Without a connection it goes by the spelling alone. */
+    @Synchronized
+    fun sounds(context: Context, name: String): String {
+        if (name == Names.DEFAULT) return Names.phrases(name)
+        val latin = if (name.all { it.code < 128 }) name else android.icu.text.Transliterator.getInstance("Any-Latin; Latin-ASCII").transliterate(name)
+        val words = File(context.filesDir, WORDS)
+        if (!words.exists()) runCatching {
+            val new = File(context.cacheDir, WORDS)
+            if (fetch("$FROM/$WORDS", new) != WORDS_SUM || !new.renameTo(words)) throw IOException("Damaged")
+        }.onFailure { Log.w("OpenPhone", "No pronunciations: ${it.javaClass.simpleName}") }
+        val wanted = Names.parts(latin)
+        val known = if (!words.exists()) emptyMap() else GZIPInputStream(words.inputStream()).bufferedReader().useLines { lines ->
+            lines.filter { it.substringBefore(' ') in wanted }.associate { it.substringBefore(' ') to it.substringAfter(' ') }
+        }
+        return Names.phrases(latin, known)
+    }
 
     private fun folder(context: Context) = File(context.filesDir, "wake-1")
     fun ready(context: Context) = folder(context).isDirectory
@@ -87,20 +107,20 @@ object WakeModel {
     private var loaded = false
 
     @Synchronized
-    fun open(context: Context): KeywordSpotter = open(folder(context))
+    fun open(context: Context): KeywordSpotter = open(folder(context), Config(context).phrases)
 
     @SuppressLint("UnsafeDynamicallyLoadedCode")
-    fun open(at: File): KeywordSpotter {
+    fun open(at: File, phrases: String = Names.phrases(Names.DEFAULT)): KeywordSpotter {
         if (!loaded) { System.load(File(at, ENGINE).path); loaded = true }
-        // Written fresh, so an app update can change it.
-        val phrases = File(at, "keywords.txt").apply { writeText(PHRASE) }
+        // Written fresh, as the name can change.
+        val file = File(at, "keywords.txt").apply { writeText(phrases) }
         return KeywordSpotter(KeywordSpotterConfig(
             featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80),
             modelConfig = OnlineModelConfig(
                 transducer = OnlineTransducerModelConfig("$at/encoder.onnx", "$at/decoder.onnx", "$at/joiner.onnx"),
                 tokens = "$at/tokens.txt", numThreads = 1,
             ),
-            keywordsFile = phrases.path,
+            keywordsFile = file.path,
             // With the usual 4 it missed three out of four clear tries.
             maxActivePaths = 16,
         ))

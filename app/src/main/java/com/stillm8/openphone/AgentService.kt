@@ -76,6 +76,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     private var wake: Wake? = null
+    private var listening = ""
     private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     /** Puts changed settings for opening OpenPhone into effect. */
@@ -83,9 +84,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val config = Config(this)
         overlay.refresh()
         keepRunning(config)
+        // A new name starts it afresh.
+        if (wake != null && listening != config.phrases) { wake?.stop(); wake = null }
         if (config.wake && wake == null && WakeModel.ready(this)) {
             val power = getSystemService(PowerManager::class.java)
             val audio = getSystemService(AudioManager::class.java)
+            listening = config.phrases
             // Never on a dark or locked phone, during a call, or while the user is already talking to OpenPhone.
             wake = Wake(this, { power.isInteractive && !locked() && !overlay.hearing && audio.mode == AudioManager.MODE_NORMAL }) {
                 main.post {
@@ -442,7 +446,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
             val known = if (config.remembers) config.memories else emptyList()
-            val prompt = (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + "\n\n") +
+            val prompt = (if (config.name == Names.DEFAULT) "" else "The user calls you ${config.name}.\n") + (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + "\n\n") +
                 (if (earlier.isEmpty()) "" else "Earlier tasks, only for context when the new one refers to them:\n" +
                 earlier.joinToString("\n") { "- ${it.task} -> ${it.result.take(200)}" } + "\n\n") +
                 "Task: $goal\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(25).joinToString("\n") +

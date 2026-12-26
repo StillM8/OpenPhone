@@ -99,6 +99,16 @@ class Config(context: Context) {
         get() = prefs.getBoolean("wake", false)
         set(v) = prefs.edit().putBoolean("wake", v).apply()
 
+    /** What the user calls it. "Hey" and this name wake it up. */
+    var name: String
+        get() = prefs.getString("name", Names.DEFAULT)!!
+        set(v) = prefs.edit().putString("name", Names.clean(v)).apply()
+
+    /** The same name as sounds, see [Names.phrases]. */
+    var phrases: String
+        get() = prefs.getString("phrases", null) ?: Names.phrases(Names.DEFAULT)
+        set(v) = prefs.edit().putString("phrases", v).apply()
+
     var showCursor: Boolean
         get() = prefs.getBoolean("showCursor", true)
         set(v) = prefs.edit().putBoolean("showCursor", v).apply()

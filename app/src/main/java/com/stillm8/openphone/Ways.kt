@@ -37,7 +37,7 @@ object Ways {
         fun action(name: String, how: String) = Notification.Action.Builder(null as Icon?, name, pending(context, how)).build()
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_mark).setColor(Tone.SKY)
-            .setContentTitle(if (config.wake) "Say “Hey OpenPhone”" else "OpenPhone")
+            .setContentTitle(if (config.wake) "Say “Hey ${config.name}”" else "OpenPhone")
             .setContentText(if (config.wake) "Listening on this phone while the screen is on" else "Tap to give it a task")
             .setContentIntent(pending(context, null))
             .addAction(action("Talk", TALK)).addAction(action("Type", TYPE)).addAction(action("Controls", CONTROLS))

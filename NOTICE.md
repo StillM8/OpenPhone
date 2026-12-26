@@ -34,3 +34,11 @@ The app does not include these. They are downloaded when "Hey OpenPhone" is turn
 [icefall-kws-zipformer-zh-en-3M-2025-12-20](https://www.modelscope.cn/models/pkufool/icefall-kws-zipformer-zh-en-3M-2025-12-20),
 both under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0). The library includes
 [ONNX Runtime](https://github.com/microsoft/onnxruntime), Copyright (c) Microsoft Corporation, under the MIT License.
+
+Names other than "OpenPhone" are looked up in a pronunciation list from the same model, which is based on the
+[CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict), Copyright (c) 1993-2015 Carnegie Mellon University.
+
+## Connections
+
+[OkHttp](https://github.com/square/okhttp) and [Okio](https://github.com/square/okio), Copyright Square, Inc., under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0).
