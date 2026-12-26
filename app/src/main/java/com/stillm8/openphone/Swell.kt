@@ -27,8 +27,10 @@ class Swell(context: Context, private val panel: View, private val motion: Motio
             duration = ms; interpolator = LinearInterpolator()
             addUpdateListener { part = it.animatedValue as Float; invalidate() }
             addListener(object : AnimatorListenerAdapter() { override fun onAnimationEnd(animation: Animator) { run = null; done() } })
-            start()
         }
+        // The real panel is still there at first when it closes, so this covers it until it is hidden.
+        val moving = run ?: return
+        if (up) moving.start() else postDelayed({ if (run === moving) moving.start() }, 50)
     }
 
     fun halt() { run?.removeAllListeners(); run?.cancel(); run = null }

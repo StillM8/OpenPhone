@@ -248,7 +248,10 @@ class MainActivity : Activity() {
         holder.addView(ScrollView(this).apply {
             tag = page; isFillViewport = true; clipChildren = false; isVerticalScrollBarEnabled = false
             addView(view)
-            if (at > 0) post { scrollTo(0, at) }
+            // Before it is drawn for the first time, so that it doesn't jump.
+            if (at > 0) addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+                override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) { v.removeOnLayoutChangeListener(this); v.scrollTo(0, at) }
+            })
         })
     }
 

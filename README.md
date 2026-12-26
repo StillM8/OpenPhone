@@ -80,7 +80,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | **Default assistant** | Your phone's assistant button or gesture |
 
 <p align="center">
-  <img src="docs/images/screens.png" alt="Settings, ways to open, memory and voice screens" width="100%">
+  <img src="docs/images/screens.png" alt="Settings, how it moves, voice and ways to open screens" width="100%">
 </p>
 
 <sub>Images are rendered from the app's own screens with example data.</sub>
