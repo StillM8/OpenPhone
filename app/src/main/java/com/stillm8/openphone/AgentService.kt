@@ -63,7 +63,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Turning the phone moves the notch. */
     override fun onConfigurationChanged(new: Configuration) {
         super.onConfigurationChanged(new)
-        if (::overlay.isInitialized) overlay.refresh()
+        if (::overlay.isInitialized) overlay.turned()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -176,6 +176,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     private fun stop() {
+        // So "carry on" knows what it was about.
+        if (working) remember(current, "The user stopped it.${parts.summary()}")
+        working = false
         run++
         paused = false
         cancelRequest()
@@ -276,6 +279,14 @@ class AgentService : AccessibilityService(), Overlay.Host {
         while (turns.size > 4) turns.removeFirst()
     }
     @Volatile private var current = ""
+    @Volatile private var working = false
+
+    /** What this run was split into. */
+    @Volatile private var parts = Parts()
+    private fun showParts(id: Int) { val lines = parts.lines; main.post { if (id == run) overlay.showParts(lines) } }
+
+    /** Notes that a step didn't do what it should. */
+    private fun setback(id: Int, history: MutableList<String>) { parts.failed()?.let { history.add(it) }; showParts(id) }
 
     /** Steps of this run that could be repeated without a model, or null once something can't be. */
     private var record: MutableList<Step>? = null
@@ -285,10 +296,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
         cancelRequest()
         paused = false
         notes.clear()
+        parts = Parts()
+        overlay.showParts(emptyList())
         overlay.showStatus("Working…")
         worker.execute {
             val config = Config(this)
             current = task
+            working = id == run
             said = task
             draft = null
             record = null
@@ -322,7 +336,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     loop(id, task, others, null, null, history)
                 }
             } catch (e: Exception) {
-                finish(id, "Stopped: ${e.message ?: e.javaClass.simpleName}")
+                finish(id, if (e is IOException) "The internet connection kept dropping. Say “carry on” to continue." else "Stopped: ${e.message ?: e.javaClass.simpleName}", ok = false)
             } finally { runCatching { follow(false) } }
         }
     }
@@ -360,11 +374,15 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return t.get(5, TimeUnit.SECONDS)
     }
 
-    private fun finish(id: Int, message: String) {
+    /** Without [ok], the answer also shows which parts were finished and where it got stuck. */
+    private fun finish(id: Int, message: String, ok: Boolean = true) {
         if (id != run) return
         paused = false
-        remember(current, message)
-        main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message) } }
+        working = false
+        if (!ok) parts.failed()
+        remember(current, message + if (ok) "" else parts.summary())
+        val lines = if (ok) emptyList() else parts.lines
+        main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message, lines = lines) } }
     }
 
     /**
@@ -400,7 +418,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
             fun ask() {
                 val stream = StepStream()
-                val reply = provider.ask(prompt, shot) { text -> stream.take(text).forEach(::put) }
+                var headed = false
+                val reply = provider.ask(prompt, shot) { text ->
+                    val steps = stream.take(text)
+                    if (!headed) stream.head?.let { headed = true; queue.put(it) }
+                    steps.forEach(::put)
+                }
+                if (!headed) queue.put(Protocol.head(reply))
                 if (sent == 0) Protocol.parseAll(reply).forEach(::put)
                 left = Protocol.left(reply)
             }
@@ -444,6 +468,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         var pushed = false
         var questions = 0
         var look = false
+        var dropped = 0
+        var checked = false
         var ready = opened
         repeat(MAX_TURNS) {
             if (!checkpoint(id)) return
@@ -472,6 +498,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 (if (earlier.isEmpty()) "" else "Earlier tasks, only for context when the new one refers to them:\n" +
                 earlier.joinToString("\n") { "- ${it.task} -> ${it.result.take(200)}" } + "\n\n") +
                 "Task: $goal\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(25).joinToString("\n") +
+                parts.describe().let { if (it.isEmpty()) "" else "\n$it" } +
                 (if (left.isEmpty()) "" else "\nYour note of what is left: $left") +
                 (if (shot != null) "\nScreen: $size. The screenshot is scaled down; x,y are real screen pixels." else "") +
                 "\nElements:\n" + screen.describe(shot != null)
@@ -486,12 +513,21 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (item == null) continue
                 if (item is End) {
                     val e = item.error
+                    if (e == null) dropped = 0
                     if (e is IllegalArgumentException) history.add("Invalid reply: ${e.message}")
+                    else if (e is IOException && i == 0 && dropped++ < 3) {
+                        // The connection is gone, not the task. Everything done so far is still there.
+                        Log.w("OpenPhone", "Connection lost, attempt $dropped")
+                        main.post { if (id == run) overlay.showStatus("No connection, trying again…") }
+                        Thread.sleep(3000)
+                        ready = screen
+                    }
                     else if (e != null && i == 0) throw e
                     else if (i > 0) ready = now
                     if (e == null) left = item.left
                     break
                 }
+                if (item is Protocol.Head) { parts.update(item); showParts(id); continue }
                 val step = item as Step
                 if (!checkpoint(id)) return
                 // The user changed the plan, so the rest of this one no longer counts.
@@ -511,11 +547,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     history.add("You wanted to give up: ${step.action.summary}. Try a different route first.")
                     break
                 }
+                if (step.part > 0) { parts.begin(step.part); showParts(id) }
+                // Once only: the AI may have finished a part without saying which steps belonged to it.
+                if (step.action is Action.Done && step.action.ok && !checked && parts.untouched.isNotEmpty()) {
+                    checked = true
+                    record = null
+                    Log.i("OpenPhone", "Done was said early, checking")
+                    history.add("You said done, but these parts were not ticked: ${parts.untouched.joinToString("; ")}. Check the screen. Do what is missing, or say done with the right \"at\".")
+                    break
+                }
                 // Only a "done" that was planned in advance doesn't depend on what was on screen.
                 if (step.action is Action.Done && i > 0 && standsAlone) record?.let { config.savePlan(task, it) }
                 val next = act(id, step, now, i++ == 0, config, history)
                 if (next == Next.END) return
-                if (next == Next.ASK_AGAIN) { record = null; break }
+                if (next == Next.ASK_AGAIN) { record = null; setback(id, history); break }
                 val before = lastOutline
                 now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
                 // Never carry on to "done" after a tap that did nothing.
@@ -523,11 +568,39 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     Log.i("OpenPhone", "Tap changed nothing, asking again")
                     history.add("That tap changed nothing visible. Check before saying it is done.")
                     record = null
+                    setback(id, history)
                     break
                 }
+                if (step.see.isNotEmpty()) {
+                    val there = await(id, step.see, now)
+                    if (id != run) return
+                    if (there == null) {
+                        Log.i("OpenPhone", "Check failed, asking again")
+                        history.add("Check failed: \"${step.see}\" is not on screen after that. It may still have worked, so look before you repeat anything, and get this part right first.")
+                        record = null
+                        now = onMain { readScreen() }
+                        setback(id, history)
+                        break
+                    }
+                    now = there
+                }
+                parts.worked()
             }
         }
-        finish(id, "Stopped after $MAX_TURNS turns.")
+        finish(id, "I couldn’t finish this. Say “carry on” to keep trying.", ok = false)
+    }
+
+    /** Waits for [text] to appear on the screen, or null when it doesn't. */
+    private fun await(id: Int, text: String, screen: Screen): Screen? {
+        var now = screen
+        val deadline = System.currentTimeMillis() + SEE_MS
+        while (true) {
+            if (now.shows(text)) return now
+            if (id != run || System.currentTimeMillis() > deadline) return null
+            Thread.sleep(150)
+            forgetScreen()
+            now = onMain { readScreen() }
+        }
     }
 
     /** Notes a finished step in a form that works on another day, or gives up on repeating this task. */
@@ -557,7 +630,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private fun act(id: Int, step: Step, screen: Screen, seen: Boolean, config: Config, history: MutableList<String>): Next {
         if (id != run) return Next.END
         val action = step.action
-        if (action is Action.Done) { finish(id, action.summary); return Next.END }
+        if (action is Action.Done) { finish(id, action.summary, action.ok); return Next.END }
         if (action is Action.Remember || action is Action.Forget) { history.add(memory(action, config)); record = null; return Next.CONTINUE }
         if (Policy.blockedApp(screen.pkg) && action !is Action.OpenApp && action != Action.Home) {
             finish(id, BLOCKED)
@@ -938,6 +1011,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_CLICKED
         const val MAX_TURNS = 40
+        /** How long a page gets to show what a step should lead to. */
+        const val SEE_MS = 2500L
         /** Seconds to stop something the user asked to send. */
         const val COUNTDOWN = 4
         const val ANSWER_MS = 3 * 60_000L

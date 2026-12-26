@@ -60,6 +60,22 @@ class NotchLook(private val style: NotchStyle, private val d: Float, private val
     @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
 }
 
+/** Draws [look] turned with the phone, hanging from the left or the [right] edge. */
+class Turned(private val look: Drawable, private val right: Boolean) : Drawable() {
+    override fun draw(c: Canvas) {
+        val b = bounds
+        look.setBounds(0, 0, b.height(), b.width())
+        c.save()
+        if (right) { c.translate(b.right.toFloat(), b.top.toFloat()); c.rotate(90f) } else { c.translate(b.left.toFloat(), b.bottom.toFloat()); c.rotate(-90f) }
+        look.draw(c)
+        c.restore()
+    }
+
+    override fun setAlpha(alpha: Int) = Unit
+    override fun setColorFilter(filter: ColorFilter?) = Unit
+    @Deprecated("Deprecated in Java") override fun getOpacity() = PixelFormat.TRANSLUCENT
+}
+
 /** A small picture of one style, to choose from. */
 @SuppressLint("ViewConstructor")
 class NotchTile(context: Context, private val style: NotchStyle, private val on: Boolean) : View(context) {

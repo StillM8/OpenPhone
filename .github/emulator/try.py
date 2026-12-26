@@ -13,18 +13,23 @@ class FakeAI(BaseHTTPRequestHandler):
     def do_POST(self):
         prompt = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         text = json.dumps(prompt, ensure_ascii=False)
+        # A failed check names the word too, without it being on the page.
+        text = re.sub(r"Check failed.{0,12}Brightness", "Check failed", text)
         asked.append(text)
         turn = len(asked)
         if turn == 1:
-            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "up"}, {"action": "swipe", "direction": "up"},
+            steps = [{"action": "open_app", "name": "Settings", "part": 1}, {"action": "swipe", "direction": "up"}, {"action": "swipe", "direction": "up"},
                      # Above what is on screen now, so it has to look back up.
-                     {"action": "tap", "label": "Network & internet"}, {"action": "back"},
-                     {"action": "tap", "label": "Display"}]
+                     {"action": "tap", "label": "Network & internet", "part": 2}, {"action": "back"},
+                     {"action": "tap", "label": "Display", "part": 3, "see": "Brightness"}]
+            head = {"plan": ["Open the settings", "Look at the network", "Open the Display page", "Check the brightness"]}
         elif "Brightness" not in text and len(asked) < 5:
+            head = {"at": 3}
             steps = [{"action": "wait"}]  # a slow emulator is still opening the page
         else:
-            steps = [{"action": "done", "summary": "Display settings are open"}]
-        reply = json.dumps({"steps": steps, "left": ""})
+            head = {"at": 4}
+            steps = [{"action": "done", "part": 4, "summary": "Display settings are open"}]
+        reply = json.dumps({**head, "steps": steps, "left": ""})
         body = json.dumps({"choices": [{"message": {"role": "assistant", "content": reply}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -139,8 +144,11 @@ def task(name):
     time.sleep(1.5)
     sh("input keyevent 66")
     expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 20))
+    until(lambda: len(asked) >= 1, 10)
+    time.sleep(2.5)
     shot(f"{name}-2-working")
     expect(f"{name}: the task finishes", until(lambda: len(asked) >= 5 or len(asked) >= 2 and "Brightness" in asked[-1], 60))
+    expect(f"{name}: the plan was ticked off", bool(asked) and "1. [done] Open the settings" in asked[-1])
     time.sleep(0.8)
     shot(f"{name}-3-result")
     expect(f"{name}: it ended on the Display page", bool(asked) and "com.android.settings" in asked[-1] and "Brightness" in asked[-1])
@@ -189,6 +197,19 @@ shot("at-the-bottom")
 sh("settings put global animator_duration_scale 0")
 prefs(low=True)
 task("bottom")
+
+# On its side, both ways round. The camera is at the left or the right then.
+sh("settings put system accelerometer_rotation 0")
+for turn, where in ((1, "left"), (3, "right")):
+    sh(f"settings put system user_rotation {turn}")
+    prefs(notch=True, hideBubble=True)
+    sh("am start -a android.settings.SETTINGS")
+    expect(f"on its side it sits at the {where}", until(lambda: ours() == 1))
+    time.sleep(1)
+    shot(f"side-{where}")
+    task(f"side-{where}")
+sh("settings put system user_rotation 0")
+time.sleep(2)
 
 prefs(hideBubble=True, notification=True)
 sh("input keyevent 3")

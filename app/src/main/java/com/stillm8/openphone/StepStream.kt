@@ -6,6 +6,10 @@ class StepStream {
     private var count = 0
     private var closed = false
 
+    /** What was written before the steps, once they start. */
+    var head: Protocol.Head? = null
+        private set
+
     /** [text] is everything received so far. Returns only steps that were not returned before. */
     fun take(text: String): List<Step> {
         if (closed) return emptyList()
@@ -14,6 +18,7 @@ class StepStream {
             val open = if (key < 0) -1 else text.indexOf('[', key)
             if (open < 0) return emptyList()
             at = open + 1
+            head = Protocol.head(text.substring(0, key).trimEnd().trimEnd(',') + "}")
         }
         val out = mutableListOf<Step>()
         while (!closed) {

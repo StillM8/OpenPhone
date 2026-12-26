@@ -15,6 +15,9 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
     /** What the screen is made of, ignoring numbers so running clocks and counters don't look like loading. */
     fun outline(): String = pkg + elements.joinToString("|") { it.kind + it.label.filterNot(Char::isDigit) + it.bounds.centerX() + "," + it.bounds.centerY() }
 
+    /** Whether [text] can be read anywhere on the screen. */
+    fun shows(text: String): Boolean = elements.any { it.label.contains(text.trim(), true) }
+
     /** The field that is being typed in. */
     fun focused(): Element? = elements.firstOrNull { it.node.isFocused && it.kind == "input" }
 

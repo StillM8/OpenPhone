@@ -78,6 +78,11 @@ class Config(context: Context) {
         get() = prefs.getFloat("anchorY", 0.45f)
         set(v) = prefs.edit().putFloat("anchorY", v).apply()
 
+    /** While working, show only what is going on and not the whole list of steps. */
+    var foldSteps: Boolean
+        get() = prefs.getBoolean("foldSteps", false)
+        set(v) = prefs.edit().putBoolean("foldSteps", v).apply()
+
     /** The bubble can be put away; the other ways to open OpenPhone keep working. */
     var hideBubble: Boolean
         get() = prefs.getBoolean("hideBubble", false)

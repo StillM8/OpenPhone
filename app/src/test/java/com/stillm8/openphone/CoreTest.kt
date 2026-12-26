@@ -2,6 +2,8 @@ package com.stillm8.openphone
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -371,5 +373,39 @@ class CoreTest {
         assertEquals("ok", Race.run<String>(listOf({ error("dead") }, { "ok" }), 5000, {}).value)
         assertTrue(System.currentTimeMillis() - started < 2000)
         assertEquals("two", runCatching { Race.run(listOf<() -> String>({ error("one") }, { Thread.sleep(50); error("two") }), 5000, {}) }.exceptionOrNull()!!.message)
+    }
+
+    @Test fun aPlanArrivesBeforeItsSteps() {
+        val s = StepStream()
+        assertEquals(0, s.take("""{"plan":["Open the chat","Send it"],"at":1,""").size)
+        assertNull(s.head)
+        val step = s.take("""{"plan":["Open the chat","Send it"],"at":1,"steps":[{"action":"tap","label":"Ali","part":1,"see":"Ali"}""").single()
+        assertEquals(Protocol.Head(listOf("Open the chat", "Send it"), 1), s.head)
+        assertEquals(1, step.part); assertEquals("Ali", step.see)
+        assertEquals(Protocol.Head(emptyList(), 0), StepStream().also { it.take("""{"steps":[{"action":"home"}""") }.head)
+    }
+
+    @Test fun partsAreTickedAndUnticked() {
+        val p = Parts()
+        assertEquals("", p.describe()); assertNull(p.failed())
+        p.update(Protocol.Head(listOf("a", "b", "c"), 0))
+        fun states() = p.lines.map { it.state }
+        assertEquals(listOf(Parts.State.NOW, Parts.State.TODO, Parts.State.TODO), states())
+        p.begin(2); assertEquals(listOf(Parts.State.DONE, Parts.State.NOW, Parts.State.TODO), states())
+        assertEquals(listOf("c"), p.untouched)
+        assertNull(p.failed()); assertEquals(Parts.State.RETRY, states()[1])
+        assertNull(p.failed()); assertNotNull(p.failed())
+        p.begin(1); assertEquals(1, p.at)
+        p.update(Protocol.Head(emptyList(), 1)); assertEquals(0, p.at)
+        p.update(Protocol.Head(emptyList(), 4)); assertTrue(p.untouched.isEmpty()); assertTrue(states().all { it == Parts.State.DONE })
+        p.update(Protocol.Head(emptyList(), 9)); assertEquals(3, p.at)
+        p.update(Protocol.Head(listOf("x", "y"), 0)); assertEquals(0, p.at)
+        assertTrue(p.summary().contains("Not finished: x; y"))
+    }
+
+    @Test fun theNotchTurnsWithThePhone() {
+        val s = Notch.Shape(left = 400, top = 0, width = 300, height = 90)
+        assertEquals(Notch.Side(right = true, inset = 0, y = 400, out = 90, height = 300), Notch.turn(s, 1080, true))
+        assertEquals(Notch.Side(right = false, inset = 0, y = 380, out = 90, height = 300), Notch.turn(s, 1080, false))
     }
 }

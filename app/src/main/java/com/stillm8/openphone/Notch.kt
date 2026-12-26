@@ -1,6 +1,9 @@
 package com.stillm8.openphone
 
 import android.content.Context
+import android.hardware.display.DisplayManager
+import android.view.Display
+import android.view.Surface
 import android.view.WindowInsets
 import android.view.WindowManager
 import kotlin.math.abs
@@ -75,6 +78,29 @@ object Notch {
                 }
             }
         }
+    }
+
+    /** The shape while the phone lies on its side, at the edge the camera is at now. [out] is how far it reaches in from that edge. */
+    data class Side(val right: Boolean, val inset: Int, val y: Int, val out: Int, val height: Int)
+
+    /** Turns the upright shape [s] with the phone. [screen] is the short side. Turned [right], the top of the phone points right. */
+    fun turn(s: Shape, screen: Int, right: Boolean) = Side(right, s.top, if (right) s.left else screen - s.left - s.width, s.height, s.width)
+
+    /** The same fitting as upright, or null while the phone isn't on its side. Tablets are wide when upright, so the turn decides. */
+    fun side(context: Context, f: Fitting, style: NotchStyle, density: Float): Side? {
+        val right = when (context.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)?.rotation) {
+            Surface.ROTATION_90 -> false; Surface.ROTATION_270 -> true; else -> return null
+        }
+        val metrics = runCatching { context.getSystemService(WindowManager::class.java).maximumWindowMetrics }.getOrNull() ?: return null
+        val long = metrics.bounds.width(); val short = metrics.bounds.height()
+        if (long < short) return null
+        val r = metrics.windowInsets.displayCutout?.let { if (right) it.boundingRectRight else it.boundingRectLeft }?.takeIf { !it.isEmpty }
+        val hole = when {
+            r == null -> Hole(short / 2, 0, short / 2, 0)
+            right -> Hole(r.top, 0, r.bottom, long - r.left)
+            else -> Hole(short - r.bottom, 0, short - r.top, r.right)
+        }
+        return turn(Place(hole, short).shape(f, density).of(style, density), short, right)
     }
 
     /** Where this phone's notch or camera hole is. Without one at the top, the middle of the status bar stands in for it. */

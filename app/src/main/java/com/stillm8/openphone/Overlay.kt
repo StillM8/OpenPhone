@@ -143,9 +143,15 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private val sideways get() = screenW > screenH
 
-    /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top. */
+    /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top, see [side]. */
     private fun notch(): Notch.Shape? =
         if (!config.notch || sideways) null else context.resources.displayMetrics.density.let { Notch.place(context).shape(config.fitting, it).of(config.notchStyle, it) }
+
+    /** The same shape while the phone lies on its side. The camera is at the left or right then. */
+    private fun side(): Notch.Side? =
+        if (!config.notch || !sideways) null else Notch.side(context, config.fitting, config.notchStyle, context.resources.displayMetrics.density)
+
+    private fun docks() = notch() != null || side() != null
 
     /** Black next to the camera so the two look like one piece. Touching the top edge, only the lower corners are round. */
     private fun island(n: Notch.Shape, radius: Int) = GradientDrawable(
@@ -162,10 +168,11 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Shows a panel at the bottom, where the bubble was, or growing out of the notch with its content below the camera. */
     private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
+        hung = view
         val n = notch().takeIf { !config.low }
         if (n == null) {
             show(view, resting(width))
-            if (!config.low) slide(view, dp(if (config.anchorRight) 28 else -28).toFloat(), 0f)
+            if (!config.low) slide(view, dp(if (side()?.right ?: config.anchorRight) 28 else -28).toFloat(), 0f)
             return
         }
         val before = neck; neck = null
@@ -180,7 +187,25 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Where a panel goes that isn't at the notch. */
     private fun resting(width: Int) = if (config.low) params(width, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply { y = dp(24) }
-        else atEdge().apply { this.width = width }
+        else side()?.let { s ->
+            // Beside the camera, level with it.
+            params(width, Gravity.TOP or if (s.right) Gravity.RIGHT else Gravity.LEFT, false).apply {
+                overStatusBar(); x = s.inset + s.out + dp(6); y = (s.y + s.height / 2 - dp(24)).coerceIn(dp(8), maxOf(dp(8), screenH - dp(200)))
+            }
+        } ?: atEdge().apply { this.width = width }
+
+    /** The last panel that was put at the notch or its stand-in. The others are cards that fit any way round. */
+    private var hung: View? = null
+    private var wasSideways = false
+
+    /** The phone was turned. What is open moves along, so a running task keeps its panel. */
+    fun turned() {
+        val changed = sideways != wasSideways
+        wasSideways = sideways
+        val view = panel
+        if (idle || view == null && bubble == null) showBubble()
+        else if (changed && view != null && view === hung) { folded = config.foldSteps || sideways; fill(); settle(view, config.low) }
+    }
 
     private fun belowBar(n: Notch.Shape) = if (config.clearBar) Notch.place(context).below(n) else 0
 
@@ -322,6 +347,30 @@ class Overlay(private val context: Context, private val host: Host) {
         // The buttons come out from behind the camera; the other styles spread out from it.
         if (style.buttons) { slide(logo, side.toFloat(), 0f, wait); slide(mic, -side.toFloat(), 0f, wait) }
         else { view.pivotX = n.width / 2f; view.scaleX = 0.4f; view.animate().scaleX(1f).setStartDelay(wait).setDuration(300).setInterpolator(ui.ease).start() }
+        movable(view, anchor = true, onHold = talk) { showControls() }
+        movable(logo, anchor = true, onHold = talk) { showControls() }
+        mic.setOnClickListener { talk() }
+    }
+
+    /** The same while the phone lies on its side: one button above the camera, one below. It fades, as that is where videos and games are. */
+    private fun showSide(s: Notch.Side) {
+        val style = config.notchStyle
+        clear(); lastSize = 0 to 0
+        if (style == NotchStyle.HIDDEN) return
+        val size = dp(Notch.SIDE)
+        fun end(res: Int, name: String, big: Int) = ImageView(context).apply {
+            setImageResource(res); contentDescription = name
+            val p = (size - dp(big)) / 2; setPadding(p, p, p, p)
+            layoutParams = LinearLayout.LayoutParams(size, size)
+        }
+        val talk = { host.onOpen(); showListening(false) }
+        val logo = end(R.drawable.logo, HOLD, 19)
+        val mic = end(R.drawable.ic_mic, "Talk", 17)
+        val view = if (!style.buttons) View(context).apply { contentDescription = HOLD }
+            else ui.column(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(1, 0, 1f) }, mic).apply { gravity = Gravity.CENTER_HORIZONTAL }
+        view.background = Turned(NotchLook(style, context.resources.displayMetrics.density, s.inset == 0), s.right)
+        show(view, params(s.out, Gravity.TOP or if (s.right) Gravity.RIGHT else Gravity.LEFT, false).apply { overStatusBar(); x = s.inset; y = s.y; height = s.height })
+        view.animate().alpha(0.4f).setStartDelay(2500).setDuration(600).start()
         movable(view, anchor = true, onHold = talk) { showControls() }
         movable(logo, anchor = true, onHold = talk) { showControls() }
         mic.setOnClickListener { talk() }
@@ -480,7 +529,7 @@ class Overlay(private val context: Context, private val host: Host) {
             val p = view.layoutParams as WindowManager.LayoutParams
             when (e.actionMasked) {
                 // What rests around the notch stays put.
-                MotionEvent.ACTION_MOVE -> if (!anchor || floats || !idle || notch() == null) {
+                MotionEvent.ACTION_MOVE -> if (!anchor || floats || !idle || !docks()) {
                     val dx = (e.rawX - downX).toInt()
                     val dy = (e.rawY - downY).toInt()
                     if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold); if (docked) dropNeck() }
@@ -502,7 +551,7 @@ class Overlay(private val context: Context, private val host: Host) {
                     hideBin()
                     if (hide) onHide!!()
                     else if (!moved) onTap?.invoke()
-                    else if (docked && (config.low || notch() != null || e.rawY > screenH * 0.8f)) settle(view, e.rawY > screenH * if (config.low || notch() != null) 0.5f else 0.8f)
+                    else if (docked && (config.low || docks() || e.rawY > screenH * 0.8f)) settle(view, e.rawY > screenH * if (config.low || docks()) 0.5f else 0.8f)
                     else if (anchor) {
                         config.anchorRight = e.rawX > screenW / 2
                         config.anchorY = (p.y.toFloat() / screenH).coerceIn(0f, 0.85f)
@@ -525,12 +574,14 @@ class Overlay(private val context: Context, private val host: Host) {
         popCursor()
         val n = notch()
         val rollUp = if (n != null) release() else ({})
-        if (n != null) showIsland(n) else clear()
+        val s = side()
+        parts = emptyList()
+        if (n != null) showIsland(n) else if (s != null) showSide(s) else clear()
         rollUp()
         idle = true
         if (config.hideBubble) return
         val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
-        if (put(view, atEdge().apply { width = dp(44); height = dp(44) })) bubble = view
+        if (put(view, atEdge().apply { width = dp(44); height = dp(44); if (s != null && s.right == config.anchorRight) x = s.out + dp(6) })) bubble = view
         movable(view, anchor = true, floats = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
     }
 
@@ -787,8 +838,10 @@ class Overlay(private val context: Context, private val host: Host) {
     fun showStatus(text: String) {
         lastStatus = text
         if (adding) return
-        (panel?.tag as? TextView)?.let { if (it.text.toString() != text) { it.text = text; slide(it, 0f, dp(10).toFloat()) }; clearMark(); return }
-        val status = label(text, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val words = counted(text)
+        (panel?.tag as? TextView)?.let { if (it.text.toString() != words) { it.text = words; slide(it, 0f, dp(10).toFloat()) }; clearMark(); return }
+        folded = config.foldSteps || sideways
+        val status = label(words, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val busy = StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(dp(18), dp(18), left = 4, right = 4) }
         val view = box().apply {
             tag = status
@@ -799,9 +852,63 @@ class Overlay(private val context: Context, private val host: Host) {
                 else ui.round(R.drawable.ic_type, "Add by typing") { showType(true) },
                 ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
             ))
+            addView(ui.column().apply { setPadding(dp(4), 0, dp(4), 0) }.also { steps = it })
         }
+        spinner = busy
+        fill(fresh = true)
         open(view)
-        movable(status, anchor = true)
+        movable(status, anchor = true) {
+            if (parts.isEmpty()) return@movable
+            folded = !folded
+            // Sideways there is little room, so that choice isn't kept.
+            if (!sideways) config.foldSteps = folded
+            fill(fresh = true); status.text = counted(lastStatus)
+        }
+    }
+
+    // ---- the steps of a longer task
+
+    private var parts = emptyList<Parts.Line>()
+    private var steps: LinearLayout? = null
+    private var spinner: View? = null
+    private var folded = false
+
+    /** Folded away, the steps are still there as "2/4". */
+    private fun counted(text: String): String {
+        if (parts.isEmpty() || !folded) return text
+        val now = parts.indexOfFirst { it.state != Parts.State.DONE }.let { if (it < 0) parts.size else it + 1 }
+        return "$now/${parts.size}  $text"
+    }
+
+    fun showParts(lines: List<Parts.Line>) {
+        if (lines == parts) return
+        val fresh = lines.map { it.text } != parts.map { it.text }
+        parts = lines
+        fill(fresh)
+        (panel?.tag as? TextView)?.text = counted(lastStatus)
+    }
+
+    /** Writes the steps into the panel of the running task. A [fresh] list slides in line by line. */
+    private fun fill(fresh: Boolean = false) {
+        val list = steps ?: return
+        list.removeAllViews()
+        val open = parts.isNotEmpty() && !folded
+        // The step being worked on has its own spinner.
+        spinner?.visibility = if (open) View.GONE else View.VISIBLE
+        list.visibility = if (open) View.VISIBLE else View.GONE
+        if (open) parts.forEachIndexed { i, line -> list.addView(row(line).also { if (fresh) slide(it, 0f, -dp(8).toFloat(), 45L * i) }) }
+    }
+
+    private fun row(line: Parts.Line) = ui.row(
+        StatusDot(context, when (line.state) {
+            Parts.State.DONE -> StatusDot.State.OK; Parts.State.NOW -> StatusDot.State.BUSY
+            Parts.State.RETRY -> StatusDot.State.NEEDED; Parts.State.TODO -> StatusDot.State.EMPTY
+        }).apply { layoutParams = ui.lp(dp(15), dp(15), left = 4, right = 9) },
+        ui.text(line.text, 13, when (line.state) { Parts.State.DONE -> Tone.TEXT2; Parts.State.NOW -> Tone.TEXT; Parts.State.RETRY -> Tone.WARN; Parts.State.TODO -> Tone.TEXT3 },
+            strong = line.state == Parts.State.NOW, lines = 1).apply { maxWidth = dp(230) },
+    ).apply {
+        setPadding(0, dp(3), dp(4), dp(5))
+        contentDescription = line.text + when (line.state) { Parts.State.DONE -> ", done"; Parts.State.NOW -> ", in progress"; Parts.State.RETRY -> ", didn't work yet"; Parts.State.TODO -> ", to do" }
     }
 
     private fun clearMark() { mark?.let { drop(it) }; mark = null }
@@ -809,7 +916,7 @@ class Overlay(private val context: Context, private val host: Host) {
     /** The task waits for the answer, which goes through the same field and microphone. */
     fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), onClose: () -> Unit = { showBubble() }) {
         adding = false
         val result = label(text, 6).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
@@ -822,11 +929,12 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { host.onOpen(); showListening(false) },
             ))
             addView(result)
+            if (lines.isNotEmpty()) addView(ui.column(*lines.map { row(it) }.toTypedArray()).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
         }
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
         movable(result, anchor = true)
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L)
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L + lines.size * 1000L)
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */

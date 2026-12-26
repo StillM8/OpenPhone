@@ -30,7 +30,8 @@ sealed class Action {
     data class Forget(val fact: String) : Action()
 }
 
-data class Step(val action: Action, val reason: String, val risky: Boolean)
+/** [part] is the part of the plan it belongs to, counted from 1, or 0. [see] is text the screen has to show afterwards. */
+data class Step(val action: Action, val reason: String, val risky: Boolean, val part: Int = 0, val see: String = "")
 
 object Protocol {
     val SYSTEM = """
@@ -70,6 +71,22 @@ to find the text, so never swipe to look for something you can name. For example
 {"steps":[{"action":"open_app","name":"Settings"},{"action":"tap","label":"Battery"},{"action":"done","summary":"Battery page is open"}],"left":""}
 End the plan with done when its last step completes the whole task and you don't need to read the result.
 If a step doesn't fit the real screen, the rest are dropped and you are asked again.
+
+PLAN
+When the task takes more than about three steps or has several parts, start your first reply with a plan:
+{"plan":["Open the chat with Ali","Write the message","Send it"],"steps":[...],"left":"..."}
+2 to 6 parts in order, at most 6 words each, in the user's language. Each part is a result that can be seen on screen, and
+together they are the whole task. Leave the plan out for short tasks. Give every step "part": the number of its part.
+Each later turn shows you the plan. Start those replies with "at": the number of the first part that is not finished,
+judged by what is on screen now and not by what you did. That may be an earlier one. When all are finished, it is one more
+than the number of parts. If a part failed, do it again another way before going on, but never send,
+post or pay a second time without seeing that the first time did not go through. Send a new "plan" only when the old one
+no longer fits.
+
+CHECKS
+Add "see" to the step that finishes a part: a short text you are sure the next screen shows when it worked, such as the
+name at the top of a chat or the title of a page, in the language of the phone. If it doesn't appear, the rest are dropped
+and you are told. Leave it out when you are not sure of the exact text.
 
 SPEECH
 Spoken tasks can be misheard. Names, apps and places that sound alike may be meant. Work out what makes sense from the
@@ -129,6 +146,15 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
         return steps
     }
 
+    /** What comes before the steps: the plan, when there is a new one, and the part it is at, counted from 1, or 0. */
+    data class Head(val plan: List<String>, val at: Int)
+
+    fun head(text: String): Head = runCatching {
+        val o = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
+        val list = o.optJSONArray("plan")
+        Head((0 until (list?.length() ?: 0)).map { list!!.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.take(6), o.optInt("at", 0))
+    }.getOrDefault(Head(emptyList(), 0))
+
     /** The model's own note of what is still to do. */
     fun left(reply: String): String = runCatching {
         JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optString("left").trim().take(300)
@@ -166,6 +192,6 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
             "forget" -> Action.Forget(str("text"))
             else -> throw IllegalArgumentException("Unknown action \"$name\"")
         }
-        return Step(action, o.optString("reason"), o.optBoolean("risky", false))
+        return Step(action, o.optString("reason"), o.optBoolean("risky", false), o.optInt("part", 0), o.optString("see").trim())
     }
 }
