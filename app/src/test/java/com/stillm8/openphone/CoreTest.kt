@@ -32,6 +32,11 @@ class CoreTest {
         assertEquals(540, half.center); assertTrue(half.top > 70 && half.width < 260)
     }
 
+    @Test fun theSeaRisesAndRunsOut() {
+        assertEquals(0f, SeaView.level(0f)); assertEquals(0f, SeaView.level(1f)); assertEquals(1f, SeaView.level(0.32f), 0.01f)
+        assertTrue(SeaView.level(0.1f) < SeaView.level(0.2f) && SeaView.level(0.6f) > SeaView.level(0.8f))
+    }
+
     @Test fun listeningTimesHaveNames() {
         assertEquals("Home screen, plus 45 seconds", Config.Listens.BOTH.name(45))
         assertEquals("For 20 seconds after you unlock", Config.Listens.UNLOCK.name(20))
