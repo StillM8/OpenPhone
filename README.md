@@ -71,9 +71,9 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | Way | How |
 | --- | --- |
 | **Bubble** | Tap to ask, hold to talk |
-| **Notch** | Turn it on under **Around the notch**. Tap to ask, hold to talk |
+| **Notch** | Choose a style under **Ways to open > Notch**. Tap to ask, hold to talk |
 | **Notification** | Talk, Type and Open, always one swipe away. Off by default |
-| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or turn on "Say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
+| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on under **Voice**. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or switch to "say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |
@@ -103,7 +103,7 @@ From Android 17 it can also [block apps like this one](https://www.androidauthor
 <summary><b>Xiaomi, POCO and Redmi phones</b></summary>
 
 - Allow **Display pop-up windows while running in the background**, so OpenPhone can open apps.
-- If your phone still closes it, switch on **Autostart** and choose **No restrictions** under **Access**.
+- If your phone still closes it, switch on **Autostart** and choose **No restrictions** under **More > Access**.
 </details>
 
 ## What it asks first
@@ -115,7 +115,7 @@ From Android 17 it can also [block apps like this one](https://www.androidauthor
 | **Just does it** | Opening, searching, scrolling, and ordinary settings you asked to change |
 | **Never does it** | Uses password manager or authenticator apps, or reads or fills in password fields |
 
-You can make it ask before every action under **Ask before**. **Stop** ends a task at any time.
+You can make it ask before every step under **Safety**. **Stop** ends a task at any time.
 
 These checks lower the risk, but an AI can still misread a screen. Keep an eye on anything important.
 
@@ -133,7 +133,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - Common requests, such as opening apps, searches, timers, torch and volume, run without waiting for an AI.
 - It starts the first step while the AI is still writing the rest.
 - A task that worked before can be replayed without the AI, unless it changed a setting or needed approval.
-- You choose how much it thinks. **Low** is the default, and **Your AI > Time each model** compares the models you can use.
+- You choose how much it thinks. **Low** is the default, and **More > Your AI > Time each model** compares the models you can use.
 
 ## Build it
 

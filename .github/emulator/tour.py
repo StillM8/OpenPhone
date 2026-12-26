@@ -70,27 +70,29 @@ adb("pull", "/sdcard/film.mp4", "out/film.mp4")
 sh("input swipe 500 1700 500 500 300")
 time.sleep(1)
 shot("home-below")
-# Every way to move, as a real panel: opened, left for a moment and closed.
-for low, name in [(False, m) for m in ("LIQUID", "SPRING", "SLIDE", "GROW", "FADE", "NONE")] + [(True, m) for m in ("WAVE", "SPRING", "SLIDE", "GROW", "FADE", "NONE")]:
-    more = dict(prefs, low=low, **{"motionBottom" if low else "motionTop": name})
-    xml = "<map>" + "".join(f'<boolean name="{k}" value="{str(v).lower()}" />' if isinstance(v, bool) else f'<string name="{k}">{v}</string>' for k, v in more.items()) + "</map>"
-    open("prefs.xml", "w").write(xml)
-    sh(f"input keyevent 3; am force-stop {PKG}")
-    adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
-    sh(f"cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
-    sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
-    time.sleep(5)
-    film = subprocess.Popen(["adb", "shell", "screenrecord --time-limit 9 /sdcard/m.mp4"])
-    time.sleep(2)
-    sh(f"am start -n {PKG}/.VoiceActivity -a {PKG}.OPEN.type --es how type")
-    time.sleep(2.5)
-    where = "bottom" if low else "top"
-    shot(f"move-{where}-{name.lower()}")
-    sh("input keyevent 4")
-    time.sleep(0.7)
-    sh("input keyevent 4")
-    film.wait()
-    adb("pull", "/sdcard/m.mp4", f"out/move-{where}-{name.lower()}.mp4")
+# Every way a panel can move, tried from its own page. Slowed down, as an emulator draws few pictures a second.
+import re
+sh("settings put global animator_duration_scale 4")
+for where, names in (("top", ("Liquid", "Spring", "Slide", "Grow", "Fade", "None")), ("bottom", ("Wave", "Spring", "Slide", "Grow", "Fade", "None"))):
+    for name in names:
+        sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page motion")
+        time.sleep(4)
+        if where == "bottom":
+            sh("input swipe 500 1700 500 700 300")
+            time.sleep(3)
+        xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
+        spots = re.findall(r'content-desc="%s\. [^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"' % name, xml)
+        if not spots:
+            print("Not found:", where, name)
+            continue
+        a, b, c, d = map(int, spots[-1] if where == "bottom" else spots[0])
+        film = subprocess.Popen(["adb", "shell", "screenrecord --time-limit 12 /sdcard/m.mp4"])
+        time.sleep(1.5)
+        sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
+        film.wait()
+        adb("pull", "/sdcard/m.mp4", f"out/move-{where}-{name.lower()}.mp4")
+print(sh(f"run-as {PKG} cat shared_prefs/openphone.xml | grep -o 'motion[^<]*'"))
+sh("settings put global animator_duration_scale 1")
 log = adb("logcat", "-d", "-s", "AndroidRuntime:E").decode(errors="replace")
 print(log)
 sys.exit("FATAL" in log)
