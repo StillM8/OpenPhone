@@ -147,12 +147,33 @@ class Overlay(private val context: Context, private val host: Host) {
         cornerRadii = floatArrayOf(t, t, t, t, r, r, r, r)
     }
 
-    /** Turns a panel into something that grows out of the notch: its content starts below the camera. */
-    private fun hang(view: View) {
-        val n = notch() ?: return
-        view.background = island(n, 24, true)
+    /** What joins the camera to a panel that opens below the clock and icons. It lets touches through. */
+    private var neck: View? = null
+
+    private fun dropNeck() { neck?.let { drop(it) }; neck = null }
+
+    /** Shows a panel where the bubble was, or growing out of the notch, with its content below the camera. */
+    private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
+        val n = notch() ?: return show(view, anchored().apply { this.width = width })
+        val below = if (config.clearBar) Notch.place(context).below(n) else 0
         view.minimumWidth = n.width
-        view.setPadding(dp(10), n.height, dp(8), dp(6))
+        view.background = island(n, 24, true).apply {
+            // Its upper corners are round, unless the piece above is just as wide.
+            val r = dp(24).toFloat()
+            if (below > 0) cornerRadii = FloatArray(8) { r }
+        }
+        view.setPadding(dp(10), if (below > 0) dp(6) else n.height, dp(8), dp(6))
+        val before = neck; neck = null
+        show(view, anchored().apply { this.width = width; if (below > 0) y = below })
+        neck = before
+        if (below == 0 || panel !== view) dropNeck()
+        else if (before == null) neck = View(context).apply { background = GradientDrawable().apply { setColor(Color.BLACK) } }.also {
+            put(it, anchored().apply {
+                title = "OpenPhone notch"; this.width = n.width; y = n.top; height = below - n.top + dp(12)
+                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            })
+        }
+        grow(view)
     }
 
     private var lastSize = 0 to 0
@@ -217,6 +238,7 @@ class Overlay(private val context: Context, private val host: Host) {
         hideBin()
         mark?.let { drop(it) }; mark = null
         panel?.let { drop(it) }; panel = null
+        dropNeck()
     }
 
     fun removeAll() {
@@ -519,9 +541,7 @@ class Overlay(private val context: Context, private val host: Host) {
             addView(bar(wave, heard, ui.round(R.drawable.ic_type, "Type instead") { showType(add) },
                 ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) }))
         }
-        hang(view)
-        show(view, anchored())
-        if (notch() != null) grow(view)
+        open(view)
         hearing = true
         movable(heard, anchor = true)
         return Triple(view, heard, wave)
@@ -604,9 +624,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
             ))
         }
-        hang(view)
-        show(view, anchored())
-        if (notch() != null) grow(view)
+        open(view)
         movable(status, anchor = true)
     }
 
@@ -629,9 +647,7 @@ class Overlay(private val context: Context, private val host: Host) {
             ))
             addView(result)
         }
-        hang(view)
-        show(view, anchored().apply { width = minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)) })
-        if (notch() != null) grow(view)
+        open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
         movable(result, anchor = true)
         // Long enough to read and follow up, then back to the bubble.
         if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L)

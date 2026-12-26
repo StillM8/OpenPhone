@@ -81,6 +81,11 @@ class Config(context: Context) {
         get() = prefs.getBoolean("notch", false)
         set(v) = prefs.edit().putBoolean("notch", v).apply()
 
+    /** At the notch, open below the clock and icons instead of over them. */
+    var clearBar: Boolean
+        get() = prefs.getBoolean("clearBar", true)
+        set(v) = prefs.edit().putBoolean("clearBar", v).apply()
+
     /** How the user adjusted the shape around the notch, in dp. The phone's own measurements are the starting point. */
     enum class Fit(val from: Int, val to: Int) { WIDTH(-40, 160), HEIGHT(-20, 40), SIDE(-180, 180), DOWN(0, 48) }
     fun fit(f: Fit) = prefs.getInt("notch$f", 0)

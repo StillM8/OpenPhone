@@ -551,6 +551,8 @@ class MainActivity : Activity() {
                 }
             },
         ).apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
+        box.addView(line())
+        box.addView(switchRow("Keep the clock and icons in view", "It opens below them. Off, it opens over them", config.clearBar) { config.clearBar = it; changed() })
     }
 
     private fun addTile() {

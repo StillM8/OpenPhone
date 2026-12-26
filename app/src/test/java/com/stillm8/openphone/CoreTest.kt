@@ -271,6 +271,12 @@ class CoreTest {
         }
     }
 
+    @Test fun panelsLeaveTheClockInView() {
+        val p = Notch.Place(Notch.Hole(498, 0, 582, 90), 1080, bar = 100)
+        assertEquals(100, p.below(p.shape(Notch.Fitting(), 3f)))
+        assertEquals(120, p.below(p.shape(Notch.Fitting(taller = 10), 3f)))
+    }
+
     @Test fun notchShape() {
         // A centred camera hole on a 1080 wide screen, with 90 px for a button on each side.
         val a = Notch.shape(500, 580, 80, 1080, 90)

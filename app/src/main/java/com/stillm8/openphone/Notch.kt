@@ -28,7 +28,10 @@ object Notch {
     }
 
     /** Where the camera is on a screen [screen] pixels wide. A [hole] without width means the phone didn't report one. */
-    data class Place(val hole: Hole, val screen: Int) {
+    data class Place(val hole: Hole, val screen: Int, val bar: Int = 0) {
+        /** Where a panel starts so that it covers neither [s] nor the clock and icons beside it. */
+        fun below(s: Shape) = maxOf(bar, s.top + s.height)
+
         fun shape(f: Fitting, density: Float): Shape {
             fun px(dp: Int) = (dp * density).toInt()
             return shape(hole.left, hole.right, hole.bottom, screen, px(SIDE), px(f.wider), px(f.taller), px(f.across), px(f.down))
@@ -74,7 +77,7 @@ object Notch {
         val insets = runCatching { context.getSystemService(WindowManager::class.java).maximumWindowMetrics.windowInsets }.getOrNull()
         val r = insets?.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty }
         val bar = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())?.top ?: 0
-        return Place(if (r != null) Hole(r.left, r.top, r.right, r.bottom) else Hole(screen / 2, 0, screen / 2, bar), screen)
+        return Place(if (r != null) Hole(r.left, r.top, r.right, r.bottom) else Hole(screen / 2, 0, screen / 2, bar), screen, bar)
     }
 
     /**

@@ -563,11 +563,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (byLabel && element == null) {
             // Looking through the rest of a list needs no model: first the way it was going, then the other way.
             val pkg = now.pkg
+            // An inbox or a feed has no end, and by then the model knows better.
+            val enough = System.currentTimeMillis() + 7000
             for (down in if (lastSwipe == "down") listOf(false, true) else listOf(true, false)) {
                 var scrolls = 0
-                while (element == null && scrolls++ < 12 && id == run && now.pkg == pkg) {
-                    // A page with a shrinking title has a list inside a list; when the outer one is at its end, the inner one still moves.
-                    val lists = now.elements.filter { it.node.isScrollable }.sortedByDescending { it.bounds.width() * it.bounds.height() }
+                while (element == null && scrolls++ < 12 && id == run && now.pkg == pkg && System.currentTimeMillis() < enough) {
+                    val lists = now.lists()
                     val b = (lists.firstOrNull() ?: break).bounds
                     val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * if (down) 0.7f else 0.35f) }
                     Thread.sleep(there)

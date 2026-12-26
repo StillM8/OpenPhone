@@ -30,6 +30,16 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
         return pick { it.startsWith(l, true) }.singleOrNull()?.takeUnless(::buried) ?: pick { it.contains(l, true) }.singleOrNull()?.takeUnless(::buried)
     }
 
+    /**
+     * What to scroll, best first. Later ones lie on top, such as a menu over an inbox, or a list inside a page with a shrinking title.
+     * Rows that scroll sideways are too low to count, and turning to another tab is not scrolling.
+     */
+    fun lists(): List<Element> {
+        val all = elements.filter { it.node.isScrollable && !it.node.className.toString().contains("ViewPager") }
+        val tallest = all.maxOfOrNull { it.bounds.height() } ?: 0
+        return all.filter { it.bounds.height() > tallest / 3 }.reversed()
+    }
+
     /** True when touching the middle of [e] would press something else, such as a whole page that carries its title as a label. */
     fun buried(e: Element): Boolean = !e.node.isClickable && buried(e.bounds.sides(), elements.filter { it.node.isClickable }.map { it.bounds.sides() })
 
