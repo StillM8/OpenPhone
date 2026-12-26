@@ -787,6 +787,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun fallBack(why: String) {
             if (panel !== view) return
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
+            // Google's own voice box is in front, so the phone doesn't cut that one off.
+            if (service != null && why in NETWORK && Net.heldBack(context)) return voiceHelp(add, ask = false)
             // The first try can get stuck on a broken route to Google. The next one usually takes another.
             if (service != null && !again && why in NETWORK) showListening(add, online = true, again = true)
             else if (service != null) showListening(add, online = false, again = true) else voiceHelp(add, ask = false)

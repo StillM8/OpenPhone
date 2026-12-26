@@ -781,8 +781,7 @@ class MainActivity : Activity() {
         ),
     )
 
-    /** Xiaomi's traffic mode. Its name in the settings isn't documented, so on other versions this may stay quiet. */
-    private val holdsBack get() = runCatching { Settings.System.getInt(contentResolver, "user_network_priority_enabled", 0) > 0 }.getOrDefault(false)
+    private val holdsBack get() = Net.heldBack(this)
 
     /** What happened lately, for a bug report. The log holds steps and errors, never what was said or on screen. */
     private fun report(): String {

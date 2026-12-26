@@ -1,5 +1,7 @@
 package com.stillm8.openphone
 
+import android.content.Context
+import android.provider.Settings
 import android.util.Log
 import okhttp3.Call
 import okhttp3.Connection
@@ -32,6 +34,12 @@ object Net {
         .dns(if (old) Dns { host -> Dns.SYSTEM.lookup(host).let { all -> all.filterIsInstance<Inet4Address>().ifEmpty { all } } } else Dns.SYSTEM).build()
 
     fun keep(client: OkHttpClient) { http = client }
+
+    /**
+     * Xiaomi's Wi-Fi traffic mode is on: whatever isn't in front loses the internet for 25 seconds out of 30, also Google's speech
+     * service. Its name in the settings isn't documented, so on other versions this may stay quiet.
+     */
+    fun heldBack(context: Context) = runCatching { Settings.System.getInt(context.contentResolver, "user_network_priority_enabled", 0) > 0 }.getOrDefault(false)
 }
 
 /** Writes down how long each part of opening and using a connection took. Never what was asked, or of whom. */
