@@ -79,6 +79,14 @@ object OAuth {
     }
 
     /** Collects text from a Responses API event stream. Only response.completed counts as success. */
+    /** True when a refusal is about the fast lane and not about something else. */
+    fun refusesFast(code: Int, body: String) = code == 400 && ("service_tier" in body || "service tier" in body.lowercase())
+
+    /** Which lane the last line of an answer says was used, or empty. */
+    fun lane(line: String): String = runCatching {
+        JSONObject(line.removePrefix("data:").trim()).getJSONObject("response").optString("service_tier")
+    }.getOrDefault("")
+
     fun readStream(lines: Sequence<String>, onText: (String) -> Unit = {}): String {
         val text = StringBuilder()
         for (line in lines) {

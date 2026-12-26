@@ -410,6 +410,7 @@ class MainActivity : Activity() {
         addView(ui.column(
             item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
             item("Thinking", Thinking.name(config.effort), end = chevron()) { open(Page.THINKING) }, line(),
+            *(if (chatGpt.signedIn) arrayOf(switchRow("Fast mode", "Quicker answers. Uses up your plan at least twice as quickly", config.fast) { config.fast = it; if (it) tryFast() }, line()) else emptyArray()),
             item("Ask before", if (config.askEveryTime) "Every action" else "Paying, deleting, installing and giving access", end = chevron()) { open(Page.ASK) }, line(),
             item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
                 end = chevron()) { open(Page.MEMORY) }, line(),
@@ -480,6 +481,27 @@ class MainActivity : Activity() {
             if (ms == Long.MAX_VALUE) null else m.slug to ms
         }.toMap()
         if (speeds.isEmpty()) throw IllegalStateException("No model answered. Check your connection and try again.")
+    }
+
+    /** One tiny question, so the switch doesn't promise a speed this model or plan doesn't have. */
+    private fun tryFast() {
+        Thread {
+            var refused = false
+            val said = runCatching {
+                val model = PlanModel(chatGpt, config.chatModel.ifEmpty { chatGpt.models().first().slug }, config.effort, true) { refused = true }
+                model.ask("Task: Go back\nApp: test\nPast actions:\nElements:", null)
+                model.lane
+            }
+            runOnUiThread {
+                if (refused) { config.fast = false; if (!isDestroyed) render() }
+                toast(when {
+                    refused -> "Fast mode isn’t available for this model"
+                    said.isFailure -> "Couldn’t check Fast mode. Try a task and see"
+                    said.getOrNull() in setOf("fast", "priority") -> "Fast mode works"
+                    else -> "ChatGPT answered at normal speed. Fast may not work for this model"
+                })
+            }
+        }.start()
     }
 
     private fun thinking() = sheet("Thinking").apply {

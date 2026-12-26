@@ -52,6 +52,11 @@ class Config(context: Context) {
         get() = prefs.getString("effort", Thinking.DEFAULT)!!
         set(v) = prefs.edit().putString("effort", v).apply()
 
+    /** ChatGPT's faster lane. It uses up the plan at least twice as quickly, so it starts off. */
+    var fast: Boolean
+        get() = prefs.getBoolean("fast", false)
+        set(v) = prefs.edit().putBoolean("fast", v).apply()
+
     /** False until the user picks a level; other providers may reject the setting, so it is not sent before that. */
     val effortChosen: Boolean get() = prefs.contains("effort")
 

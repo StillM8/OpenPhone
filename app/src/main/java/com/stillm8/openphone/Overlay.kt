@@ -1,6 +1,8 @@
 package com.stillm8.openphone
 
 import android.Manifest
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
@@ -9,6 +11,7 @@ import android.content.pm.PackageManager
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
@@ -25,6 +28,7 @@ import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -158,7 +162,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Shows a panel where the bubble was, or growing out of the notch, with its content below the camera. */
     private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
-        val n = notch() ?: return show(view, anchored().apply { this.width = width })
+        val n = notch() ?: return show(view, anchored().apply { this.width = width }).also { slide(view, dp(if (config.anchorRight) 28 else -28).toFloat(), 0f) }
         val below = if (config.clearBar) Notch.place(context).below(n) else 0
         view.minimumWidth = n.width
         view.background = island(n, 24).apply {
@@ -177,27 +181,85 @@ class Overlay(private val context: Context, private val host: Host) {
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             })
         }
-        grow(view)
+        if (panel === view) { atNotch = true; unroll(view, below == 0 && n.top == 0, below > 0 && before == null) }
     }
 
     private var lastSize = 0 to 0
 
-    /** Panels at the notch open out of the shape that was there before. */
-    private fun grow(view: View) {
+    /** Panels at the notch unroll out of the shape that was there before, and what is in them slides down after. */
+    private fun unroll(view: View, square: Boolean, fromTop: Boolean) {
         val (fromW, fromH) = lastSize
         view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
             override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
                 if (v.width == 0) return
                 v.removeOnLayoutChangeListener(this)
                 lastSize = v.width to v.height
-                if (fromW == 0 || fromW == v.width && fromH == v.height) return
-                val at = IntArray(2).also { v.getLocationOnScreen(it) }
-                v.pivotX = notch()?.let { (it.center - at[0]).toFloat().coerceIn(0f, v.width.toFloat()) } ?: (v.width / 2f); v.pivotY = 0f
-                v.scaleX = (fromW.toFloat() / v.width).coerceAtMost(1f); v.scaleY = (fromH.toFloat() / v.height).coerceAtMost(1f)
-                v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(ui.ease).start()
+                if (fromW == v.width && fromH == v.height) return
+                roll(v, square, if (fromW == 0) notch()?.width ?: 0 else fromW, if (fromTop) 0 else fromH, open = true)
             }
         })
+        (view as? ViewGroup)?.let { g -> (0 until g.childCount).forEach { slide(g.getChildAt(it), 0f, -dp(14).toFloat(), 70L + 45 * it) } }
     }
+
+    /** Uncovers [v] from a piece [w] by [h] around the camera, or covers it again. The words in it keep their shape. */
+    private fun roll(v: View, square: Boolean, w: Int, h: Int, open: Boolean, done: () -> Unit = {}) {
+        val at = IntArray(2).also { v.getLocationOnScreen(it) }
+        val mid = notch()?.let { (it.center - at[0]).coerceIn(0, v.width) } ?: (v.width / 2)
+        val radius = dp(24).toFloat()
+        var part = if (open) 0f else 1f
+        fun between(from: Int, to: Int) = (from + (to - from) * part).toInt()
+        v.outlineProvider = object : ViewOutlineProvider() {
+            override fun getOutline(view: View, o: Outline) = o.setRoundRect(
+                between(maxOf(0, mid - w / 2), 0), if (square) -dp(24) else 0,
+                between(minOf(view.width, mid + w / 2), view.width), between(minOf(h, view.height), view.height), radius,
+            )
+        }
+        v.clipToOutline = true
+        ValueAnimator.ofFloat(part, 1f - part).apply {
+            duration = if (open) 340 else 220
+            interpolator = ui.ease
+            addUpdateListener { part = it.animatedValue as Float; v.invalidateOutline() }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    if (open) { v.clipToOutline = false; v.outlineProvider = ViewOutlineProvider.BACKGROUND }
+                    done()
+                }
+            })
+            start()
+        }
+    }
+
+    /** Lets something slide into its place from [dx] and [dy] pixels away. */
+    private fun slide(v: View, dx: Float, dy: Float, wait: Long = 0) {
+        v.alpha = 0f; v.translationX = dx; v.translationY = dy
+        v.animate().alpha(1f).translationX(0f).translationY(0f).setStartDelay(wait).setDuration(260).setInterpolator(ui.ease).start()
+    }
+
+    /** Windows on their way out. They let touches through, and go at once when something else opens. */
+    private val leaving = ArrayList<View>()
+
+    /** Takes the panel at the notch off the books so it can roll up while the next thing is already there. */
+    private fun release(): () -> Unit {
+        val view = panel?.takeIf { it.isLaidOut && atNotch } ?: return {}
+        val joint = neck
+        panel = null; neck = null
+        val n = notch()
+        return {
+            listOfNotNull(view, joint).forEach { v ->
+                leaving += v
+                move(v, (v.layoutParams as WindowManager.LayoutParams).apply {
+                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                })
+            }
+            (view as? ViewGroup)?.let { g -> (0 until g.childCount).forEach { g.getChildAt(it).animate().alpha(0f).translationY(-dp(10).toFloat()).setStartDelay(0).setDuration(120).start() } }
+            roll(view, joint == null && n?.top == 0, n?.width ?: 0, if (joint != null) 0 else n?.height ?: 0, open = false) {
+                view.post { listOfNotNull(view, joint).forEach { if (leaving.remove(it)) drop(it) } }
+            }
+        }
+    }
+
+    /** True while the panel is one that hangs from the notch. */
+    private var atNotch = false
 
     /** What rests around the notch. Tap for controls, hold to talk; the microphone, where there is one, talks at once. */
     private fun showIsland(n: Notch.Shape) {
@@ -215,8 +277,13 @@ class Overlay(private val context: Context, private val host: Host) {
         val view = if (!style.buttons) View(context).apply { contentDescription = HOLD }
             else ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
         view.background = look(n)
+        val back = lastSize.first > n.width
         show(view, anchored().apply { width = n.width; height = n.height })
-        grow(view)
+        lastSize = n.width to n.height
+        val wait = if (back) 170L else 0L
+        // The buttons come out from behind the camera; the other styles spread out from it.
+        if (style.buttons) { slide(logo, side.toFloat(), 0f, wait); slide(mic, -side.toFloat(), 0f, wait) }
+        else { view.pivotX = n.width / 2f; view.scaleX = 0.4f; view.animate().scaleX(1f).setStartDelay(wait).setDuration(300).setInterpolator(ui.ease).start() }
         movable(view, anchor = true, onHold = talk) { showControls() }
         movable(logo, anchor = true, onHold = talk) { showControls() }
         mic.setOnClickListener { talk() }
@@ -230,6 +297,7 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun show(view: View, p: WindowManager.LayoutParams) {
         clear()
         if (put(view, p)) panel = view
+        if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM) slide(view, 0f, dp(36).toFloat())
     }
 
     /** Android can cut the service off at any moment while its windows are still there. A touch on one of them must not crash. */
@@ -251,6 +319,8 @@ class Overlay(private val context: Context, private val host: Host) {
         mark?.let { drop(it) }; mark = null
         panel?.let { drop(it) }; panel = null
         dropNeck()
+        atNotch = false
+        leaving.forEach { drop(it) }; leaving.clear()
     }
 
     fun removeAll() {
@@ -413,7 +483,9 @@ class Overlay(private val context: Context, private val host: Host) {
         adding = false
         popCursor()
         val n = notch()
+        val rollUp = if (n != null) release() else ({})
         if (n != null) showIsland(n) else clear()
+        rollUp()
         idle = true
         if (config.hideBubble) return
         val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
@@ -456,7 +528,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 tile(R.drawable.ic_capture, "Capture") { showBubble(); host.onTask("take a screenshot") },
                 control(R.drawable.ic_lock, "Lock", Action.Control("lock")),
             ))
-            val chips = listOf(thinkingChip()) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
+            val chips = listOfNotNull(thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
             addView(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20))
                 layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, top = 6, right = 2)
@@ -474,6 +546,17 @@ class Overlay(private val context: Context, private val host: Host) {
         c.background = ui.pressable(ui.flat(Tone.WELL, 18, Tone.FILL_ON), 18)
         fun refresh() { c.text = "Thinking: ${Thinking.name(config.effort).substringBefore(" (")}" }
         c.setOnClickListener { config.effort = Thinking.next(config.effort, config.efforts); refresh() }
+        refresh()
+        return c
+    }
+
+    private fun fastChip(): TextView {
+        val c = chip("") {}
+        fun refresh() {
+            c.text = if (config.fast) "Fast: on" else "Fast: off"
+            c.background = ui.pressable(ui.flat(if (config.fast) Tone.FILL_ON else Tone.WELL, 18, Tone.FILL_ON), 18)
+        }
+        c.setOnClickListener { config.fast = !config.fast; refresh() }
         refresh()
         return c
     }
@@ -640,7 +723,7 @@ class Overlay(private val context: Context, private val host: Host) {
     fun showStatus(text: String) {
         lastStatus = text
         if (adding) return
-        (panel?.tag as? TextView)?.let { it.text = text; clearMark(); return }
+        (panel?.tag as? TextView)?.let { if (it.text.toString() != text) { it.text = text; slide(it, 0f, dp(10).toFloat()) }; clearMark(); return }
         val status = label(text, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val busy = StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(dp(18), dp(18), left = 4, right = 4) }
         val view = box().apply {

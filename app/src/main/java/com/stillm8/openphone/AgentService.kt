@@ -424,7 +424,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val slug = config.chatModel.ifEmpty {
                 checkNotNull(chatGpt.models().firstOrNull()) { "No ChatGPT models available" }.slug
             }
-            PlanModel(chatGpt, slug, config.effort)
+            PlanModel(chatGpt, slug, config.effort, config.fast) {
+                config.fast = false
+                main.post { Toast.makeText(this, "Fast mode isn’t available for this model, so it’s off", Toast.LENGTH_LONG).show() }
+            }
         } else {
             check(config.model.isNotEmpty()) { "Sign in with ChatGPT, or add an API provider in OpenPhone" }
             Provider(config.baseUrl, config.model, config.apiKey, config.effort.takeIf { config.effortChosen })

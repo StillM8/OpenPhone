@@ -11,6 +11,9 @@ import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 
+/** An answer other than "OK" from the AI. */
+class Refused(val code: Int, val body: String) : IllegalStateException("AI provider error $code: ${body.take(200)}")
+
 abstract class Model {
     private val active: MutableSet<Call> = ConcurrentHashMap.newKeySet()
     @Volatile private var cancelled = false
@@ -42,7 +45,7 @@ abstract class Model {
             // Closing the answer keeps the connection, so the next step skips the handshake.
             return call.execute().use { answer ->
                 Log.i("OpenPhone", "HTTP ${answer.code}: sent ${bytes.size / 1024} KB, answered after ${System.currentTimeMillis() - start} ms")
-                check(answer.isSuccessful) { "AI provider error ${answer.code}: ${answer.body.string().take(200)}" }
+                if (!answer.isSuccessful) throw Refused(answer.code, answer.body.string().take(2000))
                 read(answer.body.byteStream())
             }
         } finally { active.remove(call) }
@@ -50,7 +53,14 @@ abstract class Model {
 }
 
 /** The user's ChatGPT plan, through the public Responses API. */
-class PlanModel(private val chatGpt: ChatGpt, private val model: String, private val effort: String) : Model() {
+class PlanModel(
+    private val chatGpt: ChatGpt, private val model: String, private val effort: String,
+    @Volatile private var fast: Boolean = false, private val onNoFast: () -> Unit = {},
+) : Model() {
+    /** The lane OpenAI says it used for the last answer. */
+    @Volatile var lane = ""
+        private set
+
     override fun warmUp() {
         chatGpt.accessToken()
         val now = System.currentTimeMillis()
@@ -59,7 +69,15 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String, private
         chatGpt.models()
     }
 
-    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
+    /** Not every model or plan has the fast lane. Then it goes on at normal speed instead of failing. */
+    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String = try { send(prompt, jpegBase64, onText) } catch (e: Refused) {
+        if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
+        Log.w("OpenPhone", "Fast mode refused")
+        fast = false; onNoFast()
+        send(prompt, jpegBase64, onText)
+    }
+
+    private fun send(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
         val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
         if (jpegBase64 != null) content.put(
             JSONObject().put("type", "input_image").put("image_url", "data:image/jpeg;base64,$jpegBase64"),
@@ -68,11 +86,13 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String, private
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false).put("stream", true)
             .put("reasoning", JSONObject().put("effort", effort))
+        if (fast) body.put("service_tier", "fast")
         return post("${OAuth.RESOURCE}/responses", body, chatGpt.accessToken(), Thinking.timeoutMs(effort), "text/event-stream") { c ->
             val opened = System.currentTimeMillis()
             var first = true
             c.bufferedReader().useLines { lines ->
                 OAuth.readStream(lines.onEach {
+                    if ("response.completed" in it) { lane = OAuth.lane(it); Log.i("OpenPhone", "Lane: $lane") }
                     if (first && "output_text.delta" in it) {
                         first = false
                         Log.i("OpenPhone", "First words after ${System.currentTimeMillis() - opened} ms")

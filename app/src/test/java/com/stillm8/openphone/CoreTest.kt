@@ -326,4 +326,12 @@ class CoreTest {
         assertEquals("open", Speech.soFar("", "open"))
         assertEquals("", Speech.soFar(null, " "))
     }
+
+    @Test fun fastLane() {
+        assertTrue(OAuth.refusesFast(400, """{"error":{"code":"subscription_sharing_unsupported_capability","param":"service_tier"}}"""))
+        assertFalse(OAuth.refusesFast(400, """{"error":{"param":"model"}}"""))
+        assertFalse(OAuth.refusesFast(429, "service_tier"))
+        assertEquals("priority", OAuth.lane("""data: {"type":"response.completed","response":{"service_tier":"priority"}}"""))
+        assertEquals("", OAuth.lane("data: nonsense"))
+    }
 }
