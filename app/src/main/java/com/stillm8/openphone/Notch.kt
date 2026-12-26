@@ -25,6 +25,12 @@ object Notch {
         }
     }
 
+    /** The shape [part] of the way from [a] to [b]. */
+    fun between(a: Shape, b: Shape, part: Float): Shape {
+        fun at(x: Int, y: Int) = (x + (y - x) * part).roundToInt()
+        return Shape(at(a.left, b.left), at(a.top, b.top), at(a.width, b.width), at(a.height, b.height))
+    }
+
     /** The room each of the two buttons gets, in dp. */
     const val SIDE = 30
 

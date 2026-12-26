@@ -109,9 +109,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
             wake = Wake(this, {
                 if (!power.isInteractive || locked()) { unlocked = 0; false } else {
                     if (unlocked == 0L) unlocked = SystemClock.elapsedRealtime()
+                    val fresh = SystemClock.elapsedRealtime() - unlocked < Config(this).listenSeconds * 1000L
                     !overlay.hearing && !Learn.recording && audio.mode == AudioManager.MODE_NORMAL && when (Config(this).listens) {
                         Config.Listens.HOME -> atHome
-                        Config.Listens.UNLOCK -> SystemClock.elapsedRealtime() - unlocked < 20_000
+                        Config.Listens.UNLOCK -> fresh
+                        Config.Listens.BOTH -> atHome || fresh
                         Config.Listens.ALWAYS -> true
                     }
                 }
@@ -152,7 +154,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private var boosted = false
     private val relax = object : Runnable {
         override fun run() {
-            if (working || !overlay.resting) { main.postDelayed(this, 5000); return }
+            // An answer that is still open is not work.
+            if (working || overlay.hearing) { main.postDelayed(this, 5000); return }
             boosted = false
             if (!Config(this@AgentService).notification) { stopForeground(STOP_FOREGROUND_REMOVE); Ways.clear(this@AgentService) }
         }
@@ -364,6 +367,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (instant != null && !instant.rest) {
                     Log.i("OpenPhone", "Handled on the phone")
                     if (perform(instant.action, null)) {
+                        if (id == run) working = false
                         remember(task, "Done")
                         main.post { if (id == run) overlay.showBubble() }
                         return@execute

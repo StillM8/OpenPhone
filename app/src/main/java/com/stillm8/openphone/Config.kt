@@ -139,11 +139,21 @@ class Config(context: Context) {
         set(v) = prefs.edit().putBoolean("taught", v).apply()
 
     /** When it listens. Android shows a green microphone all that time, so by default it isn't everywhere. */
-    enum class Listens(val title: String, val about: String) {
+    enum class Listens(val title: String, val about: String, val after: String? = null) {
         HOME("On your home screen", "The green light goes away when you open an app"),
-        UNLOCK("For 20 seconds after you unlock", "The least battery and green light"),
-        ALWAYS("Whenever the screen is on", "Works in every app, but the green light stays on"),
+        BOTH("Home screen, plus ", "Also right after you unlock, whichever app is open", " seconds"),
+        UNLOCK("For ", "The least battery and green light", " seconds after you unlock"),
+        ALWAYS("Whenever the screen is on", "Works in every app, but the green light stays on");
+
+        fun name(seconds: Int) = if (after == null) title else "$title$seconds$after"
     }
+
+    companion object { const val LISTEN_SECONDS = 20 }
+
+    /** How long it listens after unlocking. */
+    var listenSeconds: Int
+        get() = prefs.getInt("listenSeconds", LISTEN_SECONDS)
+        set(v) = prefs.edit().putInt("listenSeconds", v.coerceIn(1, 999)).apply()
     var listens: Listens
         get() = Listens.entries.firstOrNull { it.name == prefs.getString("listens", null) } ?: Listens.HOME
         set(v) = prefs.edit().putString("listens", v.name).apply()

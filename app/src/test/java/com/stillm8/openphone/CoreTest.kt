@@ -25,6 +25,18 @@ class CoreTest {
         assertEquals(none.width, none.height); assertTrue(none.top >= 0 && none.width > 20)
     }
 
+    @Test fun aPieceWidens() {
+        val a = Notch.Shape(500, 10, 80, 80); val b = Notch.Shape(200, 100, 680, 150)
+        assertEquals(a, Notch.between(a, b, 0f)); assertEquals(b, Notch.between(a, b, 1f))
+        assertEquals(540, Notch.between(a, b, 0.5f).center)
+    }
+
+    @Test fun listeningTimesHaveNames() {
+        assertEquals("Home screen, plus 45 seconds", Config.Listens.BOTH.name(45))
+        assertEquals("For 20 seconds after you unlock", Config.Listens.UNLOCK.name(20))
+        assertEquals("On your home screen", Config.Listens.HOME.name(45))
+    }
+
     @Test fun flicks() {
         val far = 1600f
         val v2 = Flick.speed(far, 2.75f, 1.8)

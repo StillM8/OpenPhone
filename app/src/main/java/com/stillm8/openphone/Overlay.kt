@@ -186,11 +186,15 @@ class Overlay(private val context: Context, private val host: Host) {
         }
         val before = neck; neck = null
         val p = hang(view, n, width)
+        // From rest, the very piece at the camera widens. It stays until the drawing that takes its place is there.
+        val rested = panel.takeIf { idle && config.notchStyle != NotchStyle.HIDDEN }
+        if (rested != null) panel = null
         show(view, p)
         neck = before
-        if (panel !== view) return dropNeck()
+        if (panel !== view) { rested?.let { drop(it) }; return dropNeck() }
         joint(n)
         atNotch = true
+        if (rested != null) return widen(view, rested, n)
         unroll(view, p.y == n.top && n.top == 0, p.y > n.top && before == null)
     }
 
@@ -258,6 +262,40 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private var lastSize = 0 to 0
 
+    private var morph: Morph? = null
+    private fun dropMorph() { morph?.let { it.halt(); drop(it) }; morph = null }
+
+    private fun around(v: View) = IntArray(2).also { v.getLocationOnScreen(it) }.let { Notch.Shape(it[0], it[1], v.width, v.height) }
+
+    /** Turns what rested at the camera into [view]: one piece that grows, and then the words in it. */
+    private fun widen(view: View, rested: View, n: Notch.Shape) {
+        val m = Morph(context, rest(n))
+        morph = m
+        put(m, wholeScreen())
+        val joint = neck
+        view.alpha = 0f; joint?.alpha = 0f
+        leaving += rested
+        m.post { m.post { if (leaving.remove(rested)) drop(rested) } }
+        val inside = (view as? ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty()
+        inside.forEach { it.alpha = 0f }
+        fun start() {
+            lastSize = view.width to view.height
+            m.go(around(view), if (joint != null) n.width else 0, open = true, 300, ui.ease) {
+                view.alpha = 1f; joint?.alpha = 1f
+                inside.forEach { slide(it, 0f, -dp(6).toFloat()) }
+                m.post { if (morph === m) dropMorph() }
+            }
+        }
+        if (view.isLaidOut && view.width > 0) return start()
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (v.width == 0) return
+                v.removeOnLayoutChangeListener(this)
+                if (morph === m) start()
+            }
+        })
+    }
+
     /** Panels at the notch unroll out of the shape that was there before, and what is in them slides down after. */
     private fun unroll(view: View, square: Boolean, fromTop: Boolean) {
         val (fromW, fromH) = lastSize
@@ -316,6 +354,19 @@ class Overlay(private val context: Context, private val host: Host) {
         val joint = neck
         panel = null; neck = null
         val n = notch()
+        if (n != null && config.notchStyle != NotchStyle.HIDDEN) {
+            val from = around(view)
+            return {
+                val m = Morph(context, rest(n))
+                morph = m
+                put(m, wholeScreen())
+                m.go(from, if (joint != null) n.width else 0, open = false, 240, ui.ease) { m.post { if (morph === m) dropMorph() } }
+                // Gone as soon as the drawing covers it.
+                val old = listOfNotNull(view, joint)
+                leaving += old
+                m.post { m.post { old.forEach { if (leaving.remove(it)) drop(it) } } }
+            }
+        }
         return {
             listOfNotNull(view, joint).forEach { v ->
                 leaving += v
@@ -352,10 +403,16 @@ class Overlay(private val context: Context, private val host: Host) {
         val back = lastSize.first > n.width
         show(view, anchored().apply { width = n.width; height = n.height; y = n.top })
         lastSize = n.width to n.height
-        val wait = if (back) 170L else 0L
+        val wait = if (back) 200L else 0L
         // The buttons come out from behind the camera; the other styles spread out from it.
         if (style.buttons) { slide(logo, side.toFloat(), 0f, wait); slide(mic, -side.toFloat(), 0f, wait) }
-        else { view.pivotX = n.width / 2f; view.scaleX = 0.4f; view.animate().scaleX(1f).setStartDelay(wait).setDuration(300).setInterpolator(ui.ease).start() }
+        // After a panel, the panel itself has just shrunk into this.
+        else if (!back) {
+            view.pivotX = n.width / 2f; view.scaleX = 0.4f
+            // A circle stays round on the way.
+            if (style == NotchStyle.CIRCLE) { view.pivotY = n.height / 2f; view.scaleY = 0.4f }
+            view.animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(ui.ease).start()
+        }
         movable(view, anchor = true, onHold = talk) { showControls() }
         movable(logo, anchor = true, onHold = talk) { showControls() }
         mic.setOnClickListener { talk() }
@@ -393,6 +450,7 @@ class Overlay(private val context: Context, private val host: Host) {
         dropNeck()
         atNotch = false
         leaving.forEach { drop(it) }; leaving.clear()
+        dropMorph()
     }
 
     fun removeAll() {

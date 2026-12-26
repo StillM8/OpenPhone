@@ -570,7 +570,7 @@ class MainActivity : Activity() {
             if (it) startWake() else { config.wake = false; changed(); render() }
         }), line(),
         *(if (!config.wake) emptyArray() else arrayOf(
-            item("When it listens", config.listens.title, end = chevron()) { open(Page.LISTENS) }, line(),
+            item("When it listens", config.listens.name(config.listenSeconds), end = chevron()) { open(Page.LISTENS) }, line(),
             switchRow("Say it all in one go", "“Hey ${config.name}, open YouTube” without a pause. English only, and it makes more mistakes than Google${if (WakeModel.speechReady(this)) "" else ". Downloads ${WakeModel.SPEECH_MB} MB first"}", config.oneBreath) { startBreath(it) }, line(),
             item("Teach it your voice", if (config.taught) "Done. Do it again if it misses you" else "Say it three times, so it knows how you say it", end = chevron()) { open(Page.TEACH) }, line(),
         )),
@@ -633,8 +633,34 @@ class MainActivity : Activity() {
         if (on && !config.oneBreath) background("Downloading what it needs to write down speech, ${WakeModel.SPEECH_MB} MB") { WakeModel.downloadSpeech(this); config.oneBreath = true }
     }
 
+    /** Turns the seconds in a row's title into a field, like the name in [named]. */
+    private fun timed(row: LinearLayout, kind: Config.Listens): View {
+        val column = row.getChildAt(1) as LinearLayout
+        val field = EditText(this).apply {
+            hint = Config.LISTEN_SECONDS.toString()
+            setText(config.listenSeconds.takeIf { it != Config.LISTEN_SECONDS }?.toString().orEmpty())
+            textSize = 15f; typeface = ui.bold; letterSpacing = -0.015f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
+            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(22); minHeight = 0; minimumHeight = 0
+            gravity = Gravity.CENTER; isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(3))
+            inputType = InputType.TYPE_CLASS_NUMBER; imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = "Seconds after you unlock"
+            doAfterChange { config.listenSeconds = text.toString().toIntOrNull()?.takeIf { it > 0 } ?: Config.LISTEN_SECONDS }
+            setOnEditorActionListener { v, _, _ ->
+                v.clearFocus(); getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
+                // Whoever types a time wants that choice.
+                config.listens = kind; changed(); render(); true
+            }
+        }
+        column.removeViewAt(0)
+        column.addView(ui.row(ui.text(kind.title, 15, strong = true), field, ui.text(kind.after.orEmpty(), 15, strong = true)).apply { gravity = Gravity.TOP; isBaselineAligned = true }, 0)
+        column.isFocusableInTouchMode = true
+        return row
+    }
+
     private fun listens() = sheet("When it listens",
-        *Config.Listens.entries.map { choice(it.title, it.about, it == config.listens, if (it == Config.Listens.HOME) "Suggested" else null) { config.listens = it; changed(); render() } }.toTypedArray(),
+        *Config.Listens.entries.map {
+            val row = choice(it.name(config.listenSeconds), it.about, it == config.listens, if (it == Config.Listens.HOME) "Suggested" else null) { config.listens = it; changed(); render() }
+            if (it.after == null) row else timed(row, it)
+        }.toTypedArray(),
         hint("Android shows a green microphone at the top whenever any app listens, and no app can hide it. The bubble, the notch and the other ways to open it work without it."),
     )
 

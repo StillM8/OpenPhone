@@ -166,6 +166,7 @@ task("bubble")
 def say(words):
     open_with("type")
     until(typing)
+    time.sleep(2)  # a slow emulator drops the first letters
     sh(f"input text '{words.replace(' ', '%s')}'")
     time.sleep(1)
     sh("input keyevent 66")
