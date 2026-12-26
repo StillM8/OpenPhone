@@ -284,7 +284,6 @@ class AgentService : AccessibilityService(), Overlay.Host {
         overlay.showBubble()
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
-    override fun onControl(action: Action) { worker.execute { runCatching { perform(action, null, guide = false) } } }
 
     /** Things the user added while the task was running. */
     private val notes = ConcurrentLinkedQueue<String>()

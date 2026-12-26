@@ -51,7 +51,7 @@ object Ways {
             .setContentTitle(if (config.wake) "Say “Hey ${config.name}”" else "OpenPhone")
             .setContentText(if (config.wake) "Listening on this phone while the screen is on" else "Tap to give it a task")
             .setContentIntent(pending(context, null))
-            .addAction(action("Talk", TALK)).addAction(action("Type", TYPE)).addAction(action("Controls", CONTROLS))
+            .addAction(action("Talk", TALK)).addAction(action("Type", TYPE)).addAction(action("Open", CONTROLS))
             .setOngoing(true).setShowWhen(false).setLocalOnly(true).setVisibility(Notification.VISIBILITY_SECRET).build()
     }
 

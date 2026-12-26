@@ -1,6 +1,7 @@
 package com.stillm8.openphone
 
 import android.content.Context
+import android.os.PowerManager
 import android.provider.Settings
 import android.util.Log
 import okhttp3.Call
@@ -40,6 +41,13 @@ object Net {
      * service. Its name in the settings isn't documented, so on other versions this may stay quiet.
      */
     fun heldBack(context: Context) = runCatching { Settings.System.getInt(context.contentResolver, "user_network_priority_enabled", 0) > 0 }.getOrDefault(false)
+
+    /** Power saving is on, from Android itself or Xiaomi's own. Either may hold back apps that aren't in front. */
+    fun saving(context: Context) = context.getSystemService(PowerManager::class.java).isPowerSaveMode ||
+        runCatching { Settings.System.getInt(context.contentResolver, "POWER_SAVE_MODE_OPEN", 0) > 0 }.getOrDefault(false)
+
+    /** Whether the user lets OpenPhone run without battery limits. */
+    fun unlimited(context: Context) = context.getSystemService(PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName)
 }
 
 /** Writes down how long each part of opening and using a connection took. Never what was asked, or of whom. */

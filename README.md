@@ -30,8 +30,8 @@ Try things like:
 <table>
   <tr>
     <td width="50%" valign="top">
-      <img src="docs/images/controls.png" alt="Controls panel with back, home, torch, volume and other buttons"><br>
-      <b>One-tap controls.</b> Tap the mountain bubble. Drag it anywhere, or hold it to talk.
+      <img src="docs/images/controls.png" alt="Small panel with a field to type a task, a microphone and recent tasks"><br>
+      <b>Ask from any app.</b> Tap the mountain bubble. Drag it anywhere, or hold it to talk.
     </td>
     <td width="50%" valign="top">
       <img src="docs/images/countdown.png" alt="A four second countdown before a message is sent"><br>
@@ -70,9 +70,9 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 
 | Way | How |
 | --- | --- |
-| **Bubble** | Tap for controls, hold to talk |
-| **Notch** | Turn it on under **Around the notch**. Tap for controls, hold to talk |
-| **Notification** | Talk, Type and Controls, always one swipe away. Off by default |
+| **Bubble** | Tap to ask, hold to talk |
+| **Notch** | Turn it on under **Around the notch**. Tap to ask, hold to talk |
+| **Notification** | Talk, Type and Open, always one swipe away. Off by default |
 | **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or turn on "Say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen unless you choose otherwise, because Android shows a green microphone while any app listens |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |

@@ -39,7 +39,7 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.hypot
 
-private const val HOLD = "OpenPhone. Tap for controls, hold to talk"
+private const val HOLD = "OpenPhone. Tap to ask, hold to talk"
 
 /**
  * Everything OpenPhone draws over other apps. It stays small and can be dragged anywhere:
@@ -55,7 +55,6 @@ class Overlay(private val context: Context, private val host: Host) {
         /** Voice needs a screen: to ask for the microphone, or to use the phone's own voice box. */
         fun onVoiceHelp(ask: Boolean)
         /** A control button: runs on the phone and leaves the panel open. */
-        fun onControl(action: Action)
         /** Holds the running task while the user adds something to it. */
         fun onPause(paused: Boolean)
         fun onAdd(text: String, others: List<String> = emptyList())
@@ -324,7 +323,7 @@ class Overlay(private val context: Context, private val host: Host) {
     /** True while the panel is one that hangs from the notch. */
     private var atNotch = false
 
-    /** What rests around the notch. Tap for controls, hold to talk; the microphone, where there is one, talks at once. */
+    /** What rests around the notch. Tap to ask, hold to talk; the microphone, where there is one, talks at once. */
     private fun showIsland(n: Notch.Shape) {
         val style = config.notchStyle
         if (style == NotchStyle.HIDDEN) { clear(); lastSize = 0 to 0; return }
@@ -571,7 +570,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     // ---- states
 
-    /** Tap for controls, hold to talk, drag to move. */
+    /** Tap to ask, hold to talk, drag to move. */
     fun showBubble() {
         adding = false
         popCursor()
@@ -590,16 +589,6 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun showControls() {
         host.onOpen()
-        fun tile(icon: Int, name: String, onClick: () -> Unit) = ui.column(
-            ui.icon(icon, 20), ui.text(name, 12, Tone.TEXT2, lines = 1).apply { gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0) },
-        ).apply {
-            gravity = Gravity.CENTER; minimumHeight = dp(54)
-            background = ui.pressable(ui.flat(Tone.FILL, 14), 14)
-            layoutParams = ui.lp(0, WRAP, 1f, 2, 2, 2, 2)
-            accessibilityDelegate = ui.asButton
-            setOnClickListener { onClick() }
-        }
-        fun control(icon: Int, name: String, action: Action) = tile(icon, name) { host.onControl(action) }
         val view = box().apply {
             setPadding(dp(8), dp(6), dp(8), dp(8))
             val head = bar(
@@ -609,20 +598,6 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(false) },
             )
             addView(head)
-            addView(ui.row(
-                control(R.drawable.ic_back, "Back", Action.Back), control(R.drawable.ic_home, "Home", Action.Home),
-                control(R.drawable.ic_recents, "Recents", Action.Control("recents")),
-                control(R.drawable.ic_down, "Down", Action.Swipe("up")), control(R.drawable.ic_up, "Up", Action.Swipe("down")),
-                control(R.drawable.ic_bell, "Alerts", Action.Control("notifications")),
-            ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) })
-            addView(ui.row(
-                control(R.drawable.ic_torch, "Torch", Action.Control("torch")),
-                control(R.drawable.ic_quieter, "Quieter", Action.Control("volume down")),
-                control(R.drawable.ic_louder, "Louder", Action.Control("volume up")),
-                control(R.drawable.ic_play, "Play", Action.Control("play pause")),
-                tile(R.drawable.ic_capture, "Capture") { showBubble(); host.onTask("take a screenshot") },
-                control(R.drawable.ic_lock, "Lock", Action.Control("lock")),
-            ))
             val chips = listOfNotNull(thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
             addView(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20))
@@ -788,7 +763,7 @@ class Overlay(private val context: Context, private val host: Host) {
             if (panel !== view) return
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
             // Google's own voice box is in front, so the phone doesn't cut that one off.
-            if (service != null && why in NETWORK && Net.heldBack(context)) return voiceHelp(add, ask = false)
+            if (service != null && why in NETWORK && (Net.heldBack(context) || Net.saving(context))) return voiceHelp(add, ask = false)
             // The first try can get stuck on a broken route to Google. The next one usually takes another.
             if (service != null && !again && why in NETWORK) showListening(add, online = true, again = true)
             else if (service != null) showListening(add, online = false, again = true) else voiceHelp(add, ask = false)

@@ -74,6 +74,7 @@ class MainActivity : Activity() {
         super.onResume()
         AgentService.onConnected = { if (page != Page.KEY) render() }
         if (page != Page.KEY) render()
+        askUnlimitedOnce()
         if (screenOn && AgentService.running == null) holder.postDelayed({ if (stopped && page != Page.KEY && !isDestroyed) render() }, STARTING)
     }
     override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) }
@@ -296,7 +297,29 @@ class MainActivity : Activity() {
         line(),
         item("Hear you", if (micOn) "On. Your phone’s speech service turns it into text" else "Only while you talk to it. You can type instead",
             start = dot(if (micOn) StatusDot.State.OK else StatusDot.State.EMPTY), end = if (micOn) null else badge("Turn on")) { askMic() },
+        line(),
+        item("Run without limits", if (unlimited) "On. Battery limits don’t apply to OpenPhone" else "So saving power doesn’t cut it off in the middle of a task",
+            start = dot(if (unlimited) StatusDot.State.OK else StatusDot.State.EMPTY), end = if (unlimited) null else badge("Allow")) { askUnlimited() },
     )
+
+    private val unlimited get() = Net.unlimited(this)
+
+    /** Android's own question, with the list of all apps for phones that leave the question out. */
+    private fun askUnlimited() {
+        if (!unlimited) openFirst(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")).setPackage("com.android.settings"),
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS),
+        )
+    }
+
+    /** Asks once by itself, for everyone who set OpenPhone up before this existed. After that it waits under Access. */
+    private fun askUnlimitedOnce() {
+        val asked = getPreferences(MODE_PRIVATE)
+        if (!config.setupDone || page != Page.HOME || !screenOn || unlimited || asked.getBoolean("unlimited", false)) return
+        asked.edit().putBoolean("unlimited", true).apply()
+        askUnlimited()
+    }
 
     private fun askMic() {
         if (micOn) return
@@ -358,7 +381,7 @@ class MainActivity : Activity() {
         addView(if (hasAi) foot("Continue") { open(Page.ACCESS) } else foot("Sign in", "Decide later", { open(Page.ACCESS) }) { signIn() })
     }
 
-    private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow two things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
+    private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow a few things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
         addView(ui.column(*accessRows()).apply {
             background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
             if (!screenOn && !shutOut) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on." +
@@ -369,6 +392,7 @@ class MainActivity : Activity() {
         addView(when {
             !screenOn -> foot("Turn on See and tap", "Not now", { open(Page.READY) }) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
             !micOn -> foot("Turn on microphone", "Type instead", { open(Page.READY) }) { askMic() }
+            !unlimited -> foot("Allow it to run without limits", "Not now", { open(Page.READY) }) { getPreferences(MODE_PRIVATE).edit().putBoolean("unlimited", true).apply(); askUnlimited() }
             else -> foot("Continue") { open(Page.READY) }
         })
     }
@@ -379,7 +403,7 @@ class MainActivity : Activity() {
         else "You can finish the rest in settings whenever you like.",
     ).apply {
         addView(ui.column(
-            fact("Tap it", "Type a task, or use the buttons for back, home and more"), line(),
+            fact("Tap it", "Type a task, talk, or pick a recent one"), line(),
             fact("Hold it", "Talk instead of typing"), line(),
             fact("Drag it", "Put it wherever it isn’t in the way"), line(),
             item("Make it your assistant", if (isAssistant) "Done. Use your assistant button or gesture" else "Optional. Then your assistant button or gesture opens it",
@@ -415,7 +439,7 @@ class MainActivity : Activity() {
             item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
                 end = chevron()) { open(Page.MEMORY) }, line(),
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
-            item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || stopped || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
+            item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
                 "bubble".takeIf { !config.hideBubble }, "notch".takeIf { config.notch }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
@@ -539,7 +563,7 @@ class MainActivity : Activity() {
     private fun ways() = sheet("Ways to open",
         switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); render() }, line(),
         item("Around the notch", if (config.notch) "On, ${config.notchStyle.title.lowercase()}. Choose a style and fit it to your camera" else "Sit around the camera, with or without the bubble", end = chevron()) { open(Page.NOTCH) }, line(),
-        switchRow("Notification", "Talk, Type and Controls in the panel at the top", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
+        switchRow("Notification", "Talk, Type and Open in the panel at the top", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
         named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. What it hears stays on this phone${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
             if (it) startWake() else { config.wake = false; changed(); render() }
         }), line(),
@@ -769,6 +793,9 @@ class MainActivity : Activity() {
             openFirst(Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
         },
         line(),
+        *if (!Net.saving(this)) emptyArray() else arrayOf(
+            hint("Power saving is on. Google’s speech service may lose its internet then. If it does, OpenPhone opens Google’s own voice window instead."),
+        ),
         item("Battery saver", "Choose No restrictions", end = chevron()) {
             openFirst(Intent().setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
                 .putExtra("package_name", packageName).putExtra("package_label", "OpenPhone"))
@@ -794,7 +821,7 @@ class MainActivity : Activity() {
         }.getOrDefault("")
         return "OpenPhone ${packageManager.getPackageInfo(packageName, 0).versionName}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
             "Service: on=$screenOn running=${AgentService.running != null}. Bubble hidden=${config.hideBubble}, notch=${config.notch} ${config.notchStyle}, " +
-            "traffic mode=$holdsBack, notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
+            "traffic mode=$holdsBack, power saving=${Net.saving(this)} unlimited=$unlimited, notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
     }
 
     private fun input(name: String, value: String, secret: Boolean = false): Pair<View, EditText> {

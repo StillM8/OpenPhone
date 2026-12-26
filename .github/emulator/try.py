@@ -93,6 +93,8 @@ def prefs(**extra):
     sh(f"run-as {PKG} mkdir -p shared_prefs")
     sh(f"cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
     # Opening the app once is what a person does too; Android won't start the service of an app that was never opened.
+    # Otherwise Android's question about battery limits would cover the screen.
+    sh(f"dumpsys deviceidle whitelist +{PKG}")
     sh(f"am start -W -n {PKG}/.MainActivity")
     service(True)
     bound = until(lambda: "AgentService" in sh("dumpsys activity services " + PKG), 30)
