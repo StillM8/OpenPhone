@@ -125,6 +125,7 @@ def typing():
 def task(name):
     """Types a task, records the screen and checks that the cursor comes, the steps happen and the cursor goes."""
     asked.clear()
+    sh("am force-stop com.android.settings")  # so it starts at the first page
     open_with("type")
     expect(f"{name}: the text box opens", until(typing))
     sh("input text 'show%sme%show%sbright%sthis%sis'")

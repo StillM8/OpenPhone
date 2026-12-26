@@ -122,6 +122,13 @@ class CoreTest {
         assertEquals(null, m("message Ali"))
     }
 
+    @Test fun aPageTitleIsNotTappedThroughToTheButtonUnderIt() {
+        val row = intArrayOf(0, 1100, 1080, 1260)
+        assertTrue(Screen.buried(intArrayOf(0, 0, 1080, 2340), listOf(row)))
+        assertFalse(Screen.buried(intArrayOf(60, 1130, 400, 1190), listOf(row)))
+        assertFalse(Screen.buried(intArrayOf(60, 300, 400, 380), listOf(row)))
+    }
+
     @Test fun plansDropStepsThatDependOnAnOldScreen() {
         val plan = Protocol.parseAll("""{"steps":[{"action":"tap","id":1},{"action":"tap","label":"Battery"},{"action":"tap","id":4},{"action":"back"}]}""")
         assertEquals(2, plan.size)

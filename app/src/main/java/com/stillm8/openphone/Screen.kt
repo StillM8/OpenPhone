@@ -26,9 +26,14 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
             // A page title often repeats the name of the switch under it.
             return hits.filter { it.kind.startsWith("switch") }.ifEmpty { hits.filter { it.kind != "text" } }.ifEmpty { hits }
         }
-        pick { it.equals(l, true) }.firstOrNull()?.let { return it }
-        return pick { it.startsWith(l, true) }.singleOrNull() ?: pick { it.contains(l, true) }.singleOrNull()
+        pick { it.equals(l, true) }.let { exact -> if (exact.isNotEmpty()) return exact.firstOrNull { !buried(it) } }
+        return pick { it.startsWith(l, true) }.singleOrNull()?.takeUnless(::buried) ?: pick { it.contains(l, true) }.singleOrNull()?.takeUnless(::buried)
     }
+
+    /** True when touching the middle of [e] would press something else, such as a whole page that carries its title as a label. */
+    fun buried(e: Element): Boolean = !e.node.isClickable && buried(e.bounds.sides(), elements.filter { it.node.isClickable }.map { it.bounds.sides() })
+
+    private fun Rect.sides() = intArrayOf(left, top, right, bottom)
 
     /** Positions are only useful next to a screenshot; leaving them out keeps requests small. */
     fun describe(positions: Boolean): String = elements.mapIndexed { i, e ->
@@ -36,6 +41,15 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
     }.joinToString("\n")
 
     companion object {
+        /** Sides are left, top, right, bottom. A button that holds all of [target] is its own row, so pressing that is right. */
+        fun buried(target: IntArray, buttons: List<IntArray>): Boolean {
+            val x = (target[0] + target[2]) / 2; val y = (target[1] + target[3]) / 2
+            return buttons.any { b ->
+                x >= b[0] && x < b[2] && y >= b[1] && y < b[3] &&
+                    !(b[0] <= target[0] && b[1] <= target[1] && b[2] >= target[2] && b[3] >= target[3])
+            }
+        }
+
         fun read(root: AccessibilityNodeInfo?): Screen {
             val out = mutableListOf<Element>()
             var password = false

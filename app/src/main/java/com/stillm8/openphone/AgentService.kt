@@ -476,7 +476,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val byPosition = action is Action.Tap && action.id == null && action.label == null
         val needsElement = (action is Action.Tap && !byPosition) || action is Action.Type || action is Action.Point || action == Action.Enter
         fun locate(s: Screen): Element? = when (action) {
-            is Action.Tap -> if (action.label != null) s.find(action.label) else action.id?.let { s.elements.getOrNull(it) }
+            is Action.Tap -> if (action.label != null) s.find(action.label) else action.id?.let { s.elements.getOrNull(it) }?.takeUnless(s::buried)
             is Action.Type -> if (action.id != null) s.elements.getOrNull(action.id) else s.focused()
             is Action.Point -> s.elements.getOrNull(action.id)
             Action.Enter -> s.focused()

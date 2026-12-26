@@ -15,7 +15,7 @@ taps, types and scrolls until the task is finished. It works with your ChatGPT a
 
 > [!NOTE]
 > This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
-> In 0.9.0, the cursor, the wake phrase and the new ways to open it have only been checked in simulation so far.
+> Version 0.9.0 was also tested on emulated phones with Android 12 to 15. Its cursor, notch mode and wake phrase haven't been tried on a real phone yet.
 
 ## What it can do
 
@@ -56,6 +56,13 @@ Try things like:
 
 **A cursor you can follow.** It glides to what it is about to tap, drags along when it scrolls, and pops when the task is over.
 
+<p align="center">
+  <img src="docs/images/notch.png" alt="OpenPhone beside the camera hole: resting, working and showing an answer" width="100%">
+</p>
+
+**Made to fit your notch.** OpenPhone can rest beside the camera instead of floating, and open downwards while it works.
+It starts from the shape your phone reports, and you can adjust the width, height and position yourself.
+
 OpenPhone can also remember things you tell it to.
 
 ## Ways to open it
@@ -65,6 +72,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | Way | How |
 | --- | --- |
 | **Bubble** | Tap for controls, hold to talk |
+| **Notch** | Turn it on under **Fit around the notch**. Tap the logo for controls, or the microphone to talk |
 | **Notification** | Talk, Type and Controls, always one swipe away |
 | **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Listens on the phone only, while the screen is on and unlocked |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
