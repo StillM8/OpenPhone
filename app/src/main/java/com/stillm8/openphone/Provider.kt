@@ -72,7 +72,7 @@ class PlanModel(
     /** Not every model or plan has the fast lane. Then it goes on at normal speed instead of failing. */
     override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String = try { send(prompt, jpegBase64, onText) } catch (e: Refused) {
         if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
-        Log.w("OpenPhone", "Fast mode refused")
+        Log.w("OpenPhone", "Fast mode refused for $model: ${OAuth.reason(e.body)}")
         fast = false; onNoFast()
         send(prompt, jpegBase64, onText)
     }
@@ -86,7 +86,8 @@ class PlanModel(
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false).put("stream", true)
             .put("reasoning", JSONObject().put("effort", effort))
-        if (fast) body.put("service_tier", "fast")
+        // Fast mode under its older name. With a ChatGPT sign-in OpenAI turns down the newer one, "fast".
+        if (fast) body.put("service_tier", "priority")
         return post("${OAuth.RESOURCE}/responses", body, chatGpt.accessToken(), Thinking.timeoutMs(effort), "text/event-stream") { c ->
             val opened = System.currentTimeMillis()
             var first = true

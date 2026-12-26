@@ -82,6 +82,9 @@ object OAuth {
     /** True when a refusal is about the fast lane and not about something else. */
     fun refusesFast(code: Int, body: String) = code == 400 && ("service_tier" in body || "service tier" in body.lowercase())
 
+    /** What OpenAI says is wrong with a request. It never holds anything the user said. */
+    fun reason(body: String): String = runCatching { JSONObject(body).getJSONObject("error").let { "${it.optString("code")} ${it.optString("param")} ${it.optString("message")}" } }.getOrDefault(body).take(300)
+
     /** Which lane the last line of an answer says was used, or empty. */
     fun lane(line: String): String = runCatching {
         JSONObject(line.removePrefix("data:").trim()).getJSONObject("response").optString("service_tier")
