@@ -1,69 +1,136 @@
-# OpenPhone
+<p align="center">
+  <img src="docs/images/hero.png" alt="OpenPhone: tell your Android phone what to do. It does the tapping." width="100%">
+</p>
 
-Tell your Android phone what to do by text or voice. OpenPhone reads the screen, taps, types and scrolls,
-and can highlight where to tap. It asks before anything consequential. Android 11 or newer.
+<p align="center">
+  <a href="https://github.com/StillM8/OpenPhone/releases">Download</a> ·
+  <a href="#set-it-up">Set it up</a> ·
+  <a href="#what-it-asks-first">Safety</a> ·
+  <a href="#your-data">Your data</a> ·
+  <a href="#build-it">Build it</a>
+</p>
 
-## Setup
-1. Install the APK and open OpenPhone.
-2. Tap **Continue with ChatGPT** and allow plan usage (eligible ChatGPT plan needed), or enter an
-   OpenAI-compatible provider address, a vision-capable model and your API key, then Save.
-   Turning on screen control first helps keep the app alive while you sign in.
-3. Turn on screen control (Accessibility). On Android 13+ a sideloaded app may first need
-   App info > menu > Allow restricted settings. On Xiaomi/MIUI also allow "Display pop-up windows
-   while running in the background" so it can open apps.
-4. Tap the blue mountain bubble.
+OpenPhone is an Android assistant that uses your apps for you. Say or type what you want, and it reads the screen,
+taps, types and scrolls until the task is finished. It works with your ChatGPT account or your own AI provider.
 
-## Using it
-- **Bubble:** tap for controls, hold to talk, drag to move. It stays where you drop it.
-- **Controls:** back, home, scroll, recents, torch, volume and more, plus your recent tasks, one tap each.
-- **While it works:** a slim pill shows progress. The microphone or keyboard button (whichever you used last) changes or extends the task; **Stop** ends it.
-- **Follow-ups:** for ten minutes it remembers the last few tasks, so "now do the same for Lahore" works.
+> [!NOTE]
+> This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
+> The newest version, 0.8.0, has passed automated and simulated tests but has not been tried on a real phone yet.
 
-- **Assistant:** choose OpenPhone under **Default assistant** and your assistant button or gesture opens it.
-- **Voice:** uses Google's online speech recognition, in your SIM country's accent. Change both under **Voice**. If it fails, OpenPhone opens the phone's own voice box instead.
+## What it can do
 
-- **Memory:** say "remember that…" and it is used in later tasks. See, add or erase it under **Memory**. It is saved only from
-  what you say, never from the screen, is encrypted on the phone, and goes to your AI provider with each task.
+Try things like:
 
-## Speed
-- Web, YouTube and map searches, timers, alarms, settings pages, torch, volume and media also run without a model.
-- The first step starts while the model is still writing the rest.
-- A task that worked before is repeated without the model. Tasks that flip switches or needed approval never are.
-- Opening an app, home, back and scrolling run on the phone without a model.
-- The model gets the text of the screen; a screenshot is sent only when that isn't enough.
-- One reply can hold several steps, each checked against the real screen and the guard rails.
-- **Your AI > Time each model** times the models your account can use.
+- "Search YouTube for bread recipes"
+- "Message Ali that I'm running 10 minutes late"
+- "Set a timer for 12 minutes"
+- "Open the settings and tell me how much storage is left"
+- "Now do the same for Lahore", straight after another task
 
-### Xiaomi, POCO and Redmi phones
-MIUI's network priority mode stalls every background app for up to 30 seconds after each app switch, which makes
-OpenPhone look stuck on "Thinking". Turn it off in the Wi-Fi assistant settings, or with a PC:
-`adb shell settings put system user_network_priority_enabled 255` (note the old value first to be able to undo it).
+<table>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/controls.png" alt="Controls panel with back, home, torch, volume and other buttons"><br>
+      <b>One-tap controls.</b> Tap the mountain bubble. Drag it anywhere, or hold it to talk.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/countdown.png" alt="A four second countdown before a message is sent"><br>
+      <b>Time to change your mind.</b> A message you asked for waits four seconds before it goes.
+    </td>
+  </tr>
+  <tr>
+    <td width="50%" valign="top">
+      <img src="docs/images/working.png" alt="Progress pill with microphone and stop buttons"><br>
+      <b>Out of the way.</b> A slim pill shows each step. Add to the task or stop it at any time.
+    </td>
+    <td width="50%" valign="top">
+      <img src="docs/images/result.png" alt="An answer with a box for a follow-up"><br>
+      <b>Follow-ups.</b> It remembers your last few tasks for ten minutes.
+    </td>
+  </tr>
+</table>
 
-## Thinking
-Set how much the model reasons per step in the app, or tap **Thinking** in the controls to change it for
-the next task. Low is the default. More thinking is slower and uses more of your plan.
+It can also be your phone's default assistant, and remember things you tell it to.
 
-## Safety
-- Acts on its own by default. It always asks before paying, ordering, deleting, installing, granting access or signing out,
-  before weakening the phone's security, and before every step inside banking, payment or trading apps.
-- Messages, posts and calls you asked for go out after a 4 second countdown you can stop. If you didn't ask for one, it asks first.
-- Settings you asked to switch are switched without a question.
-- It will not operate password manager or authenticator apps.
-- **Ask before > Every action** turns on confirmation for everything.
-- Stop cancels the task. Tasks end after 40 turns.
-- Password fields are never read or typed into, and no screenshot is sent while one is on screen.
-- Screenshots and on-screen text go to your provider and may include private content.
-- The API key and ChatGPT tokens are encrypted with the Android Keystore.
+<p align="center">
+  <img src="docs/images/screens.png" alt="Welcome, settings, memory and voice screens" width="100%">
+</p>
 
-## ChatGPT sign-in
-Uses OpenAI's [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source).
-Requests count toward your plan; manage or disconnect it in ChatGPT settings.
+<sub>Images are rendered from the app's own screens with example data.</sub>
 
-## Design
-The look follows [Opensky](https://github.com/saadkamal/opensky) by Saad Kamal and contributors (MIT, see [NOTICE.md](NOTICE.md)).
+## Set it up
 
-## Build
-`gradle testDebugUnitTest assembleDebug` (JDK 17, Android SDK 35).
+1. Download the APK from [Releases](https://github.com/StillM8/OpenPhone/releases) and install it.
+2. Open OpenPhone and choose your AI:
+   - **ChatGPT:** sign in with your account. An eligible plan is needed, and tasks count toward it.
+   - **Your own provider:** enter an OpenAI-compatible address, a model that can see images, and your key.
+3. Turn on **See and tap**. This is Android's accessibility permission, and it lets OpenPhone read the screen and press buttons.
+4. Tap the mountain bubble and ask for something.
 
-## Not yet
-Live screen video and continuous voice, streaming replies, drawing beyond a single highlight.
+**Android 13 or newer:** if the switch is greyed out, open App info for OpenPhone, tap the menu, and choose **Allow restricted settings**.
+
+<details>
+<summary><b>Xiaomi, POCO and Redmi phones</b></summary>
+
+- Allow **Display pop-up windows while running in the background**, so OpenPhone can open apps.
+- If it gets stuck on "Thinking", MIUI may be pausing its internet connection for up to 30 seconds after each app switch.
+  Turn off network priority in the Wi-Fi assistant settings, or use a PC:
+
+  ```sh
+  adb shell settings get system user_network_priority_enabled   # note this value, to undo it later
+  adb shell settings put system user_network_priority_enabled 255
+  ```
+</details>
+
+## What it asks first
+
+| It does this | When |
+| --- | --- |
+| **Asks you** | Paying, ordering, deleting, installing, granting access, signing out, weakening security, and every step in banking, payment and trading apps |
+| **Counts down 4 seconds** | Messages, posts and calls you asked for. If you didn't ask for it, it asks first |
+| **Just does it** | Opening, searching, scrolling, and ordinary settings you asked to change |
+| **Never does it** | Uses password manager or authenticator apps, or reads or fills in password fields |
+
+You can make it ask before every action under **Ask before**. **Stop** ends a task at any time.
+
+These checks lower the risk, but an AI can still misread a screen. Keep an eye on anything important.
+
+## Your data
+
+- **Screen:** the text on your screen goes to the AI you chose while a task runs. A picture is sent only when the text isn't enough,
+  never while a password field is showing, and you can turn pictures off. Either can include private content.
+- **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
+- **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
+- **Sign-in, keys and memory** are encrypted on the phone with the Android Keystore.
+
+## Why it feels quick
+
+- Common requests, such as opening apps, searches, timers, torch and volume, run without waiting for an AI.
+- It starts the first step while the AI is still writing the rest.
+- A task that worked before can be replayed without the AI, unless it changed a setting or needed approval.
+- You choose how much it thinks. **Low** is the default, and **Your AI > Time each model** compares the models you can use.
+
+## Build it
+
+You need JDK 17, Gradle and Android SDK 35. The app is written in Kotlin with no UI libraries.
+
+```sh
+gradle testDebugUnitTest assembleDebug
+```
+
+ChatGPT sign-in uses OpenAI's [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source).
+
+## Not there yet
+
+- Live screen video and continuous conversation
+- Drawing on the screen beyond a single highlight
+- Testing on more phones and newer Android versions. [Reports are welcome](https://github.com/StillM8/OpenPhone/issues).
+
+## Thank you, Opensky
+
+OpenPhone's colours, mountain sky, voice shape and several icons are adapted from
+[Opensky](https://github.com/saadkamal/opensky) by [Saad Kamal](https://github.com/saadkamal) and contributors, shared under the MIT licence.
+It is a beautiful piece of work, and this app wouldn't look or feel the way it does without it.
+The full notice is in [NOTICE.md](NOTICE.md).
+
+OpenPhone is a separate project and isn't affiliated with Opensky or OpenAI.
