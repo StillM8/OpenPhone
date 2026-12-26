@@ -2,151 +2,473 @@ package com.stillm8.openphone
 
 import android.Manifest
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.ComponentName
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
-import android.widget.Button
+import android.view.Gravity
+import android.view.View
+import android.view.WindowInsets
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
-import android.widget.Switch
-import android.widget.TextView
 import android.widget.Toast
 
+/** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, KEY, MORE }
+
+    private lateinit var ui: Style
+    private lateinit var config: Config
+    private lateinit var chatGpt: ChatGpt
+    private lateinit var sky: SkyView
+    private lateinit var holder: FrameLayout
+    private var page = Page.HOME
+    private var models: List<ChatGpt.ModelInfo>? = null
+    private var speeds: Map<String, Long> = emptyMap()
+    /** What is happening in the background, shown on the page instead of a dialog. */
+    private var busy = ""
+    private var problem = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val config = Config(this)
-        val pad = (20 * resources.displayMetrics.density).toInt()
-        val root = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(pad, pad, pad, pad) }
-
-        fun text(s: String) = TextView(this).apply { text = s; textSize = 15f }.also(root::addView)
-        fun field(title: String, value: String, type: Int = InputType.TYPE_TEXT_VARIATION_URI): EditText {
-            text(title)
-            return EditText(this).apply {
-                inputType = InputType.TYPE_CLASS_TEXT or type
-                setText(value)
-            }.also(root::addView)
+        ui = Style(this); config = Config(this); chatGpt = ChatGpt(this)
+        // Someone who already used an earlier version has nothing left to set up.
+        if (hasAi && screenOn) config.setupDone = true
+        sky = SkyView(this)
+        holder = FrameLayout(this)
+        window.setDecorFitsSystemWindows(false)
+        setContentView(FrameLayout(this).apply { addView(sky); addView(holder) })
+        holder.setOnApplyWindowInsetsListener { v, i ->
+            val b = i.getInsets(WindowInsets.Type.systemBars() or WindowInsets.Type.ime() or WindowInsets.Type.displayCutout())
+            v.setPadding(b.left, b.top, b.right, b.bottom)
+            WindowInsets.CONSUMED
         }
-        fun toggle(title: String, on: Boolean) = Switch(this).apply { text = title; isChecked = on }.also(root::addView)
-        fun button(title: String, run: () -> Unit) =
-            Button(this).apply { text = title; setOnClickListener { run() } }.also(root::addView)
-
-        val chatGpt = ChatGpt(this)
-        fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-        fun background(work: () -> Unit) = Thread {
-            try { work() } catch (e: Exception) { runOnUiThread { toast(e.message ?: e.javaClass.simpleName) } }
-        }.start()
-
-        if (chatGpt.signedIn) {
-            text("Using your ChatGPT plan ${chatGpt.email}\nModel: ${config.chatModel.ifEmpty { "first available" }}")
-            button("Choose model") {
-                background {
-                    val models = chatGpt.models()
-                    runOnUiThread {
-                        AlertDialog.Builder(this).setTitle("Model")
-                            .setItems(models.map { it.name }.toTypedArray()) { _, i ->
-                                config.chatModel = models[i].slug
-                                config.efforts = models[i].efforts
-                                if (config.effort !in models[i].efforts) config.effort = models[i].efforts.first()
-                                recreate()
-                            }.show()
-                    }
-                }
-            }
-            button("Find the fastest model") {
-                toast("Testing, this can take a minute")
-                background {
-                    val prompt = "Task: Open the battery page\nApp: com.android.settings\nPast actions:\nElements:\n" +
-                        "0. button \"Wi-Fi\"\n1. button \"Bluetooth\"\n2. button \"Battery\"\n3. button \"Display\""
-                    val results = chatGpt.models().take(8).map { m ->
-                        val effort = m.efforts.first()
-                        val ms = (1..2).map {
-                            val start = System.currentTimeMillis()
-                            runCatching { PlanModel(chatGpt, m.slug, effort).ask(prompt, null) }
-                                .fold({ System.currentTimeMillis() - start }, { Long.MAX_VALUE })
-                        }.max()
-                        Log.i("OpenPhone", "Speed ${m.slug} $effort: ${if (ms == Long.MAX_VALUE) "failed" else "$ms ms"}")
-                        m to ms
-                    }.filter { it.second != Long.MAX_VALUE }.sortedBy { it.second }
-                    runOnUiThread {
-                        AlertDialog.Builder(this).setTitle("Slowest of two tries")
-                            .setItems(results.map { "${it.first.name}: %.1f s".format(it.second / 1000.0) }.toTypedArray()) { _, i ->
-                                config.chatModel = results[i].first.slug
-                                config.efforts = results[i].first.efforts
-                                config.effort = results[i].first.efforts.first()
-                                recreate()
-                            }.show()
-                    }
-                }
-            }
-            button("Manage usage") {
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage")))
-            }
-            button("Sign out") {
-                background {
-                    val revoked = chatGpt.signOut()
-                    runOnUiThread {
-                        if (!revoked) toast("Signed out here. Also disconnect OpenPhone in ChatGPT settings.")
-                        recreate()
-                    }
-                }
-            }
-        } else {
-            button("Continue with ChatGPT") {
-                background {
-                    chatGpt.signIn { url -> runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
-                    runOnUiThread { toast("Signed in"); recreate() }
-                }
-            }
-        }
-        fun chooseThinking(levels: List<String>) = AlertDialog.Builder(this).setTitle("Thinking")
-            .setSingleChoiceItems(levels.map(Thinking::name).toTypedArray(), levels.indexOf(config.effort)) { d, i ->
-                config.effort = levels[i]
-                d.dismiss()
-                recreate()
-            }.show()
-        button("Thinking: ${Thinking.name(config.effort)}") {
-            if (!chatGpt.signedIn) chooseThinking(Thinking.COMMON) else background {
-                val models = chatGpt.models()
-                val current = models.firstOrNull { it.slug == config.chatModel } ?: models.firstOrNull()
-                config.efforts = current?.efforts ?: Thinking.COMMON
-                runOnUiThread { chooseThinking(config.efforts) }
-            }
-        }
-        text("More thinking is more careful, but slower and uses more of your plan. Low suits most tasks.")
-        text("\nOr use your own OpenAI-compatible provider (used when signed out of ChatGPT).")
-        val url = field("Provider address", config.baseUrl)
-        val model = field("Model name", config.model)
-        val key = field(
-            if (config.apiKey.isEmpty()) "API key" else "API key (saved; leave empty to keep)",
-            "", InputType.TYPE_TEXT_VARIATION_PASSWORD,
-        )
-        val askAll = toggle("Ask before every action", config.askEveryTime)
-        val shots = toggle("Allow screenshots when text isn't enough", config.sendScreenshots)
-        button("Save") {
-            if (!Policy.endpointAllowed(url.text.toString())) {
-                Toast.makeText(this, "Use https (http only for local models)", Toast.LENGTH_LONG).show()
-            } else {
-                // A saved key is never carried over to a different provider address.
-                if (url.text.toString().trim().trimEnd('/') != config.baseUrl) config.apiKey = ""
-                config.baseUrl = url.text.toString()
-                config.model = model.text.toString()
-                if (key.text.isNotEmpty()) config.apiKey = key.text.toString()
-                config.askEveryTime = askAll.isChecked
-                config.sendScreenshots = shots.isChecked
-                key.setText("")
-                Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
-            }
-        }
-        button("Forget recent and learned tasks") { config.forget(); toast("Forgotten") }
-        button("Turn on screen control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-        button("Allow microphone") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
-        text("After turning on screen control, use the blue OP bubble in any app: tap for controls, hold to talk, drag to move.")
-        setContentView(ScrollView(this).apply { addView(root); fitsSystemWindows = true })
+        val saved = savedInstanceState?.getString("page")?.let { Page.valueOf(it) }
+        open(saved ?: if (config.setupDone) Page.HOME else Page.WELCOME, animate = false)
     }
+
+    override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("page", page.name) }
+
+    /** Permissions change outside the app, so show their real state on the way back. */
+    override fun onResume() { super.onResume(); if (page != Page.KEY) render() }
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) = render()
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() { back()?.let { open(it) } ?: super.onBackPressed() }
+
+    private fun back() = when (page) {
+        Page.CHOOSE -> Page.WELCOME
+        Page.ACCESS -> Page.CHOOSE
+        Page.READY -> Page.ACCESS
+        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MORE -> Page.HOME
+        Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
+        Page.WELCOME, Page.HOME -> null
+    }
+
+    // ---- state
+
+    private val hasKey get() = config.model.isNotEmpty() && (config.apiKey.isNotEmpty() || config.baseUrl.startsWith("http://"))
+    private val hasAi get() = chatGpt.signedIn || hasKey
+    private val micOn get() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    private val screenOn: Boolean
+        get() = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+            .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(this, AgentService::class.java) }
+
+    private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+    private fun background(doing: String, work: () -> Unit) {
+        if (busy.isNotEmpty()) return
+        busy = doing; problem = ""
+        render()
+        Thread {
+            val failed = runCatching(work).exceptionOrNull()
+            runOnUiThread {
+                busy = ""; problem = failed?.let { it.message ?: it.javaClass.simpleName }.orEmpty()
+                if (!isDestroyed) render()
+            }
+        }.start()
+    }
+
+    private fun browse(url: String) = startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+
+    // ---- moving between pages
+
+    private fun open(to: Page, animate: Boolean = true) {
+        page = to
+        problem = ""
+        sky.climb(when (to) { Page.WELCOME -> 0f; Page.CHOOSE, Page.KEY -> 0.35f; Page.ACCESS -> 0.65f; Page.READY -> 1f; else -> 0.5f }, animate)
+        render()
+        if (animate) holder.getChildAt(0)?.apply {
+            alpha = 0f; translationY = ui.dp(14).toFloat()
+            animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ui.ease)
+        }
+        if (to == Page.AI && chatGpt.signedIn && models == null) background("Loading models") { models = chatGpt.models() }
+        if (to == Page.THINKING && chatGpt.signedIn && models == null) background("Loading levels") {
+            models = chatGpt.models()
+            (models!!.firstOrNull { it.slug == config.chatModel } ?: models!!.firstOrNull())?.let { config.efforts = it.efforts }
+        }
+    }
+
+    private fun render() {
+        val at = (holder.getChildAt(0)?.takeIf { it.tag == page } as? ScrollView)?.scrollY ?: 0
+        val view = when (page) {
+            Page.WELCOME -> welcome()
+            Page.CHOOSE -> choose()
+            Page.ACCESS -> access()
+            Page.READY -> ready()
+            Page.HOME -> home()
+            Page.AI -> ai()
+            Page.THINKING -> thinking()
+            Page.ASK -> askBefore()
+            Page.PERMISSIONS -> permissions()
+            Page.KEY -> key()
+            Page.MORE -> more()
+        }
+        holder.removeAllViews()
+        holder.addView(ScrollView(this).apply {
+            tag = page; isFillViewport = true; isVerticalScrollBarEnabled = false
+            addView(view)
+            if (at > 0) post { scrollTo(0, at) }
+        })
+    }
+
+    // ---- shared parts
+
+    private fun gap() = View(this).apply { layoutParams = ui.lp(1, 0, 1f) }
+
+    private fun step(title: String, line: String, vararg views: View) = ui.column().apply {
+        setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(20))
+        addView(ui.text(title, 34, strong = true).apply { letterSpacing = -0.026f })
+        addView(ui.text(line, 16, Tone.TEXT2).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 22); setLineSpacing(0f, 1.15f) })
+        views.forEach { addView(it) }
+    }
+
+    /** Back on the left, a quiet choice, then the one main button at the bottom right. */
+    private fun foot(main: String, quiet: String? = null, onQuiet: () -> Unit = {}, onMain: () -> Unit) = ui.row().apply {
+        layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 20)
+        back()?.let { b -> addView(ui.round(R.drawable.ic_back, "Back", size = 44) { open(b) }.apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = 0 }) }
+        addView(gap())
+        quiet?.let {
+            addView(ui.text(it, 14, Tone.TEXT2).apply {
+                gravity = Gravity.CENTER; minHeight = ui.dp(48); setPadding(ui.dp(16), 0, ui.dp(16), 0)
+                accessibilityDelegate = ui.asButton; setOnClickListener { onQuiet() }
+            })
+        }
+        addView(ui.button(main, primary = true, height = 48) { onMain() }.apply { setPadding(ui.dp(22), 0, ui.dp(22), 0) })
+    }
+
+    private fun sheet(title: String, vararg views: View) = ui.column().apply {
+        setPadding(ui.dp(12), ui.dp(12), ui.dp(12), ui.dp(20))
+        addView(ui.column().apply {
+            background = ui.surface(); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(10))
+            addView(ui.row(
+                ui.round(R.drawable.ic_back, "Back", Style.Kind.BARE, 44) { open(back() ?: Page.HOME) }
+                    .apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = ui.dp(-12) },
+                ui.text(title, 17, strong = true),
+            ))
+            if (busy.isNotEmpty()) addView(note(busy, StatusDot.State.BUSY))
+            if (problem.isNotEmpty()) addView(note(problem, StatusDot.State.NEEDED))
+            views.forEach { addView(it) }
+        })
+    }
+
+    private fun dot(state: StatusDot.State) = StatusDot(this, state).apply { layoutParams = ui.lp(ui.dp(22), ui.dp(22), right = 13) }
+
+    private fun note(s: String, state: StatusDot.State) = ui.row(
+        dot(state), ui.text(s, 14, if (state == StatusDot.State.NEEDED) Tone.WARN else Tone.TEXT2).apply { layoutParams = ui.lp(0, WRAP, 1f) },
+    ).apply { setPadding(0, ui.dp(8), 0, ui.dp(8)); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+
+    private fun section(s: String) = ui.text(s, 13, Tone.TEXT2, true).apply { setPadding(0, ui.dp(14), 0, ui.dp(4)) }
+    private fun hint(s: String) = ui.text(s, 13, Tone.TEXT2).apply { setPadding(0, ui.dp(8), 0, ui.dp(8)); setLineSpacing(0f, 1.15f) }
+    private fun line() = View(this).apply { setBackgroundColor(Tone.LINE); layoutParams = ui.lp(FILL_WIDTH, 1) }
+
+    /** The whole row is the button. */
+    private fun item(title: String, second: String = "", warn: Boolean = false, start: View? = null, end: View? = null, onClick: () -> Unit) = ui.row().apply {
+        minimumHeight = ui.dp(58)
+        setPadding(ui.dp(8), ui.dp(9), ui.dp(8), ui.dp(9))
+        layoutParams = ui.lp(FILL_WIDTH, WRAP, left = -8, right = -8)
+        background = ui.pressable(null, 10)
+        start?.let { addView(it) }
+        addView(ui.column(ui.text(title, 15, strong = true)).apply {
+            layoutParams = ui.lp(0, WRAP, 1f)
+            if (second.isNotEmpty()) addView(ui.text(second, 13, if (warn) Tone.WARN else Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, top = 2) })
+        })
+        end?.let { addView(it) }
+        accessibilityDelegate = ui.asButton
+        setOnClickListener { onClick() }
+    }
+
+    private fun chevron() = ui.icon(R.drawable.ic_go, 18, Tone.TEXT2)
+    private fun badge(s: String) = ui.text(s, 13, strong = true).apply {
+        background = ui.flat(Tone.FILL, 10); setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4)); layoutParams = ui.lp(WRAP, WRAP, left = 8)
+    }
+
+    private fun choice(title: String, second: String, on: Boolean, tag: String? = null, onClick: () -> Unit) =
+        item(title, second, start = dot(if (on) StatusDot.State.PICKED else StatusDot.State.EMPTY), end = tag?.let(::badge), onClick = onClick)
+            .apply { isSelected = on }
+
+    private fun switchRow(title: String, second: String, on: Boolean, change: (Boolean) -> Unit): View {
+        val t = Toggle(this, on)
+        lateinit var row: View
+        row = item(title, second, end = t) { t.on = !t.on; row.stateDescription = if (t.on) "On" else "Off"; change(t.on) }
+        row.stateDescription = if (on) "On" else "Off"
+        return row
+    }
+
+    /** Asks for a second tap instead of opening a dialog. */
+    private fun careful(title: String, second: String, again: String, run: () -> Unit): View {
+        var armed = false
+        lateinit var row: LinearLayout
+        row = item(title, second) {
+            if (armed) run() else {
+                armed = true
+                ((row.getChildAt(0) as LinearLayout).getChildAt(0) as android.widget.TextView).apply { text = again; setTextColor(Tone.WARN) }
+            }
+        }
+        return row
+    }
+
+    private fun accessRows() = arrayOf(
+        item("See and tap", if (screenOn) "On" else "To find the right button and press it", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
+            end = if (screenOn) null else badge("Turn on")) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        line(),
+        item("Hear you", if (micOn) "On. Your phone’s speech service turns it into text" else "Only while you talk to it. You can type instead",
+            start = dot(if (micOn) StatusDot.State.OK else StatusDot.State.EMPTY), end = if (micOn) null else badge("Turn on")) { askMic() },
+    )
+
+    private fun askMic() {
+        if (micOn) return
+        // After two refusals Android no longer shows its question, so go to the switch itself.
+        val asked = getPreferences(MODE_PRIVATE)
+        if (asked.getBoolean("mic", false) && !shouldShowRequestPermissionRationale(Manifest.permission.RECORD_AUDIO)) {
+            startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+        } else {
+            asked.edit().putBoolean("mic", true).apply()
+            requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+        }
+    }
+
+    private fun signIn() = background("Finish signing in in your browser") {
+        chatGpt.signIn { url -> runOnUiThread { browse(url) } }
+        models = null
+        runOnUiThread { if (!config.setupDone) open(Page.ACCESS) else open(Page.HOME) }
+    }
+
+    // ---- setup
+
+    private fun welcome() = ui.column().apply {
+        setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(20))
+        addView(View(context).apply { layoutParams = ui.lp(1, 0, 0.8f) })
+        addView(ui.row(
+            ui.logo(), ui.text("Search YouTube for bread recipes", 14, lines = 1).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 10, right = 8) },
+            StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(ui.dp(18), ui.dp(18)) },
+            ui.icon(R.drawable.ic_stop, 32, Tone.INK).apply { background = ui.flat(Tone.TEXT, 16); val p = ui.dp(7); setPadding(p, p, p, p); layoutParams = ui.lp(ui.dp(32), ui.dp(32), left = 10) },
+        ).apply {
+            background = ui.surface(); setPadding(ui.dp(8), ui.dp(6), ui.dp(6), ui.dp(6))
+            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        })
+        addView(gap())
+        addView(ui.text("Your phone,\nby voice or text", 36, strong = true).apply { letterSpacing = -0.026f })
+        addView(ui.text("Say what you want, or type it. OpenPhone sees your screen and does the tapping.", 16, Tone.TEXT2)
+            .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); setLineSpacing(0f, 1.15f) })
+        addView(foot("Set up OpenPhone") { open(Page.CHOOSE) })
+    }
+
+    private fun choose() = step("Choose your AI", "It reads your screen and works out the steps. You can switch any time.").apply {
+        addView(ui.column(
+            ui.row(ui.icon(R.drawable.ic_chat, 26), gap(), badge("Best for most people")),
+            ui.text(if (chatGpt.signedIn) "ChatGPT is ready" else "Use ChatGPT", 24, strong = true).apply { layoutParams = ui.lp(WRAP, WRAP, top = 56) },
+            ui.text(if (chatGpt.signedIn) "Signed in as ${chatGpt.email}." else "Sign in with the account you have. Requests count toward your plan.", 15)
+                .apply { layoutParams = ui.lp(WRAP, WRAP, top = 4) },
+        ).apply {
+            // Dark enough under the words for white text to stay readable.
+            background = ui.pressable(GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Tone.SKY, Tone.ACCENT, Tone.INDIGO)).apply { cornerRadius = ui.dp(20).toFloat() }, 20)
+            setPadding(ui.dp(18), ui.dp(18), ui.dp(18), ui.dp(18))
+            accessibilityDelegate = ui.asButton
+            setOnClickListener { if (chatGpt.signedIn) open(Page.ACCESS) else signIn() }
+        })
+        addView(ui.column(item("Use a key or your own server", if (hasKey) "Saved: ${config.model}" else "OpenAI, OpenRouter, Ollama and others that work the same way",
+            start = ui.icon(R.drawable.ic_key, 22, Tone.ICE).apply { layoutParams = ui.lp(ui.dp(22), ui.dp(22), right = 14) }, end = chevron()) { open(Page.KEY) },
+        ).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)); layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10) })
+        if (busy.isNotEmpty()) addView(note(busy, StatusDot.State.BUSY))
+        if (problem.isNotEmpty()) addView(note(problem, StatusDot.State.NEEDED))
+        addView(gap())
+        addView(if (hasAi) foot("Continue") { open(Page.ACCESS) } else foot("Sign in with ChatGPT", "Decide later", { open(Page.ACCESS) }) { signIn() })
+    }
+
+    private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow two things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
+        addView(ui.column(*accessRows()).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
+        if (!screenOn) addView(hint("In the list that opens, choose Downloaded apps, then OpenPhone, and switch it on."))
+        addView(gap())
+        addView(when {
+            !screenOn -> foot("Turn on See and tap", "Not now", { open(Page.READY) }) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            !micOn -> foot("Turn on microphone", "Type instead", { open(Page.READY) }) { askMic() }
+            else -> foot("Continue") { open(Page.READY) }
+        })
+    }
+
+    private fun ready() = step(
+        if (hasAi && screenOn) "You’re ready" else "Almost there",
+        if (hasAi && screenOn) "Look for the blue mountain at the edge of your screen. It stays on top of every app."
+        else "You can finish the rest in settings whenever you like.",
+    ).apply {
+        addView(ui.column(
+            fact("Tap it", "Type a task, or use the buttons for back, home and more"), line(),
+            fact("Hold it", "Talk instead of typing"), line(),
+            fact("Drag it", "Put it wherever it isn’t in the way"),
+        ).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
+        addView(gap())
+        addView(foot("Start using OpenPhone") { config.setupDone = true; open(Page.HOME) })
+    }
+
+    private fun fact(title: String, second: String) = ui.column(ui.text(title, 15, strong = true), ui.text(second, 13, Tone.TEXT2))
+        .apply { setPadding(0, ui.dp(11), 0, ui.dp(11)) }
+
+    // ---- settings
+
+    private fun modelName() = models?.firstOrNull { it.slug == config.chatModel }?.name
+        ?: config.chatModel.ifEmpty { "suggested model" }.replace("gpt-", "GPT-").split('-').let { p ->
+            if (p.size > 2) p.take(2).joinToString("-") + " " + p.drop(2).joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else p.joinToString("-")
+        }
+
+    private fun home() = ui.column().apply {
+        setPadding(ui.dp(12), ui.dp(20), ui.dp(12), ui.dp(20))
+        val missing = when { !hasAi -> "Choose an AI to start"; !screenOn -> "Turn on See and tap to start"; else -> "" }
+        addView(ui.row(
+            ui.logo(44),
+            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
+                .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14) },
+        ).apply { setPadding(ui.dp(8), 0, ui.dp(8), 0); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
+        addView(ui.column(
+            item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
+            item("Thinking", Thinking.name(config.effort), end = chevron()) { open(Page.THINKING) }, line(),
+            item("Ask before", if (config.askEveryTime) "Every action" else "Sending, buying, deleting and changing settings", end = chevron()) { open(Page.ASK) }, line(),
+            item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
+            switchRow("Send pictures of the screen", "Only when the text on it isn’t enough", config.sendScreenshots) { config.sendScreenshots = it }, line(),
+            item("More", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}", end = chevron()) { open(Page.MORE) },
+        ).apply { background = ui.surface(); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
+    }
+
+    private fun pick(m: ChatGpt.ModelInfo) {
+        config.chatModel = m.slug
+        config.efforts = m.efforts
+        if (config.effort !in m.efforts) config.effort = m.efforts.first()
+        render()
+    }
+
+    private fun ai() = sheet("Your AI").apply {
+        val box = getChildAt(0) as LinearLayout
+        if (chatGpt.signedIn) {
+            box.addView(item("ChatGPT", chatGpt.email.ifEmpty { "Signed in" }, start = dot(StatusDot.State.OK)) {})
+            models?.let { list ->
+                box.addView(section("Model"))
+                val current = config.chatModel.ifEmpty { list.firstOrNull()?.slug.orEmpty() }
+                list.forEach { m ->
+                    val time = speeds[m.slug]?.let { "%.1f s, the slower of two tries".format(it / 1000.0) }.orEmpty()
+                    val fastest = speeds.isNotEmpty() && speeds.minByOrNull { it.value }?.key == m.slug
+                    box.addView(choice(m.name, time, m.slug == current, if (fastest) "Fastest" else null) { pick(m) })
+                }
+                box.addView(line())
+                box.addView(item("Time each model", "Takes about a minute and uses a little of your plan", end = chevron()) { background("Timing your models") { time(list) } })
+            }
+            box.addView(line())
+            box.addView(item("See your usage", "Opens ChatGPT", end = chevron()) { browse("https://chatgpt.com/settings/usage") })
+            box.addView(line())
+            box.addView(careful("Sign out", "", "Tap again to sign out") {
+                background("Signing out") {
+                    val revoked = chatGpt.signOut()
+                    models = null; speeds = emptyMap()
+                    if (!revoked) runOnUiThread { toast("Signed out here. Also disconnect OpenPhone in ChatGPT settings.") }
+                }
+            })
+        } else {
+            box.addView(item("Use ChatGPT", "Sign in with the account you have", start = dot(StatusDot.State.EMPTY), end = badge("Suggested")) { signIn() })
+        }
+        box.addView(line())
+        box.addView(item("Use a key or your own server", when {
+            chatGpt.signedIn && hasKey -> "Saved. Used when you’re signed out of ChatGPT"; hasKey -> config.model
+            chatGpt.signedIn -> "Used when you’re signed out of ChatGPT"; else -> "OpenAI, OpenRouter, Ollama and others that work the same way"
+        }, end = chevron()) { open(Page.KEY) })
+    }
+
+    private fun time(list: List<ChatGpt.ModelInfo>) {
+        val prompt = "Task: Open the battery page\nApp: com.android.settings\nPast actions:\nElements:\n" +
+            "0. button \"Wi-Fi\"\n1. button \"Bluetooth\"\n2. button \"Battery\"\n3. button \"Display\""
+        speeds = list.take(8).mapNotNull { m ->
+            val effort = m.efforts.first()
+            val ms = (1..2).map {
+                val start = System.currentTimeMillis()
+                runCatching { PlanModel(chatGpt, m.slug, effort).ask(prompt, null) }.fold({ System.currentTimeMillis() - start }, { Long.MAX_VALUE })
+            }.max()
+            Log.i("OpenPhone", "Speed ${m.slug} $effort: ${if (ms == Long.MAX_VALUE) "failed" else "$ms ms"}")
+            if (ms == Long.MAX_VALUE) null else m.slug to ms
+        }.toMap()
+        if (speeds.isEmpty()) throw IllegalStateException("No model answered. Check your connection and try again.")
+    }
+
+    private fun thinking() = sheet("Thinking").apply {
+        val box = getChildAt(0) as LinearLayout
+        (if (chatGpt.signedIn) config.efforts else Thinking.COMMON).forEach { level ->
+            val about = when (level) { "low" -> "Quick, and enough for most tasks"; "medium" -> "For tasks with many steps"; "high" -> "Careful, and noticeably slower"; else -> "" }
+            box.addView(choice(Thinking.name(level), about, level == config.effort, if (level == Thinking.DEFAULT) "Suggested" else null) { config.effort = level; render() })
+        }
+        box.addView(hint("More thinking is slower and uses more of your plan."))
+    }
+
+    private fun askBefore() = sheet("Ask before",
+        choice("Only when it matters", "Sending, posting, calling, paying, deleting, installing, and changing phone settings", !config.askEveryTime, "Suggested") { config.askEveryTime = false; render() },
+        choice("Every action", "Slower. You approve each step", config.askEveryTime) { config.askEveryTime = true; render() },
+        hint("In banking and payment apps it always asks. It never opens password apps or fills in passwords. You can press Stop at any time."),
+    )
+
+    private fun permissions() = sheet("Access", *accessRows())
+
+    private fun input(name: String, value: String, secret: Boolean = false): Pair<View, EditText> {
+        val e = EditText(this).apply {
+            setText(value); textSize = 15f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3); isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_VARIATION_URI
+            background = ui.flat(Tone.WELL, 14, Tone.FILL_ON); setPadding(ui.dp(14), 0, ui.dp(14), 0)
+            setOnFocusChangeListener { _, on -> background = ui.flat(Tone.WELL, 14, if (on) Tone.ICE else Tone.FILL_ON) }
+            layoutParams = ui.lp(FILL_WIDTH, ui.dp(48)); contentDescription = name
+        }
+        return ui.column(section(name), e) to e
+    }
+
+    private fun key(): View {
+        val (a, url) = input("Address", config.baseUrl)
+        val (b, model) = input("Model name", config.model)
+        val (c, key) = input("Key", "", true)
+        key.hint = if (config.apiKey.isEmpty()) "Paste your key" else "Saved. Leave empty to keep it"
+        val warn = hint("").apply { setTextColor(Tone.WARN); visibility = View.GONE }
+        return sheet("Key or your own server", a, b, c, hint("Your key is encrypted on this phone. The address above receives your tasks and screen text."), warn,
+            ui.row(gap(), ui.button("Save", primary = true) {
+                when {
+                    !Policy.endpointAllowed(url.text.toString()) -> { warn.text = "Use an address that starts with https. Plain http works only on your own network."; warn.visibility = View.VISIBLE }
+                    model.text.isBlank() -> { warn.text = "Add the name of a model that can see pictures."; warn.visibility = View.VISIBLE }
+                    else -> {
+                        // A saved key is never carried over to a different provider address.
+                        if (url.text.toString().trim().trimEnd('/') != config.baseUrl) config.apiKey = ""
+                        config.baseUrl = url.text.toString()
+                        config.model = model.text.toString()
+                        if (key.text.isNotEmpty()) config.apiKey = key.text.toString()
+                        toast("Saved")
+                        open(if (config.setupDone) Page.AI else Page.ACCESS)
+                    }
+                }
+            }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 6) },
+        )
+    }
+
+    private fun more() = sheet("More",
+        careful("Forget recent and learned tasks", "Removes the shortcuts OpenPhone made from what you asked", "Tap again to forget them") { config.forget(); toast("Forgotten"); render() }, line(),
+        item("Set up again", "Your AI and settings stay", end = chevron()) { config.setupDone = false; open(Page.WELCOME) }, line(),
+        item("Design based on Opensky", "By Saad Kamal and contributors, MIT license", end = chevron()) { browse("https://github.com/saadkamal/opensky") },
+    )
 }

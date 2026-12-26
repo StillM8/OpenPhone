@@ -6,10 +6,11 @@
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
     </queries>
-    <application android:label="OpenPhone" android:icon="@android:drawable/ic_menu_compass"
+    <application android:label="OpenPhone" android:icon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.DeviceDefault">
-        <activity android:name=".MainActivity" android:exported="true">
+        android:theme="@style/App">
+        <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
         </activity>
         <service android:name=".AgentService" android:exported="true"

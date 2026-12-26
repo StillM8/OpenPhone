@@ -85,6 +85,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onOpen() = warmUp()
     override fun onPause(paused: Boolean) { this.paused = paused }
     override fun onAdd(text: String) { notes.add(text); paused = false }
+    override fun onSettings() {
+        overlay.showBubble()
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+    }
     override fun onControl(action: Action) { worker.execute { runCatching { perform(action, null) } } }
 
     /** Things the user added while the task was running. */

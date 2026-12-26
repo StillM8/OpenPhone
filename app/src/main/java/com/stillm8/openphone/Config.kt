@@ -30,6 +30,11 @@ class Config(context: Context) {
         get() = prefs.getBoolean("shots", true)
         set(v) = prefs.edit().putBoolean("shots", v).apply()
 
+    /** Setup was finished or skipped once, so the app opens on settings. */
+    var setupDone: Boolean
+        get() = prefs.getBoolean("setupDone", false)
+        set(v) = prefs.edit().putBoolean("setupDone", v).apply()
+
     var chatModel: String
         get() = prefs.getString("chatModel", "")!!
         set(v) = prefs.edit().putString("chatModel", v).apply()

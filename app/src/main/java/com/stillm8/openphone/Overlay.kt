@@ -10,17 +10,18 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
-import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
+import android.text.Editable
 import android.text.InputType
-import android.text.TextUtils
+import android.text.TextWatcher
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
@@ -39,6 +40,7 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onTask(text: String)
         fun onStop()
         fun onOpen()
+        fun onSettings()
         /** A control button: runs on the phone and leaves the panel open. */
         fun onControl(action: Action)
         /** Holds the running task while the user adds something to it. */
@@ -48,6 +50,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private val wm = context.getSystemService(WindowManager::class.java)
     private val config = Config(context)
+    private val ui = Style(context)
     private var panel: View? = null
     private var mark: View? = null
     private var answer: ((Boolean) -> Unit)? = null
@@ -57,44 +60,36 @@ class Overlay(private val context: Context, private val host: Host) {
     private var adding = false
     private var lastStatus = "Working…"
 
-    private fun dp(v: Int) = (v * context.resources.displayMetrics.density).toInt()
+    private fun dp(v: Int) = ui.dp(v)
     private val screenW get() = context.resources.displayMetrics.widthPixels
     private val screenH get() = context.resources.displayMetrics.heightPixels
 
     // ---- building blocks
 
-    private fun shape(color: Int, radius: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(radius).toFloat() }
+    private fun label(text: String, lines: Int) = ui.text(text, 14, lines = lines).apply { setPadding(dp(8), 0, dp(4), 0) }
 
-    private fun label(text: String, lines: Int) = TextView(context).apply {
-        this.text = text; setTextColor(Color.WHITE); textSize = 14f; maxLines = lines; ellipsize = TextUtils.TruncateAt.END
-        setPadding(dp(4), dp(4), dp(8), dp(4))
+    private fun chip(text: String, onClick: () -> Unit) = ui.button(text, height = 36) { onClick() }.apply {
+        setPadding(dp(14), 0, dp(14), 0); maxWidth = dp(200)
+        layoutParams = ui.lp(WRAP, WRAP, right = 6)
     }
 
-    private fun chip(text: String, color: Int = Color.rgb(52, 56, 68), onClick: () -> Unit) = TextView(context).apply {
-        this.text = text; setTextColor(Color.WHITE); textSize = 14f; maxLines = 1; gravity = Gravity.CENTER
-        maxWidth = dp(200); ellipsize = TextUtils.TruncateAt.END
-        minHeight = dp(40)
-        setPadding(dp(14), 0, dp(14), 0)
-        background = shape(color, 20)
-        layoutParams = LinearLayout.LayoutParams(LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT)
-            .apply { setMargins(dp(3), dp(3), dp(3), dp(3)) }
-        setOnClickListener { onClick() }
+    /** The bar: the logo first, then what is going on, then round buttons that never move. */
+    private fun bar(vararg views: View) = ui.row(ui.logo(), *views).apply {
+        minimumHeight = dp(40)
     }
 
-    private fun row(vararg views: View) = LinearLayout(context).apply {
-        gravity = Gravity.CENTER_VERTICAL
-        views.forEach { addView(it) }
-    }
-
-    private fun scroller(views: List<View>) = HorizontalScrollView(context).apply {
-        isHorizontalScrollBarEnabled = false
-        addView(row(*views.toTypedArray()))
-    }
-
-    private fun box(radius: Int) = LinearLayout(context).apply {
+    private fun box(radius: Int = 22) = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
-        setPadding(dp(8), dp(6), dp(8), dp(6))
-        background = shape(Color.argb(240, 24, 26, 32), radius)
+        setPadding(dp(8), dp(4), dp(6), dp(4))
+        background = ui.surface(radius)
+    }
+
+    /** Looks like the text field and opens it. */
+    private fun field(hint: String, onClick: () -> Unit) = label(hint, 1).apply {
+        setTextColor(Tone.TEXT3); gravity = Gravity.CENTER_VERTICAL
+        accessibilityDelegate = ui.asButton
+        setOnClickListener { onClick() }
+        layoutParams = ui.lp(0, dp(40), 1f)
     }
 
     // ---- windows
@@ -179,9 +174,8 @@ class Overlay(private val context: Context, private val host: Host) {
     /** Tap for controls, hold to talk, drag to move. */
     fun showBubble() {
         adding = false
-        val bubble = TextView(context).apply {
-            text = "OP"; setTextColor(Color.WHITE); textSize = 13f; gravity = Gravity.CENTER; alpha = 0.85f
-            background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(BLUE) }
+        val bubble = ui.logo(44).apply {
+            alpha = 0.94f; contentDescription = "OpenPhone. Tap for controls, hold to talk"
         }
         show(bubble, anchored().apply { width = dp(44); height = dp(44) })
         movable(bubble, anchor = true, onHold = { host.onOpen(); showListening(false) }) { showControls() }
@@ -189,36 +183,55 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun showControls() {
         host.onOpen()
-        fun control(name: String, action: Action) = chip(name) { host.onControl(action) }
-        val title = label("Hold bubble to talk", 1).apply { setTextColor(Color.LTGRAY); textSize = 12f }
-        val view = box(20).apply {
-            addView(row(
-                title.apply { layoutParams = LinearLayout.LayoutParams(0, dp(40), 1f); gravity = Gravity.CENTER_VERTICAL },
-                thinkingChip(), chip("Close") { showBubble() },
+        fun tile(icon: Int, name: String, onClick: () -> Unit) = ui.column(
+            ui.icon(icon, 20), ui.text(name, 12, Tone.TEXT2, lines = 1).apply { gravity = Gravity.CENTER; setPadding(0, dp(3), 0, 0) },
+        ).apply {
+            gravity = Gravity.CENTER; minimumHeight = dp(54)
+            background = ui.pressable(ui.flat(Tone.FILL, 14), 14)
+            layoutParams = ui.lp(0, WRAP, 1f, 2, 2, 2, 2)
+            accessibilityDelegate = ui.asButton
+            setOnClickListener { onClick() }
+        }
+        fun control(icon: Int, name: String, action: Action) = tile(icon, name) { host.onControl(action) }
+        val view = box().apply {
+            setPadding(dp(8), dp(6), dp(8), dp(8))
+            val head = bar(
+                field("Ask OpenPhone…") { showType(false) },
+                ui.round(R.drawable.ic_gear, "Settings") { host.onSettings() },
+                ui.round(R.drawable.ic_close, "Close") { showBubble() },
+                ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(false) },
+            )
+            addView(head)
+            addView(ui.row(
+                control(R.drawable.ic_back, "Back", Action.Back), control(R.drawable.ic_home, "Home", Action.Home),
+                control(R.drawable.ic_recents, "Recents", Action.Control("recents")),
+                control(R.drawable.ic_down, "Down", Action.Swipe("up")), control(R.drawable.ic_up, "Up", Action.Swipe("down")),
+                control(R.drawable.ic_bell, "Alerts", Action.Control("notifications")),
+            ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) })
+            addView(ui.row(
+                control(R.drawable.ic_torch, "Torch", Action.Control("torch")),
+                control(R.drawable.ic_quieter, "Quieter", Action.Control("volume down")),
+                control(R.drawable.ic_louder, "Louder", Action.Control("volume up")),
+                control(R.drawable.ic_play, "Play", Action.Control("play pause")),
+                tile(R.drawable.ic_capture, "Capture") { showBubble(); host.onTask("take a screenshot") },
+                control(R.drawable.ic_lock, "Lock", Action.Control("lock")),
             ))
-            addView(scroller(listOf(
-                control("Back", Action.Back), control("Home", Action.Home),
-                control("Down", Action.Swipe("up")), control("Up", Action.Swipe("down")),
-                control("Recents", Action.Control("recents")), control("Alerts", Action.Control("notifications")),
-                control("Torch", Action.Control("torch")), control("Vol +", Action.Control("volume up")),
-                control("Vol −", Action.Control("volume down")), control("Play/Pause", Action.Control("play pause")),
-                chip("Screenshot") { showBubble(); host.onTask("take a screenshot") },
-                control("Lock", Action.Control("lock")),
-            )))
-            val recent = config.recentTasks
-            if (recent.isNotEmpty()) addView(scroller(recent.map { t -> chip(t, Color.rgb(38, 58, 120)) { host.onTask(t) } }))
-            addView(row(
-                chip("Speak", BLUE) { showListening(false) }.stretch(), chip("Type") { showType(false) }.stretch(),
-            ))
+            val chips = listOf(thinkingChip()) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
+            addView(HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20))
+                layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, top = 6, right = 2)
+                addView(ui.row(*chips.toTypedArray()))
+            })
         }
         show(view, card(Gravity.BOTTOM, false))
-        movable(title, anchor = false)
+        movable((view.getChildAt(0) as ViewGroup).getChildAt(0), anchor = false)
     }
 
-    private fun View.stretch() = apply { (layoutParams as LinearLayout.LayoutParams).apply { width = 0; weight = 1f } }
+    private fun View.stretch(left: Int = 0) = apply { layoutParams = ui.lp(0, WRAP, 1f, left = left) }
 
     private fun thinkingChip(): TextView {
         val c = chip("") {}
+        c.background = ui.pressable(ui.flat(Tone.WELL, 18, Tone.FILL_ON), 18)
         fun refresh() { c.text = "Thinking: ${Thinking.name(config.effort).substringBefore(" (")}" }
         c.setOnClickListener { config.effort = Thinking.next(config.effort, config.efforts); refresh() }
         refresh()
@@ -242,15 +255,24 @@ class Overlay(private val context: Context, private val host: Host) {
         if (add) { adding = true; host.onPause(true) }
         val input = EditText(context).apply {
             hint = if (add) "Add or change something" else "What should I do?"
-            setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); textSize = 15f
+            setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3); textSize = 15f; background = null
+            setPadding(dp(8), 0, dp(4), 0)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             imeOptions = EditorInfo.IME_ACTION_GO
             setOnEditorActionListener { v, _, _ -> send(v.text.toString(), add); true }
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            layoutParams = ui.lp(0, dp(44), 1f)
         }
-        val view = box(24).apply {
-            addView(row(input, chip("Go", BLUE) { send(input.text.toString(), add) }, chip("×") { dismiss(add) }))
-        }
+        val talk = ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(add) }
+        val go = ui.round(R.drawable.ic_send, "Send", Style.Kind.WHITE) { send(input.text.toString(), add) }.apply { visibility = View.GONE }
+        input.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(e: Editable) {
+                go.visibility = if (e.isBlank()) View.GONE else View.VISIBLE
+                talk.visibility = if (e.isBlank()) View.VISIBLE else View.GONE
+            }
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        })
+        val view = box().apply { addView(bar(input, ui.round(R.drawable.ic_close, "Close") { dismiss(add) }, talk, go)) }
         show(view, card(Gravity.BOTTOM, true).apply {
             softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE
         })
@@ -265,8 +287,9 @@ class Overlay(private val context: Context, private val host: Host) {
             return
         }
         if (add) { adding = true; host.onPause(true) }
-        val heard = label("Listening…", 3).apply { maxWidth = dp(220) }
-        val view = box(24).apply { addView(row(heard, chip("×") { dismiss(add) })) }
+        val heard = label("Listening…", 3).apply { maxWidth = dp(200) }
+        val wave = WaveView(context).apply { layoutParams = ui.lp(dp(64), dp(26), left = 8) }
+        val view = box().apply { addView(bar(wave, heard, ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) })) }
         show(view, anchored())
         movable(heard, anchor = true)
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
@@ -280,7 +303,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 }
                 override fun onReadyForSpeech(params: Bundle?) = Unit
                 override fun onBeginningOfSpeech() = Unit
-                override fun onRmsChanged(rmsdB: Float) = Unit
+                override fun onRmsChanged(rmsdB: Float) { wave.target = ((rmsdB + 2) / 12).coerceIn(0f, 1f) }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -298,10 +321,15 @@ class Overlay(private val context: Context, private val host: Host) {
         lastStatus = text
         if (adding) return
         (panel?.tag as? TextView)?.let { it.text = text; clearMark(); return }
-        val status = label(text, 1).apply { maxWidth = dp(150) }
-        val view = box(24).apply {
+        val status = label(text, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val busy = StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(dp(18), dp(18), left = 4, right = 4) }
+        val view = box().apply {
             tag = status
-            addView(row(status, chip("Add") { showType(true) }, chip("Stop", RED) { host.onStop() }))
+            addView(bar(
+                status, busy,
+                chip("Add") { showType(true) }.apply { layoutParams = ui.lp(WRAP, WRAP, left = 4) },
+                ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
+            ))
         }
         show(view, anchored())
         movable(status, anchor = true)
@@ -311,12 +339,19 @@ class Overlay(private val context: Context, private val host: Host) {
 
     fun showResult(text: String, stay: Boolean = false) {
         adding = false
-        val result = label(text, 6).apply { maxWidth = dp(260) }
-        val view = box(20).apply {
-            addView(result)
-            addView(row(chip("Speak", BLUE) { host.onOpen(); showListening(false) }, chip("Type") { host.onOpen(); showType(false) }, chip("×") { showBubble() }))
+        val result = label(text, 6).apply {
+            layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
+            setLineSpacing(0f, 1.15f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        show(view, anchored())
+        val view = box().apply {
+            addView(bar(
+                field("Ask a follow-up…") { host.onOpen(); showType(false) },
+                ui.round(R.drawable.ic_close, "Close") { showBubble() },
+                ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { host.onOpen(); showListening(false) },
+            ))
+            addView(result)
+        }
+        show(view, anchored().apply { width = minOf(screenW - dp(24), dp(290)) })
         movable(result, anchor = true)
         // Long enough to read and follow up, then back to the bubble.
         if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L)
@@ -326,10 +361,17 @@ class Overlay(private val context: Context, private val host: Host) {
         adding = false
         answer = reply
         fun done(yes: Boolean) { val a = answer; answer = null; a?.invoke(yes) }
-        val text = label(question, 6)
-        val view = box(20).apply {
-            addView(text)
-            addView(row(chip("Stop", RED) { done(false); host.onStop() }.stretch(), chip("Allow", BLUE) { done(true) }.stretch()))
+        fun no() { done(false); host.onStop() }
+        val text = ui.text(question.substringBefore('\n') + "?", 17, strong = true, lines = 5)
+        val why = question.substringAfter('\n', "").trim()
+        val view = box().apply {
+            addView(bar(label("Waiting for you", 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }, ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { no() }))
+            addView(ui.column(text).apply {
+                setPadding(dp(8), dp(8), dp(10), dp(10))
+                if (why.isNotEmpty()) addView(ui.text(why, 14, Tone.TEXT2, lines = 4).apply { layoutParams = ui.lp(WRAP, WRAP, top = 4) })
+                addView(ui.row(ui.button("Don’t allow") { no() }.stretch(), ui.button("Allow", primary = true) { done(true) }.stretch(9))
+                    .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 16) })
+            })
         }
         // Keep the card away from the thing it is asking about.
         val low = target != null && target.centerY() > screenH / 2
@@ -346,17 +388,19 @@ class Overlay(private val context: Context, private val host: Host) {
     }
 
     private fun highlight(target: Rect) {
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE; strokeWidth = dp(4).toFloat(); color = Color.rgb(255, 60, 110)
-        }
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
         val view = object : View(context) {
             override fun onDraw(canvas: Canvas) {
                 val at = IntArray(2).also { getLocationOnScreen(it) }
-                canvas.drawRoundRect(
-                    (target.left - at[0]).toFloat(), (target.top - at[1]).toFloat(),
-                    (target.right - at[0]).toFloat(), (target.bottom - at[1]).toFloat(),
-                    dp(8).toFloat(), dp(8).toFloat(), paint,
-                )
+                val d = resources.displayMetrics.density
+                fun ring(width: Float, out: Float, color: Int) {
+                    paint.strokeWidth = width * d; paint.color = color
+                    // Stay on screen when the target touches an edge.
+                    val x = (target.left - at[0] - out * d).coerceAtLeast(3 * d); val y = (target.top - at[1] - out * d).coerceAtLeast(3 * d)
+                    canvas.drawRoundRect(x, y, (target.right - at[0] + out * d).coerceAtMost(this.width - 3 * d), target.bottom - at[1] + out * d, 10 * d, 10 * d, paint)
+                }
+                // A white edge keeps the mark clear on any page.
+                ring(12f, 1f, Color.argb(50, 124, 196, 255)); ring(7f, 0f, Color.WHITE); ring(3f, 0f, Tone.ACCENT)
             }
         }
         val p = params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP, false).apply {
@@ -380,10 +424,5 @@ class Overlay(private val context: Context, private val host: Host) {
         p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         wm.updateViewLayout(view, p)
-    }
-
-    private companion object {
-        val BLUE = Color.rgb(55, 90, 230)
-        val RED = Color.rgb(150, 45, 55)
     }
 }
