@@ -218,7 +218,7 @@ task("notch")
 
 # The same with movement, filmed, and then at the bottom of the screen.
 sh("settings put global animator_duration_scale 1")
-prefs(notch=True, hideBubble=True)
+prefs(notch=True, hideBubble=True, notchStyle="CIRCLE")
 sh("input keyevent 3")
 time.sleep(1)
 film = subprocess.Popen(["adb", "shell", "screenrecord --time-limit 14 /sdcard/film.mp4"])

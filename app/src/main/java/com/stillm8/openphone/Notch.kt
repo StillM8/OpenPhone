@@ -25,10 +25,11 @@ object Notch {
         }
     }
 
-    /** The shape [part] of the way from [a] to [b]. */
+    /** The shape [part] of the way from [a] to [b]. It first comes down from the camera and then gets wide. */
     fun between(a: Shape, b: Shape, part: Float): Shape {
-        fun at(x: Int, y: Int) = (x + (y - x) * part).roundToInt()
-        return Shape(at(a.left, b.left), at(a.top, b.top), at(a.width, b.width), at(a.height, b.height))
+        val down = 1 - (1 - part) * (1 - part); val wide = part * part
+        fun at(x: Int, y: Int, p: Float) = (x + (y - x) * p).roundToInt()
+        return Shape(at(a.left, b.left, wide), at(a.top, b.top, down), at(a.width, b.width, wide), at(a.height, b.height, part))
     }
 
     /** The room each of the two buttons gets, in dp. */

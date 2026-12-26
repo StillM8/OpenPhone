@@ -28,7 +28,8 @@ class CoreTest {
     @Test fun aPieceWidens() {
         val a = Notch.Shape(500, 10, 80, 80); val b = Notch.Shape(200, 100, 680, 150)
         assertEquals(a, Notch.between(a, b, 0f)); assertEquals(b, Notch.between(a, b, 1f))
-        assertEquals(540, Notch.between(a, b, 0.5f).center)
+        val half = Notch.between(a, b, 0.5f)
+        assertEquals(540, half.center); assertTrue(half.top > 70 && half.width < 260)
     }
 
     @Test fun listeningTimesHaveNames() {
