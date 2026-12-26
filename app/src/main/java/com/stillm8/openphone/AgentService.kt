@@ -603,6 +603,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (next == Next.ASK_AGAIN) { record = null; setback(id, history); break }
                 val before = lastOutline
                 now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                // A slow phone can take a moment to open a page. Waiting for it is quicker than asking again.
+                if (step.action is Action.Tap && now.outline() == before) now = change(id, before) ?: now
                 // Never carry on to "done" after a tap that did nothing.
                 if (step.action is Action.Tap && now.outline() == before) {
                     Log.i("OpenPhone", "Tap changed nothing, asking again")
@@ -628,6 +630,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
         }
         finish(id, "I couldn’t finish this. Say “carry on” to keep trying.", ok = false)
+    }
+
+    /** Waits a little longer for the screen to become something other than [before]. */
+    private fun change(id: Int, before: String): Screen? {
+        val deadline = System.currentTimeMillis() + 1500
+        while (id == run && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+            forgetScreen()
+            if (onMain { readScreen() }.outline() != before) return settle()
+        }
+        return null
     }
 
     /** Waits for [text] to appear on the screen, or null when it doesn't. */
