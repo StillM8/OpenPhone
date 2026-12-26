@@ -3,6 +3,9 @@ package com.stillm8.openphone
 import android.Manifest
 import android.app.Activity
 import android.app.role.RoleManager
+import android.app.ActivityManager
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -10,6 +13,8 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Process
+import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.text.InputType
@@ -54,7 +59,7 @@ class MainActivity : Activity() {
             WindowInsets.CONSUMED
         }
         val saved = savedInstanceState?.getString("page")?.let { Page.valueOf(it) }
-        open(saved ?: if (config.setupDone) Page.HOME else Page.WELCOME, animate = false)
+        open(saved ?: if (intent.hasExtra(FIX) && config.setupDone) Page.PERMISSIONS else if (config.setupDone) Page.HOME else Page.WELCOME, animate = false)
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("page", page.name) }
@@ -64,7 +69,9 @@ class MainActivity : Activity() {
         super.onResume()
         AgentService.onConnected = { if (page != Page.KEY) render() }
         if (page != Page.KEY) render()
+        if (screenOn && AgentService.running == null) holder.postDelayed({ if (stopped && page != Page.KEY && !isDestroyed) render() }, STARTING)
     }
+    override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) }
     override fun onPause() { AgentService.onConnected = null; super.onPause() }
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
@@ -94,9 +101,20 @@ class MainActivity : Activity() {
         get() = AgentService.running == null &&
             getSystemService(UserManager::class.java).hasUserRestriction("no_non_tool_accessibility_service")
 
-    private val screenOn: Boolean
-        get() = !shutOut && Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
-            .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(this, AgentService::class.java) }
+    private val screenOn: Boolean get() = !shutOut && AgentService.enabled(this)
+
+    /**
+     * Switched on in Android's settings, but not running. Xiaomi phones, among others, end it without switching it off,
+     * and then nothing that opens OpenPhone works. Just after the app starts, Android may still be connecting it.
+     */
+    private val stopped: Boolean
+        get() = screenOn && AgentService.running == null && SystemClock.elapsedRealtime() - Process.getStartElapsedRealtime() > STARTING
+
+    /** Opens the first of [pages] that this phone has, or else the app's own page in Android's settings. */
+    private fun openFirst(vararg pages: Intent) {
+        for (p in pages) if (runCatching { startActivity(p) }.isSuccess) return
+        startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")))
+    }
 
     private val isAssistant get() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
 
@@ -266,8 +284,8 @@ class MainActivity : Activity() {
     }
 
     private fun accessRows() = arrayOf(
-        item("See and tap", if (screenOn) "On" else if (shutOut) "Android’s Advanced Protection blocks apps like this one. OpenPhone can’t work while it is on" else "To find and press buttons", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
-            end = if (screenOn) null else badge("Turn on")) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        item("See and tap", if (stopped) "On, but your phone stopped it. Switch it off and on again in the list that opens" else if (screenOn) "On" else if (shutOut) "Android’s Advanced Protection blocks apps like this one. OpenPhone can’t work while it is on" else "To find and press buttons", start = dot(if (stopped) StatusDot.State.NEEDED else if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
+            end = if (stopped) badge("Fix") else if (screenOn) null else badge("Turn on")) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         line(),
         item("Hear you", if (micOn) "On. Your phone’s speech service turns it into text" else "Only while you talk to it. You can type instead",
             start = dot(if (micOn) StatusDot.State.OK else StatusDot.State.EMPTY), end = if (micOn) null else badge("Turn on")) { askMic() },
@@ -376,7 +394,7 @@ class MainActivity : Activity() {
 
     private fun home() = ui.column().apply {
         setPadding(ui.dp(12), ui.dp(20), ui.dp(12), ui.dp(20))
-        val missing = when { !hasAi -> "Choose an AI to start"; shutOut -> "Android’s Advanced Protection is blocking OpenPhone"; !screenOn -> "Turn on See and tap to start"; else -> "" }
+        val missing = when { !hasAi -> "Choose an AI to start"; shutOut -> "Android’s Advanced Protection is blocking OpenPhone"; !screenOn -> "Turn on See and tap to start"; stopped -> "Your phone stopped OpenPhone. Tap Access to fix it"; else -> "" }
         addView(ui.row(
             ui.logo(44),
             ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else if (config.notch) "Ready. Tap the logo at the top in any app" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
@@ -389,7 +407,7 @@ class MainActivity : Activity() {
             item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
                 end = chevron()) { open(Page.MEMORY) }, line(),
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
-            item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
+            item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || stopped || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
                 (if (config.notch) "Notch" else "Bubble").takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey OpenPhone”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
@@ -473,16 +491,27 @@ class MainActivity : Activity() {
     )
 
     /** Settings that change what is on screen take effect at once. */
-    private fun changed() { AgentService.running?.applyWays() }
+    /** Puts a change into effect, or says why it can't. */
+    private fun changed() { AgentService.running?.applyWays() ?: if (stopped) toast("Your phone stopped OpenPhone, so this can’t work yet. See Access") else Unit }
 
-    private val notesOn get() = Build.VERSION.SDK_INT < 33 || checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-    private fun askNotes() { if (!notesOn) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
+    private val notesOn get() = getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()
+    private fun askNotes() {
+        if (notesOn) return
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+            (page != Page.WAYS || !getPreferences(MODE_PRIVATE).getBoolean("notes", false) || shouldShowRequestPermissionRationale(Manifest.permission.POST_NOTIFICATIONS))) {
+            getPreferences(MODE_PRIVATE).edit().putBoolean("notes", true).apply()
+            return requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3)
+        }
+        // Before Android 13, and after two refusals, only the phone's own switch helps.
+        toast("Your phone blocks notifications from OpenPhone. Allow them here")
+        openFirst(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
+    }
 
     private fun ways() = sheet("Ways to open",
         switchRow(if (config.notch) "Show it at the notch" else "Bubble", if (config.notch) "Off: it only comes out while it works" else "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
-        item("Fit around the notch", if (config.notch) "On. Change its size and place" else "Sit around the camera instead of at the edge", end = chevron()) { open(Page.NOTCH) }, line(),
-        switchRow("Notification", "Stays quietly at the top, with Talk, Type and Controls", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
-        switchRow("Say “Hey OpenPhone”", "Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
+        item("Fit around the notch", if (config.notch) "On. Drag it to fit your camera" else "Sit around the camera instead of at the edge", end = chevron()) { open(Page.NOTCH) }, line(),
+        switchRow("Notification", "Talk, Type and Controls at the top. It also keeps OpenPhone running", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
+        switchRow("Say “Hey OpenPhone”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
             if (it) startWake() else { config.wake = false; changed() }
         }, line(),
         item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
@@ -506,19 +535,22 @@ class MainActivity : Activity() {
         if (!config.notch) return@apply
         val box = getChildAt(0) as LinearLayout
         box.addView(line())
-        box.addView(hint("It starts from what your phone reports. Watch the top of the screen while you change these."))
-        fun row(title: String, fit: Config.Fit) {
-            val value = ui.text("", 14, Tone.TEXT2).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(ui.dp(44), WRAP, left = 6) }
-            fun show() { value.text = config.fit(fit).let { if (it > 0) "+$it" else "$it" } }
-            fun step(by: Int) { config.setFit(fit, config.fit(fit) + by); show(); changed() }
-            show()
-            box.addView(ui.row(
-                ui.text(title, 15, strong = true).apply { layoutParams = ui.lp(0, WRAP, 1f) },
-                ui.round(R.drawable.ic_minus, "$title, less", size = 44) { step(-2) }, value, ui.round(R.drawable.ic_plus, "$title, more", size = 44) { step(2) },
-            ).apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) })
-        }
-        row("Width", Config.Fit.WIDTH); row("Height", Config.Fit.HEIGHT); row("Left or right", Config.Fit.SIDE); row("Down", Config.Fit.DOWN)
-        box.addView(ui.row(gap(), ui.button("Reset") { Config.Fit.values().forEach { config.setFit(it, 0) }; changed(); render() }).apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
+        val place = Notch.place(this@MainActivity)
+        val fit = NotchFitView(this@MainActivity, config, place) { AgentService.running?.onFit() }
+        box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(210), top = 12, bottom = 4) })
+        box.addView(hint("Drag the dots to change the size. Drag the shape to move it. The real one at the top follows along." +
+            if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
+        box.addView(ui.row(
+            ui.button("Reset") { config.fitting = Notch.Fitting(); fit.refit(); AgentService.running?.onFit() }, gap(),
+            ui.button("See it work", primary = true) {
+                val agent = AgentService.running
+                when {
+                    agent == null -> toast("Turn on See and tap first, under Access")
+                    config.hideBubble -> toast("Turn on Show it at the notch first, under Ways to open")
+                    else -> agent.onDemo()
+                }
+            },
+        ).apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
     }
 
     private fun addTile() {
@@ -578,7 +610,35 @@ class MainActivity : Activity() {
         }
     }
 
-    private fun permissions() = sheet("Access", *accessRows())
+    private fun permissions() = sheet("Access", *accessRows(), *keepRows())
+
+    /** Xiaomi's own switches that decide whether an app may stay running. Android has no way to read or set them. */
+    private fun keepRows(): Array<View> = if (!XIAOMI) emptyArray() else arrayOf(
+        line(),
+        hint("Your phone closes apps in the background, and then OpenPhone can’t hear or open. These two stop that:"),
+        item("Autostart", "Switch it on for OpenPhone", end = chevron()) {
+            openFirst(Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"))
+        },
+        line(),
+        item("Battery saver", "Choose No restrictions", end = chevron()) {
+            openFirst(Intent().setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
+                .putExtra("package_name", packageName).putExtra("package_label", "OpenPhone"))
+        },
+    )
+
+    /** What happened lately, for a bug report. The log holds steps and errors, never what was said or on screen. */
+    private fun report(): String {
+        val ends = getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(packageName, 0, 8).joinToString("\n") {
+            "${java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.timestamp))}: reason ${it.reason}, status ${it.status}, ${it.description.orEmpty()}"
+        }
+        val log = runCatching {
+            ProcessBuilder("logcat", "-d", "-t", "1500", "-v", "time", "OpenPhone:I", "AndroidRuntime:E", "*:S").redirectErrorStream(true).start()
+                .inputStream.bufferedReader().readLines().takeLast(120).joinToString("\n")
+        }.getOrDefault("")
+        return "OpenPhone ${packageManager.getPackageInfo(packageName, 0).versionName}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
+            "Service: on=$screenOn running=${AgentService.running != null}. Bubble hidden=${config.hideBubble}, notch=${config.notch}, " +
+            "notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
+    }
 
     private fun input(name: String, value: String, secret: Boolean = false): Pair<View, EditText> {
         val e = EditText(this).apply {
@@ -617,8 +677,19 @@ class MainActivity : Activity() {
     }
 
     private fun more() = sheet("More",
+        item("Copy a problem report", "Recent errors and settings, without what you said or had on screen", end = chevron()) {
+            background("Collecting it") { val text = report(); runOnUiThread {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OpenPhone report", text)); toast("Copied. Paste it wherever you report the problem")
+            } }
+        }, line(),
         careful("Forget recent and learned tasks", "Removes the shortcuts OpenPhone made from what you asked", "Tap again to forget them") { config.forget(); toast("Forgotten"); render() }, line(),
         item("Set up again", "Your AI and settings stay", end = chevron()) { config.setupDone = false; open(Page.WELCOME) }, line(),
         item("Design based on Opensky", "By Saad Kamal and contributors, MIT license", end = chevron()) { browse("https://github.com/saadkamal/opensky") },
     )
+
+    companion object {
+        /** Opens the page that explains what is wrong. */
+        const val FIX = "fix"
+        private const val STARTING = 4000L
+    }
 }

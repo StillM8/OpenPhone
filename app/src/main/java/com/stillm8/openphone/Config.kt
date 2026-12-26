@@ -68,9 +68,12 @@ class Config(context: Context) {
         get() = prefs.getBoolean("hideBubble", false)
         set(v) = prefs.edit().putBoolean("hideBubble", v).apply()
 
-    /** The quiet notification. On by itself while the bubble is hidden, so there is always a way back. */
+    /**
+     * The quiet notification. On by itself while the bubble is hidden, so there is always a way back, and on Xiaomi phones,
+     * where it is also what keeps OpenPhone from being closed in the background.
+     */
     var notification: Boolean
-        get() = prefs.getBoolean("notification", hideBubble)
+        get() = prefs.getBoolean("notification", hideBubble || XIAOMI)
         set(v) = prefs.edit().putBoolean("notification", v).apply()
 
     /** Sit around the camera at the top instead of at the edge. */
@@ -82,6 +85,10 @@ class Config(context: Context) {
     enum class Fit(val from: Int, val to: Int) { WIDTH(-40, 160), HEIGHT(-20, 40), SIDE(-180, 180), DOWN(0, 48) }
     fun fit(f: Fit) = prefs.getInt("notch$f", 0)
     fun setFit(f: Fit, dp: Int) = prefs.edit().putInt("notch$f", dp.coerceIn(f.from, f.to)).apply()
+
+    var fitting: Notch.Fitting
+        get() = Notch.Fitting(fit(Fit.WIDTH), fit(Fit.HEIGHT), fit(Fit.SIDE), fit(Fit.DOWN))
+        set(v) { setFit(Fit.WIDTH, v.wider); setFit(Fit.HEIGHT, v.taller); setFit(Fit.SIDE, v.across); setFit(Fit.DOWN, v.down) }
 
     /** Listening for "Hey OpenPhone". */
     var wake: Boolean
@@ -173,3 +180,6 @@ class Config(context: Context) {
         return g.generateKey()
     }
 }
+
+/** Xiaomi, Redmi and POCO close apps in the background more than others. */
+val XIAOMI = android.os.Build.MANUFACTURER.equals("Xiaomi", true)

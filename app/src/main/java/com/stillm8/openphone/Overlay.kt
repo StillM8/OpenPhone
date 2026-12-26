@@ -133,18 +133,9 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private val sideways get() = screenW > screenH
 
-    /** Where the phone's notch or camera hole is, or null when it has none at the top. */
-    private fun hole(): Rect? = runCatching { wm.maximumWindowMetrics.windowInsets.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty } }.getOrNull()
-
     /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top. */
-    private fun notch(): Notch.Shape? {
-        if (!config.notch || sideways) return null
-        val h = hole() ?: Rect(screenW / 2, 0, screenW / 2, runCatching {
-            wm.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars()).top
-        }.getOrDefault(0))
-        fun fit(f: Config.Fit) = dp(config.fit(f))
-        return Notch.shape(h.left, h.right, h.bottom, screenW, dp(30), fit(Config.Fit.WIDTH), fit(Config.Fit.HEIGHT), fit(Config.Fit.SIDE), fit(Config.Fit.DOWN))
-    }
+    private fun notch(): Notch.Shape? =
+        if (!config.notch || sideways) null else Notch.place(context).shape(config.fitting, context.resources.displayMetrics.density)
 
     /** Black next to the camera so the two look like one piece. Touching the top edge, only the lower corners are round. */
     private fun island(n: Notch.Shape, radius: Int, open: Boolean) = GradientDrawable(
@@ -183,7 +174,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** What rests around the notch: tap for controls on the left, talk on the right. */
     private fun showIsland(n: Notch.Shape) {
-        val side = dp(30)
+        val side = dp(Notch.SIDE)
         fun end(res: Int, name: String, size: Int) = ImageView(context).apply {
             setImageResource(res); contentDescription = name
             val p = (side - dp(size)) / 2; setPadding(p, p, p, p)
@@ -299,7 +290,29 @@ class Overlay(private val context: Context, private val host: Host) {
         private set
 
     /** Applies a changed bubble setting right away, unless something is on screen. */
-    fun refresh() { if (idle) showBubble() }
+    fun refresh() { if (idle || panel == null) showBubble() }
+
+    /** Follows the finger while the user fits the shape: changes the one that is there, which is smoother than a new one. */
+    fun refit() {
+        val n = notch(); val view = panel
+        if (!idle || n == null || view == null) return refresh()
+        view.background = island(n, 16, false)
+        lastSize = n.width to n.height
+        wm.updateViewLayout(view, anchored().apply { width = n.width; height = n.height })
+    }
+
+    /** Opens and closes once, to see what working around the notch looks like. */
+    fun demo() {
+        if (!idle || panel == null) return
+        showStatus("Opening Maps")
+        val working = panel ?: return
+        working.postDelayed({
+            if (panel !== working) return@postDelayed
+            showResult("This is how an answer looks.", stay = true)
+            val done = panel ?: return@postDelayed
+            done.postDelayed({ if (panel === done) showBubble() }, 2600)
+        }, 2200)
+    }
 
     /** Lets [handle] drag the current window. A press without movement is a tap; a long one is a hold. */
     @SuppressLint("ClickableViewAccessibility")
@@ -470,7 +483,8 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** The assistant button or gesture. While a task runs it adds to that task. */
     fun assist(how: String? = null) {
-        if (answer != null || adding || recognizer != null) return
+        // A question or an addition is already on screen. Anything else starts afresh, so opening it always does something.
+        if (answer != null || adding) return
         val add = panel?.tag is TextView
         when (how) {
             Ways.TALK -> showListening(add)
@@ -506,8 +520,15 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun voiceHelp(add: Boolean, ask: Boolean) {
         voiceAdd = add
-        listeningPanel(add, if (ask) "Allow the microphone" else "Opening voice…")
+        val (view, _, _) = listeningPanel(add, if (ask) "Allow the microphone" else "Opening voice…")
+        VoiceActivity.opened = false
         host.onVoiceHelp(ask)
+        // Some phones block a screen that is opened from the background, without saying so.
+        view.postDelayed({
+            if (panel !== view || VoiceActivity.opened) return@postDelayed
+            Log.w("OpenPhone", "Voice: the phone blocked the voice screen")
+            voiceText(emptyList(), "Your phone blocked the voice window. Allow pop-up windows from the background for OpenPhone, or type instead.")
+        }, 2500)
     }
 
     /** Tries Google's online service first, then the phone's own, then the phone's voice box. */
@@ -525,6 +546,8 @@ class Overlay(private val context: Context, private val host: Host) {
             if (service != null) showListening(add, online = false) else voiceHelp(add, ask = false)
         }
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
+        // A speech service that starts and then goes quiet would otherwise hold the microphone for good.
+        view.postDelayed({ if (panel === view) { Log.w("OpenPhone", "Voice: never finished"); dismiss(add) } }, 60_000)
         recognizer = (if (service != null) SpeechRecognizer.createSpeechRecognizer(context, service) else SpeechRecognizer.createSpeechRecognizer(context)).apply {
             setRecognitionListener(object : RecognitionListener {
                 fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }

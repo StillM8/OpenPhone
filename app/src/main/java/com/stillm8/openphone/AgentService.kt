@@ -5,6 +5,8 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Path
@@ -12,6 +14,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -50,6 +53,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onServiceConnected() {
         overlay = Overlay(this, this)
         running = this
+        Log.i("OpenPhone", "Service connected")
         onConnected?.invoke()
         overlay.showBubble()
         accessibilityButtonController.registerAccessibilityButtonCallback(button)
@@ -78,7 +82,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     fun applyWays() {
         val config = Config(this)
         overlay.refresh()
-        Ways.notify(this, config)
+        keepRunning(config)
         if (config.wake && wake == null && WakeModel.ready(this)) {
             val power = getSystemService(PowerManager::class.java)
             val audio = getSystemService(AudioManager::class.java)
@@ -92,6 +96,25 @@ class AgentService : AccessibilityService(), Overlay.Host {
         } else if (!config.wake) { wake?.stop(); wake = null }
     }
 
+    /**
+     * As a foreground service, this is far less likely to be ended by the phone, and the microphone stays allowed for
+     * "Hey OpenPhone". Android asks for a notification in return, so it lasts as long as that one is wanted.
+     */
+    private fun keepRunning(config: Config) {
+        val note = Ways.notification(this, config)
+        if (note == null) { stopForeground(STOP_FOREGROUND_REMOVE); Ways.clear(this); return }
+        val mic = config.wake && checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val other = if (Build.VERSION.SDK_INT >= 34) ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        val types = listOfNotNull((ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE or other).takeIf { mic }, other)
+        val done = types.firstOrNull { type ->
+            runCatching { startForeground(Ways.NOTE, note, type) }
+                .onFailure { Log.w("OpenPhone", "Foreground type $type refused: ${it.javaClass.simpleName} ${it.message}") }.isSuccess
+        }
+        Log.i("OpenPhone", "Foreground: ${done != null}, microphone: ${mic && done == types.first()}")
+        // Android may refuse from the background. The notification itself still works then.
+        if (done == null) getSystemService(android.app.NotificationManager::class.java).notify(Ways.NOTE, note)
+    }
+
     override fun onHide() {
         Config(this).hideBubble = true
         applyWays()
@@ -99,6 +122,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     override fun onDestroy() {
+        Log.i("OpenPhone", "Service ended")
         wake?.stop(); wake = null
         runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(button) }
         Ways.clear(this)
@@ -178,7 +202,22 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
-    fun onAssist(how: String?) { main.postDelayed({ warmUp(); overlay.assist(how) }, 150) }
+    fun onAssist(how: String?) { Log.i("OpenPhone", "Opened: ${how ?: "last way"}"); main.postDelayed({ warmUp(); overlay.assist(how) }, 150) }
+
+    /**
+     * From the button in the top panel. Some phones, such as Xiaomi's, don't let that button open even an invisible screen,
+     * so this closes the panel and goes straight to the overlay.
+     */
+    fun onPanel() {
+        if (Build.VERSION.SDK_INT >= 31) performGlobalAction(GLOBAL_ACTION_DISMISS_NOTIFICATION_SHADE)
+        else @Suppress("DEPRECATION") sendBroadcast(Intent(Intent.ACTION_CLOSE_SYSTEM_DIALOGS))
+        main.postDelayed({ if (!locked()) { warmUp(); overlay.assist(null) } }, 400)
+    }
+
+    /** For the page where the user fits the shape around the notch. */
+    fun onFit() = overlay.refit()
+    fun onDemo() = overlay.demo()
+
     fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
     fun onVoiceText(heard: List<String>, problem: String?) { main.postDelayed({ overlay.voiceText(heard, problem) }, 150) }
 
@@ -830,6 +869,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
         /** The running service, for the app's own screens. */
         @Volatile var running: AgentService? = null
             private set
+
+        /** Whether it is switched on in Android's settings. It can be on there and still not be running. */
+        fun enabled(context: android.content.Context) =
+            android.provider.Settings.Secure.getString(context.contentResolver, android.provider.Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+                .split(':').any { android.content.ComponentName.unflattenFromString(it) == android.content.ComponentName(context, AgentService::class.java) }
 
         /** Lets an open settings page show that access was just switched on. */
         var onConnected: (() -> Unit)? = null

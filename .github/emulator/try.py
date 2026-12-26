@@ -188,6 +188,22 @@ time.sleep(3)
 expect("it still shows after turning the phone", ours() == 1)
 sh("settings put system user_rotation 0")
 
+prefs(notification=True)
+expect("it runs in the foreground", until(lambda: "isForeground=true" in sh("dumpsys activity services " + PKG)))
+# Every way in, twice in a row, and also straight after the phone has ended the app.
+for how in ["type", "talk", "controls"] * 2:
+    open_with(how)
+    expect(f"{how} opens", until(lambda: ours() == 1 and "VoiceActivity" not in windows().split("mCurrentFocus")[-1], 8))
+    time.sleep(1.5)
+open_with("type")
+until(typing)
+for again in ("once", "twice"):
+    sh(f"run-as {PKG} kill -9 $(pidof {PKG})")
+    time.sleep(1)
+    open_with("type")
+    expect(f"it opens after being killed {again}", until(typing, 20))
+sh("input keyevent 4; input keyevent 3")
+
 log = adb("logcat", "-d")
 open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)

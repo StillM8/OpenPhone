@@ -20,7 +20,7 @@ object Ways {
     const val TYPE = "type"
     const val CONTROLS = "controls"
     private const val CHANNEL = "open"
-    private const val NOTE = 1
+    const val NOTE = 1
 
     /** [how] is one of the names above, or null to start the way the user last did. */
     fun intent(context: Context, how: String?): Intent = Intent(context, VoiceActivity::class.java)
@@ -30,19 +30,18 @@ object Ways {
     fun pending(context: Context, how: String?): PendingIntent =
         PendingIntent.getActivity(context, 0, intent(context, how), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
-    /** Shows or removes the quiet notification, depending on the settings. */
-    fun notify(context: Context, config: Config) {
-        val manager = context.getSystemService(NotificationManager::class.java)
-        if (!config.notification && !config.wake) return manager.cancel(NOTE)
-        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Open OpenPhone", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+    /** The quiet notification, or null when the settings don't ask for one. */
+    fun notification(context: Context, config: Config): Notification? {
+        if (!config.notification && !config.wake) return null
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Open OpenPhone", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         fun action(name: String, how: String) = Notification.Action.Builder(null as Icon?, name, pending(context, how)).build()
-        manager.notify(NOTE, Notification.Builder(context, CHANNEL)
+        return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_mark).setColor(Tone.SKY)
             .setContentTitle(if (config.wake) "Say “Hey OpenPhone”" else "OpenPhone")
             .setContentText(if (config.wake) "Listening on this phone while the screen is on" else "Tap to give it a task")
             .setContentIntent(pending(context, null))
             .addAction(action("Talk", TALK)).addAction(action("Type", TYPE)).addAction(action("Controls", CONTROLS))
-            .setOngoing(true).setShowWhen(false).setLocalOnly(true).setVisibility(Notification.VISIBILITY_SECRET).build())
+            .setOngoing(true).setShowWhen(false).setLocalOnly(true).setVisibility(Notification.VISIBILITY_SECRET).build()
     }
 
     fun clear(context: Context) = context.getSystemService(NotificationManager::class.java).cancel(NOTE)
@@ -51,7 +50,12 @@ object Ways {
 /** The button in the panel that drops down from the top. */
 class OpenTile : TileService() {
     override fun onStartListening() {
-        qsTile?.apply { state = if (AgentService.running != null) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE; updateTile() }
+        qsTile?.apply { 
+            val on = AgentService.running != null
+            state = if (on) Tile.STATE_ACTIVE else Tile.STATE_INACTIVE
+            subtitle = if (on) "Tap to ask" else "Needs See and tap"
+            updateTile()
+        }
     }
 
     override fun onClick() {
@@ -60,8 +64,10 @@ class OpenTile : TileService() {
 
     @Suppress("DEPRECATION")
     @android.annotation.SuppressLint("StartActivityAndCollapseDeprecated")
-    private fun open() =
+    private fun open() {
+        AgentService.running?.let { return it.onPanel() }
         if (Build.VERSION.SDK_INT >= 34) startActivityAndCollapse(Ways.pending(this, null)) else startActivityAndCollapse(Ways.intent(this, null))
+    }
 }
 
 /** The search-style bar for the home screen. */

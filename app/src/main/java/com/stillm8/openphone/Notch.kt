@@ -1,9 +1,80 @@
 package com.stillm8.openphone
 
+import android.content.Context
+import android.view.WindowInsets
+import android.view.WindowManager
+import kotlin.math.abs
+import kotlin.math.roundToInt
+
 /** Works out the shape that sits around a notch or camera hole. All numbers are pixels. */
 object Notch {
     data class Shape(val left: Int, val top: Int, val width: Int, val height: Int) {
         val center get() = left + width / 2
+    }
+
+    /** The room each of the two buttons gets, in dp. */
+    const val SIDE = 30
+
+    /** What the user changed, in dp, on top of what the phone reports. */
+    data class Fitting(val wider: Int = 0, val taller: Int = 0, val across: Int = 0, val down: Int = 0)
+
+    enum class Part { LEFT, RIGHT, BOTH, BOTTOM, ALL }
+
+    data class Hole(val left: Int, val top: Int, val right: Int, val bottom: Int) {
+        fun width() = right - left
+        fun height() = bottom - top
+        fun centerX() = (left + right) / 2
+        fun centerY() = (top + bottom) / 2
+    }
+
+    /** Where the camera is on a screen [screen] pixels wide. A [hole] without width means the phone didn't report one. */
+    data class Place(val hole: Hole, val screen: Int) {
+        fun shape(f: Fitting, density: Float): Shape {
+            fun px(dp: Int) = (dp * density).toInt()
+            return shape(hole.left, hole.right, hole.bottom, screen, px(SIDE), px(f.wider), px(f.taller), px(f.across), px(f.down))
+        }
+
+        /** The fitting after dragging [part] by [dx] and [dy] dp, starting at [from]. The opposite side stays where it is. */
+        fun drag(part: Part, from: Fitting, dx: Float, dy: Float, density: Float, snap: Boolean = true): Fitting {
+            val s = shape(from, density)
+            val width = s.width / density
+            val middle = hole.centerX() / density
+            val offset = s.center / density - middle
+            fun fit(v: Float, range: Config.Fit) = v.roundToInt().coerceIn(range.from, range.to)
+            when (part) {
+                Part.LEFT, Part.RIGHT, Part.BOTH -> {
+                    val plain = hole.width() / density + 2 * SIDE
+                    val room = when (part) { Part.LEFT -> s.left; Part.RIGHT -> screen - s.left - s.width; else -> screen - s.width } / density
+                    val least = maxOf(2f * SIDE, plain + Config.Fit.WIDTH.from) - width
+                    val most = maxOf(least, minOf(room, plain + Config.Fit.WIDTH.to - width))
+                    val grow = (if (part == Part.LEFT) -dx else dx).coerceIn(least, most)
+                    val move = when (part) { Part.LEFT -> -grow / 2; Part.RIGHT -> grow / 2; else -> 0f }
+                    return from.copy(wider = fit(width + grow - plain, Config.Fit.WIDTH), across = fit(offset + move, Config.Fit.SIDE))
+                }
+                Part.BOTTOM -> {
+                    val tall = maxOf(s.height / density + dy, SIDE.toFloat())
+                    return from.copy(taller = fit(tall - hole.bottom / density, Config.Fit.HEIGHT))
+                }
+                Part.ALL -> {
+                    val least = width / 2 - middle
+                    val across = (offset + dx).coerceIn(least, maxOf(least, screen / density - width / 2 - middle))
+                    val down = s.top / density + dy
+                    return from.copy(
+                        across = if (snap && abs(across) < 3) 0 else fit(across, Config.Fit.SIDE),
+                        down = if (snap && down < 2) 0 else fit(down, Config.Fit.DOWN),
+                    )
+                }
+            }
+        }
+    }
+
+    /** Where this phone's notch or camera hole is. Without one at the top, the middle of the status bar stands in for it. */
+    fun place(context: Context): Place {
+        val screen = context.resources.displayMetrics.widthPixels
+        val insets = runCatching { context.getSystemService(WindowManager::class.java).maximumWindowMetrics.windowInsets }.getOrNull()
+        val r = insets?.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty }
+        val bar = insets?.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars())?.top ?: 0
+        return Place(if (r != null) Hole(r.left, r.top, r.right, r.bottom) else Hole(screen / 2, 0, screen / 2, bar), screen)
     }
 
     /**

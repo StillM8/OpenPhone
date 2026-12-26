@@ -20,8 +20,14 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
 
     fun stop() { alive = false; thread.interrupt() }
 
-    private fun guard() = try { listen() } catch (e: InterruptedException) { Unit } catch (e: Throwable) {
-        Log.w("OpenPhone", "Wake phrase stopped: ${e.javaClass.simpleName} ${e.message}")
+    /** Keeps going after a problem, such as a microphone another app is holding on to. */
+    private fun guard() {
+        var wait = 2000L
+        while (alive) try { listen() } catch (e: InterruptedException) { if (!alive) return } catch (e: Throwable) {
+            Log.w("OpenPhone", "Wake phrase had a problem: ${e.javaClass.simpleName} ${e.message}")
+            try { Thread.sleep(wait) } catch (e: InterruptedException) { return }
+            wait = minOf(wait * 2, 60_000)
+        }
     }
 
     @SuppressLint("MissingPermission")
@@ -48,9 +54,16 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
             mic.startRecording()
             Log.i("OpenPhone", "Wake phrase: listening")
             val chunk = ShortArray(RATE / 10)
+            var count = 0
             while (alive && wanted()) {
                 val n = mic.read(chunk, 0, chunk.size)
                 if (n <= 0) { Thread.sleep(1000); return false }
+                // Every five seconds: Android can mute an app at any time, and doesn't say so.
+                if (count++ % 50 == 0) {
+                    val now = mic.activeRecordingConfiguration?.isClientSilenced == true
+                    if (now != muted) Log.w("OpenPhone", "Wake phrase: muted by the phone=$now")
+                    muted = now
+                }
                 stream.acceptWaveform(FloatArray(n) { chunk[it] / 32768f }, RATE)
                 while (spotter.isReady(stream)) {
                     spotter.decode(stream)
@@ -65,5 +78,10 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
         }
     }
 
-    companion object { const val RATE = 16000 }
+    companion object {
+        const val RATE = 16000
+
+        /** True when the phone lets it "listen" but only hands over silence. */
+        @Volatile var muted = false
+    }
 }

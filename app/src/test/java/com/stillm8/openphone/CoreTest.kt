@@ -248,6 +248,29 @@ class CoreTest {
         root.deleteRecursively()
     }
 
+    @Test fun draggingTheNotchShape() {
+        // A 1080 px wide screen at 3 px per dp, with a centred camera hole.
+        val p = Notch.Place(Notch.Hole(498, 0, 582, 90), 1080); val none = Notch.Fitting(); val d = 3f
+        val s = p.shape(none, d)
+        // One side moves and the other stays.
+        val right = p.shape(p.drag(Notch.Part.RIGHT, none, 20f, 0f, d), d)
+        assertEquals(s.left, right.left); assertEquals(s.width + 60, right.width)
+        val left = p.shape(p.drag(Notch.Part.LEFT, none, -20f, 0f, d), d)
+        assertEquals(s.left - 60, left.left); assertEquals(s.width + 60, left.width)
+        assertEquals(s.height + 30, p.shape(p.drag(Notch.Part.BOTTOM, none, 0f, 10f, d), d).height)
+        // Moving it, and snapping back to the camera when it is close.
+        val moved = p.drag(Notch.Part.ALL, none, 25f, 6f, d)
+        assertEquals(Notch.Fitting(across = 25, down = 6), moved)
+        assertEquals(none, p.drag(Notch.Part.ALL, moved, -23f, -5f, d))
+        // However far the finger goes, the shape stays on the screen and keeps room for both buttons.
+        for (part in Notch.Part.values()) for (by in listOf(-900f, 900f)) for (start in listOf(none, moved)) {
+            val f = p.drag(part, start, by, by, d); val e = p.shape(f, d)
+            assertTrue(e.left >= 0 && e.left + e.width <= 1080 && e.width >= 180 && e.height >= 90)
+            // Dragging back always works at once, without a dead stretch first.
+            if (part == Notch.Part.RIGHT) assertTrue(p.shape(p.drag(part, f, -by / 90, 0f, d), d).width != e.width)
+        }
+    }
+
     @Test fun notchShape() {
         // A centred camera hole on a 1080 wide screen, with 90 px for a button on each side.
         val a = Notch.shape(500, 580, 80, 1080, 90)

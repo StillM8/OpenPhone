@@ -19,19 +19,29 @@ class VoiceActivity : Activity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        val agent = AgentService.running
+        opened = true
         when {
             // Nothing should start working on a phone nobody has unlocked.
             getSystemService(KeyguardManager::class.java).isKeyguardLocked -> { answered = true; finish() }
-            agent == null -> {
-                answered = true
-                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                finish()
-            }
-            !intent.hasExtra(HELP) -> { answered = true; finish(); agent.onAssist(intent.getStringExtra(HOW)) }
+            !intent.hasExtra(HELP) -> { answered = true; hand(System.currentTimeMillis() + if (AgentService.enabled(this)) 3000 else 0) }
             savedInstanceState != null -> Unit
             intent.getStringExtra(HELP) == ASK && !micOn() -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
             else -> phoneVoice()
+        }
+    }
+
+    /** Passes the tap on. After the phone ended OpenPhone, Android needs a moment to bring it back, so this waits until [until]. */
+    private fun hand(until: Long) {
+        val agent = AgentService.running
+        when {
+            isFinishing || isDestroyed -> Unit
+            agent != null -> { finish(); agent.onAssist(intent.getStringExtra(HOW)) }
+            System.currentTimeMillis() < until -> window.decorView.postDelayed({ hand(until) }, 100)
+            else -> {
+                Log.w("OpenPhone", "Opened without a running service")
+                startActivity(Intent(this, MainActivity::class.java).putExtra(MainActivity.FIX, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP))
+                finish()
+            }
         }
     }
 
@@ -71,6 +81,9 @@ class VoiceActivity : Activity() {
     }
 
     companion object {
+        /** Set when this screen really came up. */
+        @Volatile var opened = false
+
         /** How to open: one of the names in [Ways]. */
         const val HOW = "how"
         const val HELP = "help"
