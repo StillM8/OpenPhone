@@ -91,8 +91,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.MOTION, Page.MORE -> Page.HOME
-        Page.NOTCH -> Page.WAYS
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
         Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -162,13 +161,17 @@ class MainActivity : Activity() {
         return super.dispatchTouchEvent(e)
     }
 
-    /** Where each page came from, to go back into. */
+    /** The page each settings page was opened from. */
+    private val came = HashMap<Page, Page>()
+
+    /** Where on the screen each page came from, to go back into. */
     private val origins = HashMap<Page, Pair<Float, Float>>()
 
     private fun open(to: Page, animate: Boolean = true) {
         val from = page
         val closing = back() == to && from != to
         val old = shown()
+        if (!closing && from != to && config.setupDone && from != Page.KEY && from != Page.TEACH) came[to] = from
         page = to
         problem = ""
         sky.climb(when (to) { Page.WELCOME -> 0f; Page.CHOOSE, Page.KEY -> 0.35f; Page.ACCESS -> 0.65f; Page.READY -> 1f; Page.HOME -> 0.5f; else -> 0.62f }, animate)
@@ -323,14 +326,6 @@ class MainActivity : Activity() {
     private fun choice(title: String, second: String, on: Boolean, tag: String? = null, onClick: () -> Unit) =
         item(title, second, start = dot(if (on) StatusDot.State.PICKED else StatusDot.State.EMPTY), end = tag?.let(::badge), onClick = onClick)
             .apply { isSelected = on }
-
-    private fun switchRow(title: String, second: String, on: Boolean, change: (Boolean) -> Unit): View {
-        val t = Toggle(this, on).apply { layoutParams = ui.lp(WRAP, WRAP, left = 12) }
-        lateinit var row: View
-        row = item(title, second, end = t) { t.on = !t.on; row.stateDescription = if (t.on) "On" else "Off"; change(t.on) }
-        row.stateDescription = if (on) "On" else "Off"
-        return row
-    }
 
     /** Asks for a second tap instead of opening a dialog. */
     private fun careful(title: String, second: String, again: String, run: () -> Unit): View {
@@ -838,39 +833,28 @@ class MainActivity : Activity() {
         background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
     }
 
-    private fun notch() = sheet("Around the notch",
-        switchRow("Sit around the notch", "It rests beside the camera and opens downwards while it works", config.notch) { config.notch = it; changed(); render() },
-    ).apply {
-        if (!config.notch) return@apply
-        val box = getChildAt(0) as LinearLayout
-        box.addView(line())
+    private fun notch() = plain("At the camera").apply {
         val place = Notch.place(this@MainActivity)
+        fun style(title: String, on: Boolean, picture: View, run: () -> Unit) = ui.column(
+            picture.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(66)) },
+            ui.text(title, 13, if (on) Tone.TEXT else Tone.TEXT2, on, 1).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) },
+        ).apply { layoutParams = ui.lp(0, WRAP, 1f, 4, 0, 4, 0); isSelected = on }.springy(run)
+        NotchStyle.entries.chunked(3).forEach { some ->
+            addView(ui.row(*some.map { s ->
+                val on = config.notch && s == config.notchStyle
+                style(s.title, on, NotchTile(this@MainActivity, s, on)) { config.notch = true; config.notchStyle = s; changed(); render() }
+            }.toTypedArray()).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, -4, 0, -4, 12); clipChildren = false })
+        }
+        if (!config.notch) { addView(hint("Choose one to have OpenPhone live around your camera.")); return@apply }
         val fit = NotchFitView(this@MainActivity, config, place) { AgentService.running?.onFit() }
-        box.addView(ui.row(*NotchStyle.entries.map { style ->
-            val on = style == config.notchStyle
-            ui.column(
-                NotchTile(this@MainActivity, style, on).apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(48)) },
-                ui.text(style.title, 12, if (on) Tone.TEXT else Tone.TEXT2, on, 1).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 5) },
-            ).apply {
-                layoutParams = ui.lp(0, WRAP, 1f, 3, 0, 3, 0); isSelected = on; accessibilityDelegate = ui.asButton
-                setOnClickListener { config.notchStyle = style; changed(); render() }
-            }
-        }.toTypedArray()).apply { setPadding(0, ui.dp(12), 0, 0) })
-        box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(190), top = 12, bottom = 4) })
-        box.addView(hint("Drag the dots to change the size. Drag the shape to move it. The real one at the top follows along." +
-            if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
-        box.addView(ui.row(
-            ui.button("Reset") { config.fitting = Notch.Fitting(); fit.refit(); AgentService.running?.onFit() }, gap(),
-            ui.button("See it work", primary = true) {
-                val agent = AgentService.running
-                when {
-                    agent == null -> toast("Turn on See and tap first, under Access")
-                    else -> agent.onDemo()
-                }
-            },
-        ).apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
-        box.addView(line())
-        box.addView(switchRow("Keep the clock and icons in view", "It opens below them. Off, it opens over them", config.clearBar) { config.clearBar = it; changed() })
+        addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(200), top = 6) })
+        addView(hint("Drag it to fit your camera. The real one follows along." + if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
+        addView(options(
+            option("See it work", true) { AgentService.running?.onDemo() ?: toast("Turn on See and tap first, under Access") },
+            option("Reset the fit", false) { config.fitting = Notch.Fitting(); fit.refit(); AgentService.running?.onFit() },
+            option("Take it away", false) { config.notch = false; changed(); render() },
+        ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 24) })
+        addView(Sentence(this@MainActivity, ui) { listOf("When it opens, it ", Word(if (config.clearBar) "stays below" else "covers") { config.clearBar = !config.clearBar; changed() }, " the clock and icons.") })
     }
 
     private fun addTile() {
@@ -886,49 +870,54 @@ class MainActivity : Activity() {
             toast("Hold an empty spot on your home screen, choose Widgets, then OpenPhone")
     }
 
-    private fun memory() = sheet("Memory").apply {
-        val box = getChildAt(0) as LinearLayout
-        box.addView(switchRow("Remember things about me", "From what you say, never from your screen", config.remembers) { config.remembers = it })
-        val (view, field) = input("Add something yourself", "")
-        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
-        field.hint = "My brother’s name is…"
-        box.addView(view)
-        val warn = hint("Passwords, codes and card numbers can’t be saved here.").apply { setTextColor(Tone.WARN); visibility = View.GONE }
-        box.addView(warn)
-        box.addView(ui.row(gap(), ui.button("Save", primary = true) {
-            val fact = field.text.toString().trim()
-            when {
-                fact.isEmpty() -> Unit
-                !Memory.allowed(fact) -> warn.visibility = View.VISIBLE
-                else -> { config.memories = Memory.add(config.memories, fact); render() }
-            }
-        }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10, bottom = 4) })
+    private fun memory() = plain("Memory").apply {
+        lateinit var line: Sentence
+        line = Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.remembers) "remembers" else "doesn’t remember") { config.remembers = !config.remembers }, " what I tell it about me.") }
+        addView(line)
         val list = config.memories
-        if (list.isNotEmpty()) {
-            box.addView(section("What it knows"))
+        if (list.isNotEmpty()) addView(Flow(context, ui.dp(8)).apply {
+            layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22)
             list.reversed().forEach { fact ->
-                box.addView(ui.row(
-                    ui.text(fact, 15).apply { layoutParams = ui.lp(0, WRAP, 1f); setPadding(0, ui.dp(12), 0, ui.dp(12)) },
-                    ui.round(R.drawable.ic_close, "Forget $fact", Style.Kind.BARE, 44) { config.memories = config.memories - fact; render() },
-                ))
-                box.addView(line())
+                var sure = false
+                addView(ui.text(fact, 15).apply {
+                    background = ui.pressable(glass(20), 20); setPadding(ui.dp(15), ui.dp(10), ui.dp(15), ui.dp(10)); contentDescription = "$fact. Double tap to forget"
+                }.also { v -> v.springy {
+                    if (sure) v.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(220).withEndAction { config.memories = config.memories - fact; render() }.start()
+                    else { sure = true; v.text = "Tap again to forget this"; v.setTextColor(Tone.WARN); v.postDelayed({ sure = false; v.text = fact; v.setTextColor(Tone.TEXT) }, 2600) }
+                } })
             }
-            box.addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
+        })
+        val warn = hint("Passwords, codes and card numbers can’t be saved here.").apply { setTextColor(Tone.WARN); visibility = View.GONE }
+        val field = blank("", "My brother’s name is…", "Something it should remember", false, 200) {}
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        field.setOnFocusChangeListener(null)
+        fun save(): Boolean {
+            val fact = field.text.toString().trim()
+            when { fact.isEmpty() -> Unit; !Memory.allowed(fact) -> warn.visibility = View.VISIBLE; else -> { config.memories = Memory.add(config.memories, fact); render() } }
+            return true
         }
-        box.addView(hint("Kept encrypted on this phone and sent to your AI with each task."))
+        field.setOnEditorActionListener { _, _, _ -> save() }
+        addView(ui.row(field.apply { layoutParams = ui.lp(0, WRAP, 1f); textSize = 17f }, ui.round(R.drawable.ic_plus, "Remember this", Style.Kind.MIC, 42) { save() }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
+        addView(warn)
+        addView(hint("Kept encrypted on this phone and sent to your AI with each task.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 14) })
+        if (list.size > 1) addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
     }
 
-    private fun past() = sheet("History").apply {
-        val box = getChildAt(0) as LinearLayout
+    private fun past() = plain("History").apply {
         val list = config.past.reversed()
-        if (list.isEmpty()) box.addView(hint("Nothing yet."))
-        list.forEach { p ->
-            box.addView(ui.column(ui.text(p.task, 15, strong = true), ui.text(Past.ago(p.at, System.currentTimeMillis()), 12, Tone.TEXT3), ui.text(p.result, 14, Tone.TEXT2).apply { setTextIsSelectable(true) },
-                *p.found.map { ui.text("• $it", 14, Tone.TEXT2).apply { setTextIsSelectable(true) } }.toTypedArray()).apply { setPadding(0, ui.dp(12), 0, ui.dp(12)) })
-            box.addView(line())
+        if (list.isEmpty()) addView(ui.text("What it does for you will be here.", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 14) })
+        list.forEachIndexed { i, p ->
+            val said = ui.text(p.result, 14, Tone.TEXT2, lines = 2)
+            val notes = ui.column(*p.found.map { ui.text("• $it", 14, Tone.TEXT2) }.toTypedArray()).apply { visibility = View.GONE }
+            var open = false
+            val words = ui.column(ui.text(Past.ago(p.at, System.currentTimeMillis()), 12, Tone.TEXT3), ui.text(p.task, 17, strong = true).apply { layoutParams = ui.lp(WRAP, WRAP, top = 1, bottom = 2) }, said, notes)
+                .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 12); setPadding(0, ui.dp(3), 0, ui.dp(22)); layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) } }
+            addView(LinearLayout(context).apply {
+                addView(Rail(context, i == 0, i == list.lastIndex), LinearLayout.LayoutParams(ui.dp(15), FILL_WIDTH)); addView(words)
+            }.springy { open = !open; said.maxLines = if (open) 40 else 2; notes.visibility = if (open) View.VISIBLE else View.GONE })
         }
-        if (list.isNotEmpty()) box.addView(careful("Clear history", "", "Tap again to clear it") { config.past = emptyList(); render() })
-        box.addView(hint("The last ${Past.MAX} tasks, kept encrypted on this phone. The last 8 go to your AI with each task, so you can ask about them or go on from there."))
+        addView(hint("The last ${Past.MAX} tasks, kept encrypted on this phone. The last 8 go to your AI with each task, so you can go on from there."))
+        if (list.isNotEmpty()) addView(careful("Clear history", "", "Tap again to clear it") { config.past = emptyList(); render() })
     }
 
     private fun voice() = plain("Voice").apply {
@@ -944,10 +933,10 @@ class MainActivity : Activity() {
         line = Sentence(this@MainActivity, ui) {
             var all = listOf<Any>()
             if (config.wake) {
-                all += listOf("When I say “", Word("Hey ${config.name}", names), "”, ", Word("listen") { config.wake = false; changed() }, " ", Word(place(config.listens).replaceFirstChar(Char::lowercase), when_))
+                all += listOf("When I say “", Word("Hey ${config.name}", names), "”, it listens ", Word(place(config.listens).replaceFirstChar(Char::lowercase), when_))
                 if (config.listens == Config.Listens.BOTH || config.listens == Config.Listens.UNLOCK) all += listOf(if (config.listens == Config.Listens.BOTH) ", and " else ", ", Word("${config.listenSeconds} seconds", seconds), " after I unlock")
-                all += listOf(".\n\nI’ll ", Word(if (config.oneBreath) "say it all in one go" else "pause after the name") { startBreath(!config.oneBreath) }, ".\n\n")
-            } else all += listOf("It listens only when I tap. ", Word("Let me call it by name") { startWake() }, ".\n\n")
+                all += listOf(".\n\nI’ll ", Word(if (config.oneBreath) "say it all in one go" else "pause after the name") { startBreath(!config.oneBreath) }, ". ", Word("Stop listening for it") { config.wake = false; changed() }, ".\n\n")
+            } else all += listOf("It listens only when I open it. ", Word("Let me call it by name") { startWake() }, ".\n\n")
             all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { config.speechOnPhone = !config.speechOnPhone }, " writes it down.")
             all
         }

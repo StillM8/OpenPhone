@@ -31,11 +31,29 @@ sh("cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.ho
 sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
 time.sleep(8)
 adb("logcat", "-c")
-for page in ("home", "motion", "voice", "ask", "ways", "notch", "memory", "past", "ai", "more", "permissions"):
+for page in ("home", "motion", "voice", "ask", "ways", "notch", "past", "ai", "more", "permissions"):
     sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
     time.sleep(3)
     shot(page)
-sh("input keyevent 4")
+# Something to remember, typed in as a person would.
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page memory")
+time.sleep(2)
+size = [int(n) for n in sh("wm size").split()[-1].split("x")]
+for fact in ("My%sbrother%sis%scalled%sAli", "I%slive%sin%sRawalpindi"):
+    xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
+    import re
+    spot = re.search(r'class="android.widget.EditText"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if spot:
+        a, b, c, d = map(int, spot.groups())
+        sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
+        time.sleep(1.5)
+        sh(f"input text {fact}")
+        sh("input keyevent 66")
+        time.sleep(1.5)
+sh("input keyevent 111")
+time.sleep(1)
+shot("memory")
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page home")
 time.sleep(2)
 # From page to page as a person would, filmed.
 film = subprocess.Popen(["adb", "shell", "screenrecord --time-limit 12 /sdcard/film.mp4"])

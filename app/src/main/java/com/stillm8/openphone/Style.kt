@@ -180,26 +180,6 @@ class StatusDot(context: Context, state: State) : View(context) {
     }
 }
 
-/** A switch. The row around it is the button. */
-class Toggle(context: Context, on: Boolean) : View(context) {
-    private val d = resources.displayMetrics.density
-    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private var at = if (on) 1f else 0f
-    var on = on
-        set(v) {
-            field = v
-            ValueAnimator.ofFloat(at, if (v) 1f else 0f).apply { duration = 200; addUpdateListener { at = it.animatedValue as Float; invalidate() } }.start()
-        }
-
-    override fun onMeasure(w: Int, h: Int) = setMeasuredDimension((40 * d).toInt(), (24 * d).toInt())
-    override fun onDraw(c: Canvas) {
-        paint.color = if (on) Tone.ACCENT else Tone.OFF
-        c.drawRoundRect(0f, 0f, width.toFloat(), height.toFloat(), height / 2f, height / 2f, paint)
-        paint.color = Color.WHITE
-        c.drawCircle(12 * d + at * 16 * d, height / 2f, 10 * d, paint)
-    }
-}
-
 /** The mountain shape used for the voice and the sky. */
 object Ridge {
     fun hash(n: Double): Double { val s = sin(n * 127.1) * 43758.5453; return s - floor(s) }

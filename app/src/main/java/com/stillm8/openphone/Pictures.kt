@@ -76,7 +76,7 @@ class MiniPill(private val d: Float) {
     fun pill(c: Canvas, r: RectF, words: Float) {
         val round = minOf(r.width(), r.height()) / 2
         paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(0f, r.top, 0f, r.bottom, Color.rgb(12, 22, 50), Color.rgb(24, 44, 92), Shader.TileMode.CLAMP)
+        paint.color = Color.BLACK; paint.shader = LinearGradient(0f, r.top, 0f, r.bottom, Color.rgb(12, 22, 50), Color.rgb(24, 44, 92), Shader.TileMode.CLAMP)
         c.drawRoundRect(r, round, round, paint); paint.shader = null
         paint.style = Paint.Style.STROKE; paint.strokeWidth = d; paint.color = Color.argb(90, 124, 196, 255); c.drawRoundRect(r, round, round, paint)
         paint.style = Paint.Style.FILL
@@ -103,7 +103,7 @@ class MotionTile(context: Context, private val motion: Motion, private val low: 
         val round = 18 * d
         area.set(d, d, width - d, height - d)
         paint.style = Paint.Style.FILL
-        paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(), if (on) Color.rgb(40, 96, 190) else Color.rgb(26, 48, 98), Color.rgb(14, 26, 60), Shader.TileMode.CLAMP)
+        paint.color = Color.BLACK; paint.shader = LinearGradient(0f, 0f, 0f, height.toFloat(), if (on) Color.rgb(40, 96, 190) else Color.rgb(26, 48, 98), Color.rgb(14, 26, 60), Shader.TileMode.CLAMP)
         c.drawRoundRect(area, round, round, paint); paint.shader = null
         if (!low) { paint.color = Color.rgb(4, 8, 20); c.drawCircle(area.centerX(), area.top + area.width() * 0.09f, area.width() * 0.045f, paint) }
         pill.draw(c, area, round, motion, low, SystemClock.uptimeMillis() % MiniPill.ROUND)
@@ -151,9 +151,9 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         // A soft light behind it, breathing slowly.
         val breath = (0.5 + 0.5 * sin(SystemClock.uptimeMillis() / 1900.0)).toFloat()
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(width / 2f, height * 0.5f, minOf(width, height) * 0.5f, Color.argb((46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        paint.color = Color.BLACK; paint.shader = RadialGradient(width / 2f, height * 0.5f, minOf(width, height) * 0.5f, Color.argb((46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
-        paint.shader = LinearGradient(0f, body.top, 0f, body.bottom, intArrayOf(Color.rgb(20, 40, 92), Color.rgb(38, 92, 176), Color.rgb(92, 160, 222)), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
+        paint.color = Color.BLACK; paint.shader = LinearGradient(0f, body.top, 0f, body.bottom, intArrayOf(Color.rgb(20, 40, 92), Color.rgb(38, 92, 176), Color.rgb(92, 160, 222)), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
         c.drawRoundRect(body, round, round, paint); paint.shader = null
         hills(c, round)
         // Whatever sits at the camera.
@@ -169,7 +169,7 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         paint.style = Paint.Style.FILL; paint.color = Color.rgb(4, 8, 20); c.drawCircle(body.centerX(), cy, hole, paint)
         if (!config.hideBubble) {
             val s = u * 0.15f; val x = if (config.anchorRight) body.right - s * 1.15f else body.left + s * 0.15f; val y = body.top + body.height() * config.anchorY.coerceIn(0.25f, 0.7f)
-            paint.shader = LinearGradient(x, y, x + s, y + s, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP)
+            paint.color = Color.BLACK; paint.shader = LinearGradient(x, y, x + s, y + s, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP)
             c.drawRoundRect(x, y, x + s, y + s, s * 0.3f, s * 0.3f, paint); paint.shader = null
         }
         val h = held
@@ -263,11 +263,11 @@ class ClimbView(context: Context, private val levels: List<String>, picked: Stri
         paint.style = Paint.Style.FILL
         ridge(w); paint.shader = null; paint.color = Color.argb(58, 150, 195, 255); c.drawPath(path, paint)
         ridge(x)
-        paint.shader = LinearGradient(0f, 0f, w, 0f, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
+        paint.color = Color.BLACK; paint.shader = LinearGradient(0f, 0f, w, 0f, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
         // Where one can stop.
         for (i in levels.indices) { val p = spot(i); paint.color = Color.argb(if (p <= at) 0 else 130, 255, 255, 255); c.drawCircle(w * p, height - 2 * d - (height - 26 * d) * high(p), 2 * d, paint) }
         val y = height - 2 * d - (height - 26 * d) * high(at)
-        paint.shader = RadialGradient(x, y, 26 * d, Color.argb(150, 124, 210, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawCircle(x, y, 26 * d, paint); paint.shader = null
+        paint.color = Color.BLACK; paint.shader = RadialGradient(x, y, 26 * d, Color.argb(150, 124, 210, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawCircle(x, y, 26 * d, paint); paint.shader = null
         paint.color = Color.WHITE; c.drawCircle(x, y, 9 * d, paint)
         paint.color = Tone.ACCENT; c.drawCircle(x, y, 4 * d, paint)
     }
@@ -329,7 +329,7 @@ class Glyph(context: Context, private val kind: Kind, private val count: Int = 0
                 path.rewind(); path.moveTo(cx, cy - s); path.cubicTo(cx + s * 0.4f, cy - s * 0.7f, cx + s * 0.7f, cy - s * 0.65f, cx + s * 0.8f, cy - s * 0.62f)
                 path.cubicTo(cx + s * 0.85f, cy + s * 0.25f, cx + s * 0.4f, cy + s * 0.75f, cx, cy + s); path.cubicTo(cx - s * 0.4f, cy + s * 0.75f, cx - s * 0.85f, cy + s * 0.25f, cx - s * 0.8f, cy - s * 0.62f)
                 path.cubicTo(cx - s * 0.7f, cy - s * 0.65f, cx - s * 0.4f, cy - s * 0.7f, cx, cy - s); path.close()
-                paint.style = Paint.Style.FILL; paint.shader = LinearGradient(0f, cy - s, 0f, cy + s, Color.argb(120, 102, 215, 255), Color.argb(if (count > 0) 200 else 30, 56, 68, 223), Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
+                paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.shader = LinearGradient(0f, cy - s, 0f, cy + s, Color.argb(120, 102, 215, 255), Color.argb(if (count > 0) 200 else 30, 56, 68, 223), Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
                 paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * d; c.drawPath(path, paint)
                 val beat = (0.8 + 0.2 * sin(t * 1.6)).toFloat()
                 paint.style = Paint.Style.FILL; paint.color = Color.WHITE; c.drawCircle(cx, cy - s * 0.05f, s * 0.2f * beat, paint)
@@ -389,8 +389,22 @@ class DoorView(context: Context, private val door: Door, on: Boolean) : View(con
         }
         if (lit > 0f) {
             val far = hypot(s.width(), s.height()) * 0.9f
-            paint.shader = RadialGradient(s.centerX(), s.centerY(), far, Color.argb((150 * lit).toInt(), 102, 215, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawCircle(s.centerX(), s.centerY(), far, paint); paint.shader = null
+            paint.color = Color.BLACK; paint.shader = RadialGradient(s.centerX(), s.centerY(), far, Color.argb((150 * lit).toInt(), 102, 215, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawCircle(s.centerX(), s.centerY(), far, paint); paint.shader = null
         }
         paint.color = Color.argb((90 + 165 * lit).toInt(), 235, 248, 255); val k = minOf(s.width(), s.height()) * 0.4f; c.drawRoundRect(s, k, k, paint)
+    }
+}
+
+/** The line that joins what was done, with a light at each task. */
+@SuppressLint("ViewConstructor")
+class Rail(context: Context, private val first: Boolean, private val last: Boolean) : View(context) {
+    private val d = resources.displayMetrics.density
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
+    override fun onDraw(c: Canvas) {
+        val x = 7 * d; val y = 13 * d
+        paint.color = Color.argb(80, 150, 205, 255); paint.strokeWidth = 1.5f * d
+        c.drawLine(x, if (first) y else 0f, x, if (last) y else height.toFloat(), paint)
+        if (first) { paint.shader = RadialGradient(x, y, 7 * d, Color.argb(170, 102, 215, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP); c.drawCircle(x, y, 7 * d, paint); paint.shader = null }
+        paint.color = if (first) Color.WHITE else Tone.ICE; c.drawCircle(x, y, (if (first) 4 else 3) * d, paint)
     }
 }
