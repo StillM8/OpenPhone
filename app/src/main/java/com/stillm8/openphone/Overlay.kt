@@ -485,6 +485,9 @@ class Overlay(private val context: Context, private val host: Host) {
     /** True while nothing is going on, whether or not the bubble shows. */
     private var idle = false
 
+    /** True while nothing is open but what rests at the edge or the notch. */
+    val resting get() = idle || panel == null
+
     /** True while the user is talking or about to, so nobody else may hold the microphone. */
     @Volatile var hearing = false
         private set

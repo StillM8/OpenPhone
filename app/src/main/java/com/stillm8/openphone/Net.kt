@@ -1,10 +1,20 @@
 package com.stillm8.openphone
 
+import android.util.Log
+import okhttp3.Call
+import okhttp3.Connection
 import okhttp3.ConnectionPool
 import okhttp3.Dns
+import okhttp3.EventListener
+import okhttp3.Handshake
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Proxy
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -22,6 +32,28 @@ object Net {
         .dns(if (old) Dns { host -> Dns.SYSTEM.lookup(host).let { all -> all.filterIsInstance<Inet4Address>().ifEmpty { all } } } else Dns.SYSTEM).build()
 
     fun keep(client: OkHttpClient) { http = client }
+}
+
+/** Writes down how long each part of opening and using a connection took. Never what was asked, or of whom. */
+class Trace(private val name: Int) : EventListener() {
+    private val start = System.nanoTime()
+    private val parts = StringBuilder()
+    @Synchronized private fun at(what: String) { if (parts.length < 600) parts.append(' ').append(what).append('=').append((System.nanoTime() - start) / 1_000_000) }
+    private fun ip(a: InetSocketAddress) = if (a.address is Inet4Address) "4" else "6"
+
+    override fun dnsEnd(call: Call, domainName: String, inetAddressList: List<InetAddress>) = at("dns(${inetAddressList.size})")
+    override fun connectStart(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy) = at("connect${ip(inetSocketAddress)}")
+    override fun secureConnectStart(call: Call) = at("tls")
+    override fun secureConnectEnd(call: Call, handshake: Handshake?) = at("secure")
+    override fun connectFailed(call: Call, inetSocketAddress: InetSocketAddress, proxy: Proxy, protocol: Protocol?, ioe: IOException) = at("failed${ip(inetSocketAddress)}(${ioe.javaClass.simpleName})")
+    override fun connectionAcquired(call: Call, connection: Connection) = at("use(${connection.protocol()})")
+    override fun requestHeadersStart(call: Call) = at("send")
+    override fun requestBodyEnd(call: Call, byteCount: Long) = at("sent")
+    override fun requestFailed(call: Call, ioe: IOException) = at("sendFailed(${ioe.javaClass.simpleName})")
+    override fun responseHeadersEnd(call: Call, response: Response) { at("answer"); done() }
+    override fun responseFailed(call: Call, ioe: IOException) = at("noAnswer(${ioe.javaClass.simpleName} ${ioe.message?.take(40)})")
+    override fun callFailed(call: Call, ioe: IOException) { at("gaveUp"); done() }
+    private fun done() { Log.i("OpenPhone", "Connection $name:$parts") }
 }
 
 /** Asks again another way when an answer takes too long to start, and takes whichever starts first. */

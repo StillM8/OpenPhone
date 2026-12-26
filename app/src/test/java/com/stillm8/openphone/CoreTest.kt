@@ -382,6 +382,7 @@ class CoreTest {
         val step = s.take("""{"plan":["Open the chat","Send it"],"at":1,"steps":[{"action":"tap","label":"Ali","part":1,"see":"Ali"}""").single()
         assertEquals(Protocol.Head(listOf("Open the chat", "Send it"), 1), s.head)
         assertEquals(1, step.part); assertEquals("Ali", step.see)
+        assertEquals("Android version: 12", Protocol.head("""{"found":"Android version: 12"}""").found)
         assertEquals(Protocol.Head(emptyList(), 0), StepStream().also { it.take("""{"steps":[{"action":"home"}""") }.head)
     }
 

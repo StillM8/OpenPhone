@@ -83,6 +83,12 @@ than the number of parts. If a part failed, do it again another way before going
 post or pay a second time without seeing that the first time did not go through. Send a new "plan" only when the old one
 no longer fits.
 
+NOTES
+You only see the page that is open now; earlier ones are forgotten. When a page shows something that the answer or a later
+part needs, write it down in "found" before "steps": {"found":"Android version: 12","steps":[...]}. Your notes come back every
+turn. What is already in them never needs looking up again, so don't go back for it. Text you can read in the list doesn't
+need a tap. Never note passwords or codes.
+
 CHECKS
 Add "see" to the step that finishes a part: a short text you are sure the next screen shows when it worked, such as the
 name at the top of a chat or the title of a page, in the language of the phone. If it doesn't appear, the rest are dropped
@@ -147,12 +153,12 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
     }
 
     /** What comes before the steps: the plan, when there is a new one, and the part it is at, counted from 1, or 0. */
-    data class Head(val plan: List<String>, val at: Int)
+    data class Head(val plan: List<String>, val at: Int, val found: String = "")
 
     fun head(text: String): Head = runCatching {
         val o = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
         val list = o.optJSONArray("plan")
-        Head((0 until (list?.length() ?: 0)).map { list!!.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.take(6), o.optInt("at", 0))
+        Head((0 until (list?.length() ?: 0)).map { list!!.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.take(6), o.optInt("at", 0), o.optString("found").replace('\n', ' ').trim().take(300))
     }.getOrDefault(Head(emptyList(), 0))
 
     /** The model's own note of what is still to do. */

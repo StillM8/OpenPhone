@@ -44,7 +44,7 @@ abstract class Model {
         // A streamed answer starts within a second or two, so a longer silence is the connection and not the AI thinking.
         val main = Net.http
         val clients = if (accept == "text/event-stream") listOf(main, Net.fresh(old = true), Net.fresh(old = false)) else listOf(main)
-        val calls = clients.map { it.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build().newCall(request.build()) }
+        val calls = clients.mapIndexed { i, it -> it.newBuilder().eventListener(Trace(i + 1)).readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build().newCall(request.build()) }
         active.addAll(calls)
         try {
             check(!cancelled) { "Cancelled" }

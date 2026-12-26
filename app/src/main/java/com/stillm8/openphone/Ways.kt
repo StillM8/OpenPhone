@@ -30,10 +30,21 @@ object Ways {
     fun pending(context: Context, how: String?): PendingIntent =
         PendingIntent.getActivity(context, 0, intent(context, how), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
 
+    private fun channel(context: Context) =
+        context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Open OpenPhone", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+
+    /** What Android asks for in return for priority during a task. */
+    fun working(context: Context, config: Config): Notification {
+        channel(context)
+        return Notification.Builder(context, CHANNEL).setSmallIcon(R.drawable.ic_mark).setColor(Tone.SKY)
+            .setContentTitle("${config.name} is working").setContentIntent(pending(context, null))
+            .setOngoing(true).setShowWhen(false).setLocalOnly(true).setVisibility(Notification.VISIBILITY_SECRET).build()
+    }
+
     /** The quiet notification, or null when the settings don't ask for one. */
     fun notification(context: Context, config: Config): Notification? {
         if (!config.notification) return null
-        context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Open OpenPhone", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
+        channel(context)
         fun action(name: String, how: String) = Notification.Action.Builder(null as Icon?, name, pending(context, how)).build()
         return Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_mark).setColor(Tone.SKY)

@@ -773,7 +773,16 @@ class MainActivity : Activity() {
             openFirst(Intent().setClassName("com.miui.powerkeeper", "com.miui.powerkeeper.ui.HiddenAppsConfigActivity")
                 .putExtra("package_name", packageName).putExtra("package_label", "OpenPhone"))
         },
+        *if (!holdsBack) emptyArray() else arrayOf(
+            line(),
+            item("Wi-Fi traffic mode", "It’s on, and holds back the internet of apps that aren’t in front, also Google’s voice typing. In Wi-Fi settings, open Wi-Fi assistant, then Traffic mode, and switch it off", end = badge("Fix")) {
+                startActivity(Intent(Settings.ACTION_WIFI_SETTINGS))
+            },
+        ),
     )
+
+    /** Xiaomi's traffic mode. Its name in the settings isn't documented, so on other versions this may stay quiet. */
+    private val holdsBack get() = runCatching { Settings.System.getInt(contentResolver, "user_network_priority_enabled", 0) > 0 }.getOrDefault(false)
 
     /** What happened lately, for a bug report. The log holds steps and errors, never what was said or on screen. */
     private fun report(): String {
@@ -786,7 +795,7 @@ class MainActivity : Activity() {
         }.getOrDefault("")
         return "OpenPhone ${packageManager.getPackageInfo(packageName, 0).versionName}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
             "Service: on=$screenOn running=${AgentService.running != null}. Bubble hidden=${config.hideBubble}, notch=${config.notch} ${config.notchStyle}, " +
-            "notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
+            "traffic mode=$holdsBack, notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
     }
 
     private fun input(name: String, value: String, secret: Boolean = false): Pair<View, EditText> {
