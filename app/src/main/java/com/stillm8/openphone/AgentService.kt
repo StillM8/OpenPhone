@@ -630,6 +630,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
                 // A slow phone can take a moment to open a page. Waiting for it is quicker than asking again.
                 if (step.action is Action.Tap && now.outline() == before) now = change(id, before) ?: now
+                val label = scrolledTo
+                if (step.action is Action.Tap && label != null && now.outline() == before) onMain { readScreen() }.find(label)?.takeIf { id == run }?.let {
+                    Log.i("OpenPhone", "Tap changed nothing after scrolling, pressing once more")
+                    gesture(it.bounds.centerX(), it.bounds.centerY(), it.bounds.centerX(), it.bounds.centerY(), 60)
+                    now = settle()
+                    if (now.outline() == before) now = change(id, before) ?: now
+                }
                 // Never carry on to "done" after a tap that did nothing.
                 if (step.action is Action.Tap && now.outline() == before) {
                     Log.i("OpenPhone", "Tap changed nothing, asking again")
@@ -702,6 +709,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Which way the last swipe went, to look on in the same direction. */
     private var lastSwipe = ""
 
+    /** The label just pressed after scrolling to it, when it needed no question. A list that is still moving can swallow that press. */
+    private var scrolledTo: String? = null
+
     private enum class Next { CONTINUE, ASK_AGAIN, END }
 
     /** Carries out one step on [screen]. [seen] is true when the model chose it looking at this very screen. */
@@ -737,7 +747,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
             if (Policy.blockedApp(now.pkg)) { finish(id, BLOCKED); return Next.END }
         }
-        if (byLabel && element == null) {
+        val scrolled = byLabel && element == null
+        if (scrolled) {
             // Looking through the rest of a list needs no model: first the way it was going, then the other way.
             val pkg = now.pkg
             // An inbox or a feed has no end, and by then the model knows better. On its side the phone shows little at a time.
@@ -814,6 +825,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         note(action, element, now, asked)
         val began = System.currentTimeMillis()
         val ok = perform(action, element)
+        scrolledTo = (action as? Action.Tap)?.label?.takeIf { ok && scrolled && !asked && !step.risky && !action.long }
         lastSwipe = (action as? Action.Swipe)?.direction.orEmpty()
         // The kind of step only; what is on screen never goes to the log.
         Log.i("OpenPhone", "Step ${action.javaClass.simpleName} ok=$ok in ${System.currentTimeMillis() - began} ms")

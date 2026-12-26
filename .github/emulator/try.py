@@ -25,7 +25,8 @@ class FakeAI(BaseHTTPRequestHandler):
             head = {"plan": ["Open the settings", "Look at the network", "Open the Display page", "Check the brightness"]}
         elif "Brightness" not in text and len(asked) < 5:
             head = {"at": 3}
-            steps = [{"action": "wait"}]  # a slow emulator is still opening the page
+            # A slow emulator may still be opening the page, or may have missed the tap.
+            steps = [{"action": "wait"}] if turn % 2 == 0 else [{"action": "tap", "label": "Display", "see": "Brightness"}]
         else:
             head = {"at": 4}
             steps = [{"action": "done", "part": 4, "summary": "Display settings are open"}]
