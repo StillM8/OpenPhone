@@ -10,6 +10,12 @@ import kotlin.math.roundToInt
 object Notch {
     data class Shape(val left: Int, val top: Int, val width: Int, val height: Int) {
         val center get() = left + width / 2
+
+        /** Without buttons it only has to hold the camera. */
+        fun of(style: NotchStyle, density: Float): Shape {
+            val less = if (style.buttons || style == NotchStyle.HIDDEN) 0 else minOf(((SIDE - 7) * density).toInt(), width / 2 - (9 * density).toInt()).coerceAtLeast(0)
+            return Shape(left + less, top, width - 2 * less, height + if (less > 0) (4 * density).toInt() else 0)
+        }
     }
 
     /** The room each of the two buttons gets, in dp. */

@@ -59,7 +59,7 @@ class NotchFitView(context: Context, private val config: Config, private val pla
 
     /** The shape in this view's own coordinates. */
     private fun box(): RectF {
-        val s = shape(); val o = origin()
+        val s = shape().of(config.notchStyle, d); val o = origin()
         return RectF((s.left - o) * zoom, s.top * zoom, (s.left + s.width - o) * zoom, (s.top + s.height) * zoom)
     }
 
@@ -87,16 +87,18 @@ class NotchFitView(context: Context, private val config: Config, private val pla
             paint.color = Tone.ICE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * d; paint.pathEffect = guide
             c.drawLine(b.centerX(), b.bottom, b.centerX(), h, paint); paint.pathEffect = null; paint.style = Paint.Style.FILL
         }
-        // The same black shape that Overlay draws.
-        val low = minOf(16 * d * zoom, b.height() / 2); val top = if (b.top == 0f) 0f else low
-        path.rewind(); path.addRoundRect(b, floatArrayOf(top, top, top, top, low, low, low, low), Path.Direction.CW)
-        paint.color = Color.BLACK; c.drawPath(path, paint)
+        // The same look that Overlay draws. Hidden, the outline still shows where it opens.
+        val style = config.notchStyle
+        if (style == NotchStyle.HIDDEN) {
+            paint.color = Color.WHITE; paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * d; paint.pathEffect = guide
+            c.drawRoundRect(b, 16 * d, 16 * d, paint); paint.pathEffect = null; paint.style = Paint.Style.FILL
+        } else NotchLook(style, d * zoom, b.top == 0f).apply { setBounds(b.left.toInt(), b.top.toInt(), b.right.toInt(), b.bottom.toInt()) }.draw(c)
         val side = Notch.SIDE * d * zoom
         fun end(x: Float, size: Float, i: android.graphics.drawable.Drawable) {
             val half = size * d * zoom / 2; val y = b.centerY()
             i.setBounds((x - half).toInt(), (y - half).toInt(), (x + half).toInt(), (y + half).toInt()); i.draw(c)
         }
-        end(b.left + side / 2, 19f, logo); end(b.right - side / 2, 17f, mic)
+        if (style.buttons) { end(b.left + side / 2, 19f, logo); end(b.right - side / 2, 17f, mic) }
         camera(c)
         for (p in listOf(Notch.Part.LEFT, Notch.Part.RIGHT, Notch.Part.BOTTOM)) {
             val (x, y) = dot(b, p); val big = if (held == p) 12 * d else 9 * d

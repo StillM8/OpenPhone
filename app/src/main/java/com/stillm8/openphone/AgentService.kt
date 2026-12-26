@@ -75,6 +75,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
         override fun onClicked(controller: AccessibilityButtonController) { if (!locked()) onAssist(null) }
     }
 
+    /** Android's own see-through button at the edge, there when the user turned on the accessibility shortcut. */
+    val extraButton get() = runCatching { accessibilityButtonController.isAccessibilityButtonAvailable }.getOrDefault(false)
+
     private var wake: Wake? = null
     private var listening = ""
     private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
@@ -122,7 +125,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onHide() {
         Config(this).hideBubble = true
         applyWays()
-        Toast.makeText(this, "Bubble hidden. Open OpenPhone from the notification, or bring the bubble back in the app.", Toast.LENGTH_LONG).show()
+        Toast.makeText(this, if (Config(this).notification) "Bubble hidden. Open OpenPhone from the notification, or bring the bubble back in the app." else "Bubble hidden. You can bring it back in the app, under Ways to open.", Toast.LENGTH_LONG).show()
     }
 
     /** Takes everything off the screen, so no dead bubble stays behind, and lets the app show that it isn't running. */

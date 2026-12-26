@@ -18,6 +18,8 @@ import android.os.SystemClock
 import android.os.UserManager
 import android.provider.Settings
 import android.text.InputType
+import android.text.Editable
+import android.text.TextWatcher
 import android.view.inputmethod.InputMethodManager
 import android.view.inputmethod.EditorInfo
 import android.text.InputFilter
@@ -400,7 +402,7 @@ class MainActivity : Activity() {
         val missing = when { !hasAi -> "Choose an AI to start"; shutOut -> "Android’s Advanced Protection is blocking OpenPhone"; !screenOn -> "Turn on See and tap to start"; stopped -> "Your phone stopped OpenPhone. Tap Access to fix it"; else -> "" }
         addView(ui.row(
             ui.logo(44),
-            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else if (config.notch) "Ready. Tap the logo at the top in any app" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
+            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.notch && config.notchStyle != NotchStyle.HIDDEN) "Ready. Tap the camera at the top in any app" else if (config.hideBubble) "Ready. The bubble is hidden" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
                 .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14) },
         ).apply { setPadding(ui.dp(8), 0, ui.dp(8), 0); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
         addView(ui.column(
@@ -412,7 +414,7 @@ class MainActivity : Activity() {
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || stopped || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
-                (if (config.notch) "Notch" else "Bubble").takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
+                "bubble".takeIf { !config.hideBubble }, "notch".takeIf { config.notch }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
             ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
             switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
@@ -511,9 +513,9 @@ class MainActivity : Activity() {
     }
 
     private fun ways() = sheet("Ways to open",
-        switchRow(if (config.notch) "Show it at the notch" else "Bubble", if (config.notch) "Off: it only comes out while it works" else "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
-        item("Fit around the notch", if (config.notch) "On. Drag it to fit your camera" else "Sit around the camera instead of at the edge", end = chevron()) { open(Page.NOTCH) }, line(),
-        switchRow("Notification", "Talk, Type and Controls at the top. It also keeps OpenPhone running", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
+        switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); render() }, line(),
+        item("Around the notch", if (config.notch) "On, ${config.notchStyle.title.lowercase()}. Choose a style and fit it to your camera" else "Sit around the camera, with or without the bubble", end = chevron()) { open(Page.NOTCH) }, line(),
+        switchRow("Notification", "Talk, Type and Controls in the panel at the top", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
         named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
             if (it) startWake() else { config.wake = false; changed() }
         }), line(),
@@ -522,6 +524,8 @@ class MainActivity : Activity() {
         item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
             end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
         item("Volume keys", "Hold both for a few seconds. Turn on the OpenPhone shortcut in Accessibility first", end = chevron()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+        *(if (AgentService.running?.extraButton != true) emptyArray() else arrayOf(line(),
+            item("See-through button at the edge", "This one comes from Android. To remove it, open OpenPhone in the list and turn off its shortcut", end = chevron()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })),
         hint("You can also hold the OpenPhone app icon and choose Talk or Type, or drag one of them onto your home screen."),
     )
 
@@ -529,9 +533,12 @@ class MainActivity : Activity() {
     private fun named(row: View): View {
         val column = (row as LinearLayout).getChildAt(0) as LinearLayout
         val name = EditText(this).apply {
-            hint = Names.DEFAULT; setText(config.name.takeIf { it != Names.DEFAULT }.orEmpty())
+            setText(config.name.takeIf { it != Names.DEFAULT }.orEmpty())
+            // The field is as wide as the longer of the two, so the hint is only there while it shows.
+            fun fit() { hint = if (text.isEmpty()) Names.DEFAULT else null }
+            fit(); doAfterChange { fit() }
             textSize = 15f; typeface = ui.bold; letterSpacing = -0.015f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
-            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(48); minHeight = 0; minimumHeight = 0
+            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(32); minHeight = 0; minimumHeight = 0
             isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(Names.LONGEST))
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = "Name to call it by"
@@ -541,11 +548,17 @@ class MainActivity : Activity() {
             setOnFocusChangeListener { _, on -> if (!on) rename(text.toString()) }
         }
         column.removeViewAt(0)
-        column.addView(ui.row(ui.text("Say “Hey ", 15, strong = true), name, ui.text("”", 15, strong = true)), 0)
+        column.addView(ui.row(ui.text("Say “Hey ", 15, strong = true), name, ui.text("”", 15, strong = true)).apply { gravity = Gravity.TOP; isBaselineAligned = true }, 0)
         // Otherwise the field would take the focus as soon as the page opens.
         column.isFocusableInTouchMode = true
         return row
     }
+
+    private fun EditText.doAfterChange(run: () -> Unit) = addTextChangedListener(object : TextWatcher {
+        override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+        override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+        override fun afterTextChanged(s: Editable?) = run()
+    })
 
     private fun rename(typed: String) {
         val name = Names.clean(typed)
@@ -569,7 +582,7 @@ class MainActivity : Activity() {
         background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
     }
 
-    private fun notch() = sheet("Fit around the notch",
+    private fun notch() = sheet("Around the notch",
         switchRow("Sit around the notch", "It rests beside the camera and opens downwards while it works", config.notch) { config.notch = it; changed(); render() },
     ).apply {
         if (!config.notch) return@apply
@@ -577,6 +590,16 @@ class MainActivity : Activity() {
         box.addView(line())
         val place = Notch.place(this@MainActivity)
         val fit = NotchFitView(this@MainActivity, config, place) { AgentService.running?.onFit() }
+        box.addView(ui.row(*NotchStyle.entries.map { style ->
+            val on = style == config.notchStyle
+            ui.column(
+                NotchTile(this@MainActivity, style, on).apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(48)) },
+                ui.text(style.title, 12, if (on) Tone.TEXT else Tone.TEXT2, on, 1).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 5) },
+            ).apply {
+                layoutParams = ui.lp(0, WRAP, 1f, 3, 12, 3, 0); isSelected = on; accessibilityDelegate = ui.asButton
+                setOnClickListener { config.notchStyle = style; changed(); render() }
+            }
+        }.toTypedArray()))
         box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(190), top = 12, bottom = 4) })
         box.addView(hint("Drag the dots to change the size. Drag the shape to move it. The real one at the top follows along." +
             if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
@@ -586,7 +609,6 @@ class MainActivity : Activity() {
                 val agent = AgentService.running
                 when {
                     agent == null -> toast("Turn on See and tap first, under Access")
-                    config.hideBubble -> toast("Turn on Show it at the notch first, under Ways to open")
                     else -> agent.onDemo()
                 }
             },
@@ -678,7 +700,7 @@ class MainActivity : Activity() {
                 .inputStream.bufferedReader().readLines().takeLast(120).joinToString("\n")
         }.getOrDefault("")
         return "OpenPhone ${packageManager.getPackageInfo(packageName, 0).versionName}, ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, ${Build.DISPLAY}\n" +
-            "Service: on=$screenOn running=${AgentService.running != null}. Bubble hidden=${config.hideBubble}, notch=${config.notch}, " +
+            "Service: on=$screenOn running=${AgentService.running != null}. Bubble hidden=${config.hideBubble}, notch=${config.notch} ${config.notchStyle}, " +
             "notification=${config.notification} allowed=$notesOn, wake=${config.wake} muted=${Wake.muted}, microphone=$micOn\n\nEnded:\n$ends\n\nLog:\n$log"
     }
 

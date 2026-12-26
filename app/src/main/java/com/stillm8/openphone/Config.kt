@@ -69,16 +69,20 @@ class Config(context: Context) {
         set(v) = prefs.edit().putBoolean("hideBubble", v).apply()
 
     /**
-     * The quiet notification. On by itself only while the bubble is hidden, so there is always a way back.
+     * The quiet notification. On by itself only while nothing rests on screen, so there is always a way back.
      */
     var notification: Boolean
-        get() = prefs.getBoolean("notification", hideBubble)
+        get() = prefs.getBoolean("notification", hideBubble && (!notch || notchStyle == NotchStyle.HIDDEN))
         set(v) = prefs.edit().putBoolean("notification", v).apply()
 
     /** Sit around the camera at the top instead of at the edge. */
     var notch: Boolean
         get() = prefs.getBoolean("notch", false)
         set(v) = prefs.edit().putBoolean("notch", v).apply()
+
+    var notchStyle: NotchStyle
+        get() = NotchStyle.entries.firstOrNull { it.name == prefs.getString("notchStyle", null) } ?: NotchStyle.BUTTONS
+        set(v) = prefs.edit().putString("notchStyle", v.name).apply()
 
     /** At the notch, open below the clock and icons instead of over them. */
     var clearBar: Boolean

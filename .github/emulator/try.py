@@ -20,6 +20,8 @@ class FakeAI(BaseHTTPRequestHandler):
                      # Above what is on screen now, so it has to look back up.
                      {"action": "tap", "label": "Network & internet"}, {"action": "back"},
                      {"action": "tap", "label": "Display"}]
+        elif "Brightness" not in text and len(asked) < 5:
+            steps = [{"action": "wait"}]  # a slow emulator is still opening the page
         else:
             steps = [{"action": "done", "summary": "Display settings are open"}]
         reply = json.dumps({"steps": steps, "left": ""})
@@ -138,7 +140,7 @@ def task(name):
     sh("input keyevent 66")
     expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 20))
     shot(f"{name}-2-working")
-    expect(f"{name}: the task finishes", until(lambda: len(asked) >= 2, 45))
+    expect(f"{name}: the task finishes", until(lambda: len(asked) >= 5 or len(asked) >= 2 and "Brightness" in asked[-1], 60))
     time.sleep(0.8)
     shot(f"{name}-3-result")
     expect(f"{name}: it ended on the Display page", bool(asked) and "com.android.settings" in asked[-1] and "Brightness" in asked[-1])

@@ -35,6 +35,8 @@ import android.widget.TextView
 import android.widget.Toast
 import kotlin.math.hypot
 
+private const val HOLD = "OpenPhone. Tap for controls, hold to talk"
+
 /**
  * Everything OpenPhone draws over other apps. It stays small and can be dragged anywhere:
  * a bubble, a one-line pill while working, a control panel, and an approval card.
@@ -119,7 +121,9 @@ class Overlay(private val context: Context, private val host: Host) {
         params(WindowManager.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL, false).apply {
             x = n.center - screenW / 2; y = n.top; overStatusBar()
         }
-    } ?: params(
+    } ?: atEdge()
+
+    private fun atEdge() = params(
         WindowManager.LayoutParams.WRAP_CONTENT,
         Gravity.TOP or if (config.anchorRight) Gravity.RIGHT else Gravity.LEFT, false,
     ).apply { y = (config.anchorY * screenH).toInt() }
@@ -137,11 +141,11 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top. */
     private fun notch(): Notch.Shape? =
-        if (!config.notch || sideways) null else Notch.place(context).shape(config.fitting, context.resources.displayMetrics.density)
+        if (!config.notch || sideways) null else context.resources.displayMetrics.density.let { Notch.place(context).shape(config.fitting, it).of(config.notchStyle, it) }
 
     /** Black next to the camera so the two look like one piece. Touching the top edge, only the lower corners are round. */
-    private fun island(n: Notch.Shape, radius: Int, open: Boolean) = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, if (open) Color.rgb(16, 28, 58) else Color.BLACK),
+    private fun island(n: Notch.Shape, radius: Int) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, Color.rgb(16, 28, 58)),
     ).apply {
         val r = dp(radius).toFloat(); val t = if (n.top == 0) 0f else r
         cornerRadii = floatArrayOf(t, t, t, t, r, r, r, r)
@@ -157,7 +161,7 @@ class Overlay(private val context: Context, private val host: Host) {
         val n = notch() ?: return show(view, anchored().apply { this.width = width })
         val below = if (config.clearBar) Notch.place(context).below(n) else 0
         view.minimumWidth = n.width
-        view.background = island(n, 24, true).apply {
+        view.background = island(n, 24).apply {
             // Its upper corners are round, unless the piece above is just as wide.
             val r = dp(24).toFloat()
             if (below > 0) cornerRadii = FloatArray(8) { r }
@@ -195,26 +199,30 @@ class Overlay(private val context: Context, private val host: Host) {
         })
     }
 
-    /** What rests around the notch: tap for controls on the left, talk on the right. */
+    /** What rests around the notch. Tap for controls, hold to talk; the microphone, where there is one, talks at once. */
     private fun showIsland(n: Notch.Shape) {
+        val style = config.notchStyle
+        if (style == NotchStyle.HIDDEN) { clear(); lastSize = 0 to 0; return }
         val side = dp(Notch.SIDE)
         fun end(res: Int, name: String, size: Int) = ImageView(context).apply {
             setImageResource(res); contentDescription = name
             val p = (side - dp(size)) / 2; setPadding(p, p, p, p)
             layoutParams = LinearLayout.LayoutParams(side, side)
         }
-        val logo = end(R.drawable.logo, "OpenPhone. Tap for controls, hold to talk", 19)
-        val mic = end(R.drawable.ic_mic, "Talk", 17)
-        val view = ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
-        view.background = island(n, 16, false)
-        show(view, anchored().apply { width = n.width; height = n.height })
-        idle = true
-        grow(view)
         val talk = { host.onOpen(); showListening(false) }
+        val logo = end(R.drawable.logo, HOLD, 19)
+        val mic = end(R.drawable.ic_mic, "Talk", 17)
+        val view = if (!style.buttons) View(context).apply { contentDescription = HOLD }
+            else ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
+        view.background = look(n)
+        show(view, anchored().apply { width = n.width; height = n.height })
+        grow(view)
         movable(view, anchor = true, onHold = talk) { showControls() }
         movable(logo, anchor = true, onHold = talk) { showControls() }
         mic.setOnClickListener { talk() }
     }
+
+    private fun look(n: Notch.Shape) = NotchLook(config.notchStyle, context.resources.displayMetrics.density, n.top == 0)
 
     private fun card(gravity: Int, focusable: Boolean) =
         params(minOf(screenW - dp(24), dp(380)), gravity or Gravity.CENTER_HORIZONTAL, focusable).apply { y = dp(12) }
@@ -232,7 +240,11 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun drop(view: View) { runCatching { wm.removeView(view) } }
     private fun move(view: View, p: WindowManager.LayoutParams) { runCatching { wm.updateViewLayout(view, p) } }
 
+    /** The bubble at the edge. It can rest there together with the shape around the notch. */
+    private var bubble: View? = null
+
     private fun clear() {
+        bubble?.let { drop(it) }; bubble = null
         recognizer?.destroy(); recognizer = null
         hearing = false; idle = false
         hideBin()
@@ -321,20 +333,20 @@ class Overlay(private val context: Context, private val host: Host) {
         private set
 
     /** Applies a changed bubble setting right away, unless something is on screen. */
-    fun refresh() { if (idle || panel == null) showBubble() }
+    fun refresh() { if (idle || panel == null && bubble == null) showBubble() }
 
     /** Follows the finger while the user fits the shape: changes the one that is there, which is smoother than a new one. */
     fun refit() {
         val n = notch(); val view = panel
         if (!idle || n == null || view == null) return refresh()
-        view.background = island(n, 16, false)
+        view.background = look(n)
         lastSize = n.width to n.height
         move(view, anchored().apply { width = n.width; height = n.height })
     }
 
     /** Opens and closes once, to see what working around the notch looks like. */
     fun demo() {
-        if (!idle || panel == null) return
+        if (!idle) return
         showStatus("Opening Maps")
         val working = panel ?: return
         working.postDelayed({
@@ -347,18 +359,18 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Lets [handle] drag the current window. A press without movement is a tap; a long one is a hold. */
     @SuppressLint("ClickableViewAccessibility")
-    private fun movable(handle: View, anchor: Boolean, onHold: (() -> Unit)? = null, onHide: (() -> Unit)? = null, onTap: (() -> Unit)? = null) {
+    private fun movable(handle: View, anchor: Boolean, floats: Boolean = false, onHold: (() -> Unit)? = null, onHide: (() -> Unit)? = null, onTap: (() -> Unit)? = null) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f; var downY = 0f; var fromX = 0; var fromY = 0
         var moved = false; var held = false
         val hold = Runnable { held = true; onHold?.invoke() }
         handle.setOnTouchListener { v, e ->
-            val view = panel
+            val view = if (floats) bubble else panel
             if (view == null || held && e.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener true
             val p = view.layoutParams as WindowManager.LayoutParams
             when (e.actionMasked) {
                 // At the notch it stays put.
-                MotionEvent.ACTION_MOVE -> if (!anchor || notch() == null) {
+                MotionEvent.ACTION_MOVE -> if (!anchor || floats || notch() == null) {
                     val dx = (e.rawX - downX).toInt()
                     val dy = (e.rawY - downY).toInt()
                     if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold) }
@@ -400,14 +412,13 @@ class Overlay(private val context: Context, private val host: Host) {
     fun showBubble() {
         adding = false
         popCursor()
-        if (config.hideBubble || config.notch && sideways) { clear(); idle = true; return }
-        notch()?.let { return showIsland(it) }
-        val bubble = ui.logo(44).apply {
-            alpha = 0.94f; contentDescription = "OpenPhone. Tap for controls, hold to talk, drag down to hide"
-        }
-        show(bubble, anchored().apply { width = dp(44); height = dp(44) })
+        val n = notch()
+        if (n != null) showIsland(n) else clear()
         idle = true
-        movable(bubble, anchor = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
+        if (config.hideBubble) return
+        val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
+        if (put(view, atEdge().apply { width = dp(44); height = dp(44) })) bubble = view
+        movable(view, anchor = true, floats = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
     }
 
     private fun showControls() {
@@ -582,7 +593,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
                 override fun onPartialResults(partial: Bundle?) { words(partial).firstOrNull()?.let { heard.text = it } }
                 override fun onResults(results: Bundle?) {
-                    if (panel === view) words(results).let { if (it.isEmpty()) dismiss(add) else send(it.first(), add, it.drop(1)) }
+                    if (panel === view) words(results).let { Log.i("OpenPhone", "Voice: understood=${it.isNotEmpty()}"); if (it.isEmpty()) dismiss(add) else send(it.first(), add, it.drop(1)) }
                 }
                 override fun onError(error: Int) {
                     if (panel !== view) return
