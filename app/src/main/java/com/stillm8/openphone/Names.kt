@@ -5,6 +5,8 @@ object Names {
     const val DEFAULT = "OpenPhone"
     const val LONGEST = 20
 
+    private const val PLAIN = "HH EY1 OW1 P AH0 N F OW1 N :2 #0.15 @HEY\n"
+
     /** Keeps letters, digits and single spaces, so a name can't carry anything else into a request or a file. */
     fun clean(s: String): String =
         s.map { if (it.isLetterOrDigit() || Character.getType(it) == Character.NON_SPACING_MARK.toInt()) it else ' ' }.joinToString("")
@@ -23,16 +25,16 @@ object Names {
      * Names are said differently from place to place, so the way it is spelled counts too.
      */
     fun phrases(latin: String, known: Map<String, String> = emptyMap()): String {
-        if (latin.equals(DEFAULT, true)) return line("OW1 P AH0 N F OW1 N")
+        if (latin.equals(DEFAULT, true)) return PLAIN
         val ways = words(latin).map { w -> ways(w, known) }
-        if (ways.isEmpty()) return line("OW1 P AH0 N F OW1 N")
+        if (ways.isEmpty()) return PLAIN
         return (0 until ways.maxOf { it.size }).map { i -> ways.joinToString(" ") { it.getOrElse(i) { _ -> it[0] } } }.distinct().joinToString("", transform = ::line)
     }
 
     /** The phrase as sounds, how much to favour it, and how sure the engine has to be. A short name sounds like more other things. */
     private fun line(sounds: String): String {
         val short = sounds.split(" ").size < 5
-        return "HH EY1 $sounds :${if (short) "1.5" else "2"} #${if (short) "0.25" else "0.15"} @HEY\n"
+        return "HH EY1 $sounds :${if (short) "2" else "3"} #${if (short) "0.15" else "0.05"} @HEY\n"
     }
 
     /** True for a name so short that other words will often be taken for it. */
@@ -44,14 +46,17 @@ object Names {
             known[w.take(i)]?.let { a -> known[w.drop(i)]?.let { b -> "$a $b" } }
         }
         if (whole == null && (w.length == 1 || w.none { it in "AEIOUY" })) return listOf(w.map { LETTERS.getValue(it) }.joinToString(" "))
-        return listOfNotNull(whole, spelled(w, english = true), spelled(w, english = false)).distinct()
+        val english = spelled(w, english = true); val plain = spelled(w, english = false)
+        // The engine listens for stress too, and that can't be told from the spelling: "Bilal" is BI-lal to some and bi-LAL to others.
+        return listOfNotNull(whole, stress(english) { i, v -> if (i == 0) v + "1" else if (v in SHORT) "AH0" else v + "0" },
+            stress(plain) { _, v -> v + "1" }, stress(plain) { i, v -> v + if (i == 0) "0" else "1" }.takeIf { plain.count { it == '1' } > 1 }).distinct()
     }
 
     private val DIGITS = listOf("Z IH1 R OW0", "W AH1 N", "T UW1", "TH R IY1", "F AO1 R", "F AY1 V", "S IH1 K S", "S EH1 V AH0 N", "EY1 T", "N AY1 N")
     private val LETTERS = ("A EY1|B B IY1|C S IY1|D D IY1|E IY1|F EH1 F|G JH IY1|H EY1 CH|I AY1|J JH EY1|K K EY1|L EH1 L|M EH1 M|N EH1 N|O OW1|P P IY1|" +
         "Q K Y UW1|R AA1 R|S EH1 S|T T IY1|U Y UW1|V V IY1|W D AH1 B AH0 L Y UW0|X EH1 K S|Y W AY1|Z Z IY1").split("|").associate { it[0] to it.drop(2) }
 
-    // Longest first. A 1 marks a vowel, which carries the stress when it is the first one.
+    // Longest first. A 1 marks a vowel.
     private val BOTH = listOf(
         "TCH" to "CH", "SCH" to "SH", "CH" to "CH", "SH" to "SH", "TH" to "TH", "PH" to "F", "KH" to "K", "GH" to "G", "ZH" to "ZH", "CK" to "K", "QU" to "K W", "NG" to "NG", "WH" to "W",
         "BB" to "B", "CC" to "K", "DD" to "D", "FF" to "F", "GG" to "G", "KK" to "K", "LL" to "L", "MM" to "M", "NN" to "N", "PP" to "P", "RR" to "R", "SS" to "S", "TT" to "T", "ZZ" to "Z",
@@ -84,9 +89,19 @@ object Names {
             }
             i++
         }
-        var stressed = false
-        return out.joinToString(" ").split(" ").joinToString(" ") { s ->
-            if (!s.endsWith("1")) s else if (!stressed) { stressed = true; s } else s.dropLast(1) + "0"
-        }
+        return out.joinToString(" ")
+    }
+
+    private val SHORT = setOf("AE", "EH", "IH", "AA", "AH")
+
+    /** [of] gets each vowel and its place. A closing "a" or "y" is always weak, as in "Zara" and "Buddy". */
+    private fun stress(sounds: String, of: (Int, String) -> String): String {
+        val all = sounds.split(" "); var n = 0
+        return all.mapIndexed { i, s ->
+            if (!s.endsWith("1")) s else {
+                val v = s.dropLast(1)
+                if (i == all.lastIndex && n > 0 && (v == "AH" || v == "IY")) v + "0" else of(n++, v)
+            }
+        }.joinToString(" ")
     }
 }

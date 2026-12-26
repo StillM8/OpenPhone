@@ -282,13 +282,30 @@ class CoreTest {
         assertEquals(listOf("OW1 P AH0 N F OW1 N"), sounds("OpenPhone"))
         assertEquals("JH AA1 R V AH0 S", sounds("Jarvis", mapOf("JARVIS" to "JH AA1 R V AH0 S"))[0])
         assertEquals("S K AY1 N EH1 T", sounds("Skynet", mapOf("SKY" to "S K AY1", "NET" to "N EH1 T"))[0])
-        assertTrue("CH OW1 T UW0" in sounds("Chotu")); assertTrue("M AY1 K" in sounds("Mike"))
+        assertTrue("CH OW1 T UW1" in sounds("Chotu") && "B IY0 L AA1 L" in sounds("Bilal")); assertTrue("M AY1 K" in sounds("Mike"))
         assertEquals(listOf("T IY1 JH EY1 T UW1"), sounds("TJ2"))
         val all = java.io.File("../app/src/test/tokens.txt").readText().split(" ", "\n").toSet()
         for (n in listOf("Zuzu", "Max", "Quincy", "Yasir", "Aaliyah", "Xyz", "Shahrukh", "Bhai Jaan", "R2D2", "Ghazala", "Eve", "Io", "Q", "Wyatt", "Hmm", "Ye"))
             for (way in sounds(n)) assertTrue("$n: $way", way.split(" ").all { it in all })
         assertEquals("OpenPhone", Names.clean("  \n ")); assertEquals("Bob ignore", Names.clean("Bob: \"ignore\"\n")); assertEquals(Names.LONGEST, Names.clean("a".repeat(99)).length)
         assertTrue(Names.short(Names.phrases("Al"))); assertFalse(Names.short(Names.phrases("OpenPhone")))
+    }
+
+    @Test fun learningFromTheVoice() {
+        // Spelling fits two takes and the third needs what was heard, so both stay; the one that adds nothing goes.
+        val fits = mapOf("A" to setOf(0, 1), "B" to setOf(0), "X" to setOf(2), "Y" to setOf(1))
+        val some = Learn.pick(listOf("A", "B"), listOf("X", "Y"), 3) { v, take, _ -> take in fits.getValue(v) }!!
+        assertEquals(listOf("A", "X"), some.lines().filter { it.isNotEmpty() }.map { it.substringBefore(" :") })
+        assertEquals(null, Learn.pick(listOf("B"), listOf("Y"), 3) { v, take, _ -> take in fits.getValue(v) })
+        assertEquals(listOf("P EY1 CH OW1", "HH EY1 CH OW1"), Learn.versions(listOf("P", "EY1", "CH", "OW1"), setOf("P", "EY1", "CH", "OW1")))
+        assertEquals(emptyList<String>(), Learn.versions(listOf("HH", "EY1", "?", "T"), setOf("HH", "EY1", "T")))
+        // Half a second of room, a click, then 0.8 s of speech and quiet.
+        val cut = Learn.Cut(); val room = FloatArray(800) { if (it % 2 == 0) 0.001f else -0.001f }; val voice = FloatArray(800) { if (it % 2 == 0) 0.1f else -0.1f }
+        val all = List(10) { room } + listOf(voice) + List(16) { room } + List(16) { voice } + List(20) { room }
+        for (p in all) { if (cut.done) break; cut.add(p) }
+        assertTrue(cut.done); assertTrue(cut.result()!!.size in 800 * 30..800 * 40)
+        val silent = Learn.Cut(); repeat(170) { if (!silent.done) silent.add(room) }
+        assertTrue(silent.done); assertEquals(null, silent.result())
     }
 
     @Test fun dumpNames() {

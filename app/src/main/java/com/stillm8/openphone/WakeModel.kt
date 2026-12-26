@@ -8,6 +8,8 @@ import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
+import com.k2fsa.sherpa.onnx.OnlineRecognizer
+import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.io.File
 import java.io.IOException
@@ -109,18 +111,30 @@ object WakeModel {
     @Synchronized
     fun open(context: Context): KeywordSpotter = open(folder(context), Config(context).phrases)
 
+    /** Works out how [takes] sound together with the spelling. Null when they don't fit together. */
+    fun learn(context: Context, name: String, takes: List<FloatArray>): String? = Learn.learn(folder(context), sounds(context, name), takes)
+
+    @Synchronized
     @SuppressLint("UnsafeDynamicallyLoadedCode")
-    fun open(at: File, phrases: String = Names.phrases(Names.DEFAULT)): KeywordSpotter {
-        if (!loaded) { System.load(File(at, ENGINE).path); loaded = true }
+    private fun load(at: File) { if (!loaded) { System.load(File(at, ENGINE).path); loaded = true } }
+
+    private fun hearing(at: File) = OnlineModelConfig(
+        transducer = OnlineTransducerModelConfig("$at/encoder.onnx", "$at/decoder.onnx", "$at/joiner.onnx"),
+        tokens = "$at/tokens.txt", numThreads = 1,
+    )
+
+    /** Writes down the sounds in a recording. It is the same model that waits for the phrase. */
+    fun recognizer(at: File): OnlineRecognizer {
+        load(at)
+        return OnlineRecognizer(OnlineRecognizerConfig(featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80), modelConfig = hearing(at)))
+    }
+
+    fun open(at: File, phrases: String = Names.phrases(Names.DEFAULT), file: String = "keywords.txt"): KeywordSpotter {
+        load(at)
         // Written fresh, as the name can change.
-        val file = File(at, "keywords.txt").apply { writeText(phrases) }
+        val list = File(at, file).apply { writeText(phrases) }
         return KeywordSpotter(KeywordSpotterConfig(
-            featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80),
-            modelConfig = OnlineModelConfig(
-                transducer = OnlineTransducerModelConfig("$at/encoder.onnx", "$at/decoder.onnx", "$at/joiner.onnx"),
-                tokens = "$at/tokens.txt", numThreads = 1,
-            ),
-            keywordsFile = file.path,
+            featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80), modelConfig = hearing(at), keywordsFile = list.path,
             // With the usual 4 it missed three out of four clear tries.
             maxActivePaths = 16,
         ))

@@ -113,6 +113,21 @@ class Config(context: Context) {
         get() = prefs.getString("phrases", null) ?: Names.phrases(Names.DEFAULT)
         set(v) = prefs.edit().putString("phrases", v).apply()
 
+    /** True once the phrases come from the user's own voice. */
+    var taught: Boolean
+        get() = prefs.getBoolean("taught", false)
+        set(v) = prefs.edit().putBoolean("taught", v).apply()
+
+    /** When it listens. Android shows a green microphone all that time, so by default it isn't everywhere. */
+    enum class Listens(val title: String, val about: String) {
+        HOME("On your home screen", "The green light goes away when you open an app"),
+        UNLOCK("For 20 seconds after you unlock", "The least battery and green light"),
+        ALWAYS("Whenever the screen is on", "Works in every app, but the green light stays on"),
+    }
+    var listens: Listens
+        get() = Listens.entries.firstOrNull { it.name == prefs.getString("listens", null) } ?: Listens.HOME
+        set(v) = prefs.edit().putString("listens", v.name).apply()
+
     var showCursor: Boolean
         get() = prefs.getBoolean("showCursor", true)
         set(v) = prefs.edit().putBoolean("showCursor", v).apply()

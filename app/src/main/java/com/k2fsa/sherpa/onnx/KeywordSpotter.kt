@@ -1,5 +1,5 @@
 // Copyright (c)  2024  Xiaomi Corporation
-// From sherpa-onnx 2.0.4 (Apache License 2.0, https://github.com/k2-fsa/sherpa-onnx), cut down to spotting a phrase.
+// From sherpa-onnx 2.0.4 (Apache License 2.0, https://github.com/k2-fsa/sherpa-onnx), cut down to spotting a phrase and writing down sounds.
 // Changed: nothing is loaded here, because OpenPhone downloads the native library later. See WakeModel.
 // The native library looks these classes and fields up by name, so they must stay as they are.
 package com.k2fsa.sherpa.onnx
@@ -71,4 +71,52 @@ class KeywordSpotter(val config: KeywordSpotterConfig) {
     private external fun isReady(ptr: Long, streamPtr: Long): Boolean
     private external fun decode(ptr: Long, streamPtr: Long)
     private external fun getResult(ptr: Long, streamPtr: Long): KeywordSpotterResult
+}
+
+data class HomophoneReplacerConfig(var dictDir: String = "", var lexicon: String = "", var ruleFsts: String = "")
+data class OnlineLMConfig(var model: String = "", var scale: Float = 0.5f)
+data class OnlineCtcFstDecoderConfig(var graph: String = "", var maxActive: Int = 3000)
+data class EndpointRule(var mustContainNonSilence: Boolean, var minTrailingSilence: Float, var minUtteranceLength: Float)
+data class EndpointConfig(
+    var rule1: EndpointRule = EndpointRule(false, 2.4f, 0.0f),
+    var rule2: EndpointRule = EndpointRule(true, 1.4f, 0.0f),
+    var rule3: EndpointRule = EndpointRule(false, 0.0f, 20.0f),
+)
+
+data class OnlineRecognizerConfig(
+    var featConfig: FeatureConfig = FeatureConfig(),
+    var modelConfig: OnlineModelConfig = OnlineModelConfig(),
+    var lmConfig: OnlineLMConfig = OnlineLMConfig(),
+    var ctcFstDecoderConfig: OnlineCtcFstDecoderConfig = OnlineCtcFstDecoderConfig(),
+    var hr: HomophoneReplacerConfig = HomophoneReplacerConfig(),
+    var endpointConfig: EndpointConfig = EndpointConfig(),
+    var enableEndpoint: Boolean = false,
+    var decodingMethod: String = "greedy_search",
+    var maxActivePaths: Int = 4,
+    var hotwordsFile: String = "",
+    var hotwordsScore: Float = 1.5f,
+    var ruleFsts: String = "",
+    var ruleFars: String = "",
+    var blankPenalty: Float = 0.0f,
+)
+
+data class OnlineRecognizerResult(val text: String, val tokens: Array<String>, val timestamps: FloatArray, val ysProbs: FloatArray)
+
+class OnlineRecognizer(val config: OnlineRecognizerConfig) {
+    private var ptr: Long = newFromFile(config)
+
+    init { require(ptr != 0L) { "Invalid OnlineRecognizerConfig: failed to create native OnlineRecognizer" } }
+
+    fun release() { if (ptr != 0L) { delete(ptr); ptr = 0 } }
+    fun createStream() = OnlineStream(createStream(ptr, ""))
+    fun decode(stream: OnlineStream) = decode(ptr, stream.ptr)
+    fun isReady(stream: OnlineStream) = isReady(ptr, stream.ptr)
+    fun getResult(stream: OnlineStream): OnlineRecognizerResult = getResult(ptr, stream.ptr)
+
+    private external fun delete(ptr: Long)
+    private external fun newFromFile(config: OnlineRecognizerConfig): Long
+    private external fun createStream(ptr: Long, hotwords: String): Long
+    private external fun decode(ptr: Long, streamPtr: Long)
+    private external fun isReady(ptr: Long, streamPtr: Long): Boolean
+    private external fun getResult(ptr: Long, streamPtr: Long): OnlineRecognizerResult
 }

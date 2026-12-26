@@ -18,6 +18,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.provider.AlarmClock
@@ -65,7 +66,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (::overlay.isInitialized) overlay.refresh()
     }
 
-    override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
+    override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || wake == null) return
+        main.removeCallbacks(whereAmI)
+        main.postDelayed(whereAmI, 250)
+    }
+
+    /** True on the home screen, for when it should only listen there. */
+    @Volatile private var atHome = false
+    private val whereAmI = Runnable {
+        val home = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        // Our own panels and the notifications lie on top of an app without being one.
+        val app = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.let { l -> l.firstOrNull { it.isActive } ?: l.firstOrNull() }
+        atHome = home != null && app?.root?.packageName == home
+    }
     override fun onInterrupt() { if (::overlay.isInitialized) stop() }
 
     private var wake: Wake? = null
@@ -83,8 +97,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val power = getSystemService(PowerManager::class.java)
             val audio = getSystemService(AudioManager::class.java)
             listening = config.phrases
+            main.post(whereAmI)
             // Never on a dark or locked phone, during a call, or while the user is already talking to OpenPhone.
-            wake = Wake(this, { power.isInteractive && !locked() && !overlay.hearing && audio.mode == AudioManager.MODE_NORMAL }) {
+            var unlocked = 0L
+            wake = Wake(this, {
+                if (!power.isInteractive || locked()) { unlocked = 0; false } else {
+                    if (unlocked == 0L) unlocked = SystemClock.elapsedRealtime()
+                    !overlay.hearing && !Learn.recording && audio.mode == AudioManager.MODE_NORMAL && when (Config(this).listens) {
+                        Config.Listens.HOME -> atHome
+                        Config.Listens.UNLOCK -> SystemClock.elapsedRealtime() - unlocked < 20_000
+                        Config.Listens.ALWAYS -> true
+                    }
+                }
+            }) {
                 main.post {
                     getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
                     warmUp(); overlay.assist(Ways.TALK)

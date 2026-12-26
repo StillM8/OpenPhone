@@ -35,7 +35,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, LISTENS, TEACH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
         Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
-        Page.NOTCH -> Page.WAYS
+        Page.NOTCH, Page.LISTENS, Page.TEACH -> Page.WAYS
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
     }
@@ -181,6 +181,8 @@ class MainActivity : Activity() {
             Page.VOICE -> voice()
             Page.WAYS -> ways()
             Page.NOTCH -> notch()
+            Page.LISTENS -> listens()
+            Page.TEACH -> teach()
             Page.KEY -> key()
             Page.MORE -> more()
         }
@@ -516,9 +518,13 @@ class MainActivity : Activity() {
         switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); render() }, line(),
         item("Around the notch", if (config.notch) "On, ${config.notchStyle.title.lowercase()}. Choose a style and fit it to your camera" else "Sit around the camera, with or without the bubble", end = chevron()) { open(Page.NOTCH) }, line(),
         switchRow("Notification", "Talk, Type and Controls in the panel at the top", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
-        named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
-            if (it) startWake() else { config.wake = false; changed() }
+        named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. What it hears stays on this phone${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
+            if (it) startWake() else { config.wake = false; changed(); render() }
         }), line(),
+        *(if (!config.wake) emptyArray() else arrayOf(
+            item("When it listens", config.listens.title, end = chevron()) { open(Page.LISTENS) }, line(),
+            item("Teach it your voice", if (config.taught) "Done. Do it again if it misses you" else "Say it three times, so it knows how you say it", end = chevron()) { open(Page.TEACH) }, line(),
+        )),
         item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
         item("Home screen bar", "Type or talk from your home screen", end = chevron()) { addBar() }, line(),
         item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
@@ -565,16 +571,70 @@ class MainActivity : Activity() {
             val sounds = WakeModel.sounds(applicationContext, name)
             runOnUiThread {
                 if (config.name != name) return@runOnUiThread
-                config.phrases = sounds
+                config.phrases = sounds; config.taught = false
                 changed()
-                if (Names.short(sounds)) toast("Short names are easy to mishear, so it may open by accident. A longer one works better")
+                // Spelling says little about how someone says a name, so ask to hear it.
+                if (config.wake && micOn && page == Page.WAYS && WakeModel.ready(this)) open(Page.TEACH)
             }
         }.start()
     }
 
+    private fun listens() = sheet("When it listens",
+        *Config.Listens.entries.map { choice(it.title, it.about, it == config.listens, if (it == Config.Listens.HOME) "Suggested" else null) { config.listens = it; changed(); render() } }.toTypedArray(),
+        hint("Android shows a green microphone at the top whenever any app listens, and no app can hide it. The bubble, the notch and the other ways to open it work without it."),
+    )
+
+    private fun teach(): View {
+        val phrase = ui.text("“Hey ${config.name}”", 24, strong = true).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22) }
+        val wave = WaveView(this).apply { layoutParams = ui.lp(ui.dp(190), ui.dp(54), top = 14); visibility = View.INVISIBLE }
+        val dots = List(Learn.TAKES) { dot(StatusDot.State.EMPTY).apply { layoutParams = ui.lp(ui.dp(22), ui.dp(22), left = 6, right = 6) } }
+        val says = ui.text("Say it three times, the way you always would. Your recordings stay in memory and are gone when it is done.", 14, Tone.TEXT2)
+            .apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 14); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        lateinit var start: android.widget.TextView
+        start = ui.button("Start", primary = true) {
+            if (!micOn) { askMic(); return@button }
+            start.visibility = View.INVISIBLE; wave.visibility = View.VISIBLE
+            dots.forEach { it.state = StatusDot.State.EMPTY }
+            val name = config.name
+            fun here() = page == Page.TEACH && wave.isAttachedToWindow && !isDestroyed
+            fun show(run: () -> Unit) = runOnUiThread { if (here()) run() }
+            Thread {
+                val takes = mutableListOf<FloatArray>()
+                Learn.recording = true
+                val good = try {
+                    Thread.sleep(500)  // until the wake phrase has let go of the microphone
+                    while (takes.size < Learn.TAKES && here()) {
+                        show { says.text = if (takes.isEmpty()) "Say “Hey $name”" else "Again" }
+                        val take = Learn.take({ here() }) { level -> wave.target = level } ?: break
+                        takes += take
+                        val n = takes.size
+                        show { dots[n - 1].state = StatusDot.State.OK; says.text = if (n == Learn.TAKES) "Learning…" else "Good" }
+                        Thread.sleep(400)
+                    }
+                    wave.target = 0f
+                    if (takes.size < Learn.TAKES) null else WakeModel.learn(applicationContext, name, takes)
+                } catch (e: Exception) { Log.w("OpenPhone", "Learning failed: ${e.javaClass.simpleName} ${e.message}"); null }
+                finally { Learn.recording = false }
+                Log.i("OpenPhone", "Learned from ${takes.size} takes: ${good?.lines()?.count { it.isNotEmpty() } ?: 0} versions")
+                show {
+                    wave.visibility = View.INVISIBLE; start.visibility = View.VISIBLE
+                    if (good != null && config.name == name) {
+                        config.phrases = good; config.taught = true; changed()
+                        start.text = "Do it again"; says.text = "Got it. Go to your home screen and say “Hey $name”."
+                    } else {
+                        dots.forEach { it.state = StatusDot.State.EMPTY }; start.text = "Try again"
+                        says.text = if (takes.size < Learn.TAKES) "I didn’t hear anything. Check that nothing covers the microphone." else "Those three sounded too different. Try somewhere quieter, or pick a longer name."
+                    }
+                }
+            }.start()
+        }
+        return sheet("Teach it your voice", ui.column(phrase, wave, ui.row(*dots.toTypedArray()).apply { layoutParams = ui.lp(WRAP, WRAP, top = 10) }, says,
+            start.apply { layoutParams = ui.lp(WRAP, WRAP, top = 18, bottom = 12) }).apply { gravity = Gravity.CENTER_HORIZONTAL })
+    }
+
     /** The listening engine comes with the first use, not with the app. */
     private fun startWake() {
-        fun on() { config.wake = true; if (!micOn) askMic(); changed() }
+        fun on() { config.wake = true; changed(); if (!micOn) askMic(); render() }
         if (WakeModel.ready(this)) return on()
         background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
     }

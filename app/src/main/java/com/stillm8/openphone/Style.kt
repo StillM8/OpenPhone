@@ -145,7 +145,9 @@ class Style(private val context: Context) {
 }
 
 /** Status circle. The shape carries the meaning, not only the color. */
-class StatusDot(context: Context, private val state: State) : View(context) {
+class StatusDot(context: Context, state: State) : View(context) {
+    var state = state
+        set(v) { field = v; invalidate() }
     enum class State { EMPTY, BUSY, OK, NEEDED, PICKED }
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
