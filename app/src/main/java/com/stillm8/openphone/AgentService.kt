@@ -498,12 +498,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // Looking further down a list needs no model.
             var scrolls = 0
             while (element == null && scrolls++ < 8 && id == run) {
-                val list = now.elements.filter { it.node.isScrollable }.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: break
-                val b = list.bounds
+                // A page with a shrinking title has a list inside a list; when the outer one is at its end, the inner one still moves.
+                val lists = now.elements.filter { it.node.isScrollable }.sortedByDescending { it.bounds.width() * it.bounds.height() }
+                val b = (lists.firstOrNull() ?: break).bounds
                 val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * 0.7f) }
                 Thread.sleep(there)
                 if (id != run) return Next.END
-                if (!onMain { list.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD).also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * 0.35f, 260) } }) break
+                if (!onMain { lists.any { it.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }.also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * 0.35f, 260) } }) {
+                    // The end. The last scroll may still have been moving when it was read.
+                    Thread.sleep(250)
+                    now = onMain { readScreen() }
+                    element = locate(now)
+                    break
+                }
                 val pkg = now.pkg
                 now = settle()
                 if (now.pkg != pkg) break
@@ -589,20 +596,27 @@ class AgentService : AccessibilityService(), Overlay.Host {
         else -> "Not remembered: only things the user said, and no secrets"
     }
 
+    /** Whether the last settled screen had text to work from. */
+    @Volatile private var readable = false
+
     /** Waits until the screen stops changing instead of a fixed pause. [leaving] waits for another app to appear. */
     private fun settle(leaving: String? = null): Screen {
-        val deadline = System.currentTimeMillis() + if (leaving != null) 2500 else 900
+        val began = System.currentTimeMillis()
+        val deadline = began + if (leaving != null) 2500 else 900
         Thread.sleep(60)
         var last = onMain { readScreen() }
         var signature = last.outline()
-        while (System.currentTimeMillis() < deadline) {
+        // A page that is still empty after one full of text is loading, not finished. Games and maps are empty all along.
+        val hadText = readable
+        while (System.currentTimeMillis() < deadline || hadText && last.unreadable && System.currentTimeMillis() < began + 2500) {
             Thread.sleep(60)
             val now = onMain { readScreen() }
             val next = now.outline()
-            if (next == signature && now.elements.isNotEmpty() && now.pkg != leaving) return now
+            if (next == signature && now.elements.isNotEmpty() && now.pkg != leaving && !(hadText && now.unreadable)) return now.also { readable = !it.unreadable }
             last = now
             signature = next
         }
+        readable = !last.unreadable
         return last
     }
 
