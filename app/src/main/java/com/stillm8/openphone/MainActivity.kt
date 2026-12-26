@@ -2,11 +2,13 @@ package com.stillm8.openphone
 
 import android.Manifest
 import android.app.Activity
+import android.app.role.RoleManager
 import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -80,6 +82,15 @@ class MainActivity : Activity() {
     private val screenOn: Boolean
         get() = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(this, AgentService::class.java) }
+
+    private val isAssistant get() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
+
+    /** Android has no pop-up for this one; people choose the assistant in its own settings. */
+    private fun chooseAssistant() {
+        for (page in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
+            if (runCatching { startActivity(Intent(page)) }.isSuccess) return
+        toast("Look for Default apps in your phone’s settings")
+    }
 
     private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
 
@@ -306,7 +317,9 @@ class MainActivity : Activity() {
     private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow two things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
         addView(ui.column(*accessRows()).apply {
             background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
-            if (!screenOn) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on.")) }
+            if (!screenOn) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on." +
+                // Android 13 and newer block this switch for apps installed from a file until allowed once.
+                if (Build.VERSION.SDK_INT >= 33) " If it’s greyed out, try it once, then open App info for OpenPhone, tap the three dots and choose Allow restricted settings." else "")) }
         })
         addView(gap())
         addView(when {
@@ -324,7 +337,9 @@ class MainActivity : Activity() {
         addView(ui.column(
             fact("Tap it", "Type a task, or use the buttons for back, home and more"), line(),
             fact("Hold it", "Talk instead of typing"), line(),
-            fact("Drag it", "Put it wherever it isn’t in the way"),
+            fact("Drag it", "Put it wherever it isn’t in the way"), line(),
+            item("Make it your assistant", if (isAssistant) "Done. Use your assistant button or gesture" else "Optional. Then your assistant button or gesture opens it",
+                end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() },
         ).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
         addView(gap())
         addView(foot("Start using OpenPhone") { config.setupDone = true; open(Page.HOME) })
@@ -353,6 +368,8 @@ class MainActivity : Activity() {
             item("Thinking", Thinking.name(config.effort), end = chevron()) { open(Page.THINKING) }, line(),
             item("Ask before", if (config.askEveryTime) "Every action" else "Sending, buying, deleting and changing settings", end = chevron()) { open(Page.ASK) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
+            item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Open OpenPhone with your phone’s assistant button or gesture",
+                end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
             switchRow("Send pictures of the screen", "Only when the text on it isn’t enough", config.sendScreenshots) { config.sendScreenshots = it }, line(),
             item("More", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}", end = chevron()) { open(Page.MORE) },
         ).apply { background = ui.surface(); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })

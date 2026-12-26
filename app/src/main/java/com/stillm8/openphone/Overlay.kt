@@ -17,6 +17,7 @@ import android.speech.SpeechRecognizer
 import android.text.Editable
 import android.text.InputType
 import android.text.TextWatcher
+import android.util.Log
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
@@ -41,6 +42,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onStop()
         fun onOpen()
         fun onSettings()
+        /** Voice needs a screen: to ask for the microphone, or to use the phone's own voice box. */
+        fun onVoiceHelp(ask: Boolean)
         /** A control button: runs on the phone and leaves the panel open. */
         fun onControl(action: Action)
         /** Holds the running task while the user adds something to it. */
@@ -252,6 +255,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** [add] is true when this goes to the task already running instead of starting a new one. */
     private fun showType(add: Boolean) {
+        config.lastVoice = false
         if (add) { adding = true; host.onPause(true) }
         val input = EditText(context).apply {
             hint = if (add) "Add or change something" else "What should I do?"
@@ -279,30 +283,73 @@ class Overlay(private val context: Context, private val host: Host) {
         input.requestFocus()
     }
 
-    private fun showListening(add: Boolean) {
-        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED ||
-            !SpeechRecognizer.isRecognitionAvailable(context)
-        ) {
-            Toast.makeText(context, "Allow the microphone in the OpenPhone app first", Toast.LENGTH_LONG).show()
-            return
+    /** What the voice screen should do with its answer. */
+    private var voiceAdd = false
+
+    /** The assistant button or gesture. While a task runs it adds to that task. */
+    fun assist() {
+        if (answer != null || adding || recognizer != null) return
+        val add = panel?.tag is TextView
+        if (config.lastVoice) showListening(add) else showType(add)
+    }
+
+    fun voiceReady() = showListening(voiceAdd)
+
+    fun voiceText(text: String?, problem: String?) = when {
+        !text.isNullOrBlank() -> send(text, voiceAdd)
+        problem != null && !voiceAdd -> showResult(problem)
+        problem != null -> { Toast.makeText(context, problem, Toast.LENGTH_LONG).show(); dismiss(true) }
+        else -> dismiss(voiceAdd)
+    }
+
+    private fun listeningPanel(add: Boolean, words: String): Triple<View, TextView, WaveView> {
+        val heard = label(words, 3).apply { maxWidth = dp(150) }
+        val wave = WaveView(context).apply { layoutParams = ui.lp(dp(56), dp(26), left = 8) }
+        val view = box().apply {
+            addView(bar(wave, heard, ui.round(R.drawable.ic_type, "Type instead") { showType(add) },
+                ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) }))
         }
-        if (add) { adding = true; host.onPause(true) }
-        val heard = label("Listening…", 3).apply { maxWidth = dp(200) }
-        val wave = WaveView(context).apply { layoutParams = ui.lp(dp(64), dp(26), left = 8) }
-        val view = box().apply { addView(bar(wave, heard, ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) })) }
         show(view, anchored())
         movable(heard, anchor = true)
+        return Triple(view, heard, wave)
+    }
+
+    private fun voiceHelp(add: Boolean, ask: Boolean) {
+        voiceAdd = add
+        listeningPanel(add, if (ask) "Allow the microphone" else "Opening voice…")
+        host.onVoiceHelp(ask)
+    }
+
+    private fun showListening(add: Boolean) {
+        config.lastVoice = true
+        if (add) { adding = true; host.onPause(true) }
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)
+        if (!SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
+        val (view, heard, wave) = listeningPanel(add, "Listening…")
+        var ready = false
+        fun fallBack(why: String) {
+            if (panel !== view) return
+            Log.w("OpenPhone", "Voice: $why, using the phone's voice box")
+            voiceHelp(add, ask = false)
+        }
+        view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
             setRecognitionListener(object : RecognitionListener {
                 fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
                 override fun onPartialResults(partial: Bundle?) { words(partial).takeIf { it.isNotBlank() }?.let { heard.text = it } }
-                override fun onResults(results: Bundle?) { words(results).let { if (it.isBlank()) dismiss(add) else send(it, add) } }
+                override fun onResults(results: Bundle?) { if (panel === view) words(results).let { if (it.isBlank()) dismiss(add) else send(it, add) } }
                 override fun onError(error: Int) {
-                    heard.text = "Didn't catch that"
-                    heard.postDelayed({ if (panel === view) dismiss(add) }, 1500)
+                    if (panel !== view) return
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return fallBack("error $error")
+                    ready = true
+                    Log.i("OpenPhone", "Voice: heard nothing")
+                    if (add) {
+                        heard.text = "Didn’t hear you"
+                        heard.postDelayed({ if (panel === view) dismiss(true) }, 1500)
+                    } else showResult("Didn’t hear anything. Tap the microphone to try again.")
                 }
-                override fun onReadyForSpeech(params: Bundle?) = Unit
-                override fun onBeginningOfSpeech() = Unit
+                override fun onReadyForSpeech(params: Bundle?) { ready = true }
+                override fun onBeginningOfSpeech() { ready = true }
                 override fun onRmsChanged(rmsdB: Float) { wave.target = ((rmsdB + 2) / 12).coerceIn(0f, 1f) }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
@@ -327,7 +374,9 @@ class Overlay(private val context: Context, private val host: Host) {
             tag = status
             addView(bar(
                 status, busy,
-                chip("Add") { showType(true) }.apply { layoutParams = ui.lp(WRAP, WRAP, left = 4) },
+                // Starts the way the user last did. The other way is one tap further.
+                if (config.lastVoice) ui.round(R.drawable.ic_mic, "Add by voice", Style.Kind.MIC) { showListening(true) }
+                else ui.round(R.drawable.ic_type, "Add by typing") { showType(true) },
                 ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
             ))
         }

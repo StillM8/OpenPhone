@@ -16,8 +16,11 @@ and can highlight where to tap. It asks before anything consequential. Android 1
 ## Using it
 - **Bubble:** tap for controls, hold to talk, drag to move. It stays where you drop it.
 - **Controls:** back, home, scroll, recents, torch, volume and more, plus your recent tasks, one tap each.
-- **While it works:** a slim pill shows progress. **Add** changes or extends the task; **Stop** ends it.
+- **While it works:** a slim pill shows progress. The microphone or keyboard button (whichever you used last) changes or extends the task; **Stop** ends it.
 - **Follow-ups:** for ten minutes it remembers the last few tasks, so "now do the same for Lahore" works.
+
+- **Assistant:** choose OpenPhone under **Default assistant** and your assistant button or gesture opens it.
+- **Voice:** uses your phone's speech service. If that fails, OpenPhone opens the phone's own voice box instead.
 
 ## Speed
 - Web, YouTube and map searches, timers, alarms, settings pages, torch, volume and media also run without a model.

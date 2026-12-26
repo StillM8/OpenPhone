@@ -5,6 +5,7 @@
     <queries>
         <intent><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent>
         <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.speech.action.RECOGNIZE_SPEECH" /></intent>
     </queries>
     <application android:label="OpenPhone" android:icon="@mipmap/ic_launcher"
         android:allowBackup="false" android:usesCleartextTraffic="true"
@@ -12,6 +13,12 @@
         <activity android:name=".MainActivity" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout" android:exported="true">
             <intent-filter><action android:name="android.intent.action.MAIN" /><category android:name="android.intent.category.LAUNCHER" /></intent-filter>
+        </activity>
+        <!-- Handling ASSIST is what lets people choose OpenPhone as their default assistant. -->
+        <activity android:name=".VoiceActivity" android:exported="true" android:theme="@style/Clear"
+            android:taskAffinity="" android:excludeFromRecents="true">
+            <intent-filter><action android:name="android.intent.action.ASSIST" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.VOICE_COMMAND" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
         <service android:name=".AgentService" android:exported="true"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">

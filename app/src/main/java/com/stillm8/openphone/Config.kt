@@ -35,6 +35,11 @@ class Config(context: Context) {
         get() = prefs.getBoolean("setupDone", false)
         set(v) = prefs.edit().putBoolean("setupDone", v).apply()
 
+    /** How the user last gave a task, so the next one starts the same way. */
+    var lastVoice: Boolean
+        get() = prefs.getBoolean("lastVoice", true)
+        set(v) = prefs.edit().putBoolean("lastVoice", v).apply()
+
     var chatModel: String
         get() = prefs.getString("chatModel", "")!!
         set(v) = prefs.edit().putString("chatModel", v).apply()

@@ -42,6 +42,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     override fun onServiceConnected() {
         overlay = Overlay(this, this)
+        running = this
         overlay.showBubble()
         worker.execute { loadApps() }
     }
@@ -49,6 +50,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = stop()
     override fun onDestroy() {
+        if (running === this) running = null
         run++
         cancelRequest()
         overlay.removeAll()
@@ -85,6 +87,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onOpen() = warmUp()
     override fun onPause(paused: Boolean) { this.paused = paused }
     override fun onAdd(text: String) { notes.add(text); paused = false }
+    override fun onVoiceHelp(ask: Boolean) {
+        startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
+            .putExtra(VoiceActivity.HELP, if (ask) VoiceActivity.ASK else VoiceActivity.PHONE))
+    }
+
+    // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
+    fun onAssist() { main.postDelayed({ warmUp(); overlay.assist() }, 150) }
+    fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
+    fun onVoiceText(text: String?, problem: String?) { main.postDelayed({ overlay.voiceText(text, problem) }, 150) }
+
     override fun onSettings() {
         overlay.showBubble()
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -421,7 +433,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val ok = perform(action, element)
         // The kind of step only; what is on screen never goes to the log.
         Log.i("OpenPhone", "Step ${action.javaClass.simpleName} ok=$ok in ${System.currentTimeMillis() - began} ms")
-        history.add(text + if (ok) "" else " (failed)")
+        history.add(text + when {
+            ok -> ""
+            action is Action.OpenApp -> AppNames.similar(action.name, launchable().map { it.first }).let {
+                if (it.isEmpty()) " (failed, no app with that name)" else " (failed, no app with that name; similar ones here: ${it.joinToString()})"
+            }
+            else -> " (failed)"
+        })
         return if (ok) Next.CONTINUE else Next.ASK_AGAIN
     }
 
@@ -573,9 +591,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private fun launchable() = apps.ifEmpty { loadApps() }
 
     private fun openApp(name: String): Boolean {
-        if (launchable().none { it.first.contains(name, true) }) loadApps()
-        val match = apps.firstOrNull { it.first.equals(name, true) }
-            ?: apps.firstOrNull { it.first.contains(name, true) } ?: return false
+        val label = AppNames.find(name, launchable().map { it.first }) ?: AppNames.find(name, loadApps().map { it.first }) ?: return false
+        val match = apps.first { it.first == label }
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
         return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
     }
@@ -628,7 +645,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return result
     }
 
-    private companion object {
+    companion object {
+        /** The running service, for the app's own screens. */
+        @Volatile var running: AgentService? = null
+            private set
         const val MAX_TURNS = 20
         const val FOLLOW_UP_MS = 10 * 60_000L
         const val BLOCKED = "I don't operate password or authenticator apps. Please do that part yourself."

@@ -168,4 +168,13 @@ class CoreTest {
         val plan = listOf<Action>(Action.OpenApp("Settings"), Action.Tap(null, null, null, false, "Battery"), Action.Type(null, "hi"), Action.Enter).map { Step(it, "", false) }
         assertEquals(plan, Protocol.parseAll(Protocol.encode(plan), 12))
     }
+
+    @Test fun findsAppsByWhatPeopleCallThem() {
+        val here = listOf("WhatsApp", "WA Business", "Play Store", "YouTube", "Keep Notes")
+        assertEquals("YouTube", AppNames.find("you tube", here))
+        assertEquals("WhatsApp", AppNames.find("whatsapp", here))
+        assertEquals(null, AppNames.find("WhatsApp Business", here))
+        assertTrue("WA Business" in AppNames.similar("WhatsApp Business", here))
+        assertEquals(emptyList<String>(), AppNames.similar("Netflix", here))
+    }
 }

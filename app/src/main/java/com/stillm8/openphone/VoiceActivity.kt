@@ -1,0 +1,79 @@
+package com.stillm8.openphone
+
+import android.Manifest
+import android.app.Activity
+import android.app.KeyguardManager
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Bundle
+import android.speech.RecognizerIntent
+import android.util.Log
+
+/**
+ * An invisible screen with two jobs: it is what Android opens when OpenPhone is the default assistant,
+ * and it does what only a screen can do for voice: ask for the microphone, or show the phone's own voice box.
+ */
+class VoiceActivity : Activity() {
+    private var answered = false
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val agent = AgentService.running
+        when {
+            // Nothing should start working on a phone nobody has unlocked.
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked -> { answered = true; finish() }
+            agent == null -> {
+                answered = true
+                startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                finish()
+            }
+            !intent.hasExtra(HELP) -> { answered = true; finish(); agent.onAssist() }
+            savedInstanceState != null -> Unit
+            intent.getStringExtra(HELP) == ASK && !micOn() -> requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1)
+            else -> phoneVoice()
+        }
+    }
+
+    private fun micOn() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) {
+        if (micOn()) { answered = true; finish(); AgentService.running?.onVoiceReady() } else phoneVoice()
+    }
+
+    /** The phone's own voice box listens itself, so it works even when OpenPhone may not use the microphone. */
+    private fun phoneVoice() {
+        try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(
+                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                    .putExtra(RecognizerIntent.EXTRA_PROMPT, "What should OpenPhone do?"), 2,
+            )
+        } catch (e: ActivityNotFoundException) {
+            Log.w("OpenPhone", "No voice box on this phone")
+            answer(null, "No speech service found. Install or turn on the Google app, or type instead.")
+        }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) =
+        answer(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull(), null)
+
+    private fun answer(text: String?, problem: String?) {
+        answered = true
+        finish()
+        AgentService.running?.onVoiceText(text, problem)
+    }
+
+    override fun onDestroy() {
+        if (!answered && isFinishing) AgentService.running?.onVoiceText(null, null)
+        super.onDestroy()
+    }
+
+    companion object {
+        const val HELP = "help"
+        const val ASK = "ask"
+        const val PHONE = "phone"
+    }
+}
