@@ -205,7 +205,7 @@ class MainActivity : Activity() {
         setOnClickListener { onClick() }
     }
 
-    private fun chevron() = ui.icon(R.drawable.ic_go, 18, Tone.TEXT2)
+    private fun chevron() = ui.icon(R.drawable.ic_go, 18, Tone.TEXT2).apply { layoutParams = ui.lp(ui.dp(18), ui.dp(18), left = 10) }
     private fun badge(s: String) = ui.text(s, 13, strong = true).apply {
         background = ui.flat(Tone.FILL, 10); setPadding(ui.dp(10), ui.dp(4), ui.dp(10), ui.dp(4)); layoutParams = ui.lp(WRAP, WRAP, left = 8)
     }
@@ -236,7 +236,7 @@ class MainActivity : Activity() {
     }
 
     private fun accessRows() = arrayOf(
-        item("See and tap", if (screenOn) "On" else "To find the right button and press it", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
+        item("See and tap", if (screenOn) "On" else "To find and press buttons", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
             end = if (screenOn) null else badge("Turn on")) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         line(),
         item("Hear you", if (micOn) "On. Your phone’s speech service turns it into text" else "Only while you talk to it. You can type instead",
@@ -267,7 +267,7 @@ class MainActivity : Activity() {
         setPadding(ui.dp(24), ui.dp(24), ui.dp(24), ui.dp(20))
         addView(View(context).apply { layoutParams = ui.lp(1, 0, 0.8f) })
         addView(ui.row(
-            ui.logo(), ui.text("Search YouTube for bread recipes", 14, lines = 1).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 10, right = 8) },
+            ui.logo(), ui.text("Find bread recipes", 14, lines = 1).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 10, right = 8) },
             StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(ui.dp(18), ui.dp(18)) },
             ui.icon(R.drawable.ic_stop, 32, Tone.INK).apply { background = ui.flat(Tone.TEXT, 16); val p = ui.dp(7); setPadding(p, p, p, p); layoutParams = ui.lp(ui.dp(32), ui.dp(32), left = 10) },
         ).apply {
@@ -300,12 +300,14 @@ class MainActivity : Activity() {
         if (busy.isNotEmpty()) addView(note(busy, StatusDot.State.BUSY))
         if (problem.isNotEmpty()) addView(note(problem, StatusDot.State.NEEDED))
         addView(gap())
-        addView(if (hasAi) foot("Continue") { open(Page.ACCESS) } else foot("Sign in with ChatGPT", "Decide later", { open(Page.ACCESS) }) { signIn() })
+        addView(if (hasAi) foot("Continue") { open(Page.ACCESS) } else foot("Sign in", "Decide later", { open(Page.ACCESS) }) { signIn() })
     }
 
     private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow two things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
-        addView(ui.column(*accessRows()).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
-        if (!screenOn) addView(hint("In the list that opens, choose Downloaded apps, then OpenPhone, and switch it on."))
+        addView(ui.column(*accessRows()).apply {
+            background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
+            if (!screenOn) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on.")) }
+        })
         addView(gap())
         addView(when {
             !screenOn -> foot("Turn on See and tap", "Not now", { open(Page.READY) }) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }

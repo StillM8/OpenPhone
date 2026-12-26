@@ -51,6 +51,7 @@ class SkyView(context: Context) : View(context) {
         val (top, middle, horizon, ink) = NIGHT.zip(DAWN) { a, b -> mix(a, b, up) }
         c.save(); c.scale(d, d)
         paint.style = Paint.Style.FILL
+        paint.color = Color.BLACK
         paint.shader = LinearGradient(0f, 0f, 0f, h * 0.79f, intArrayOf(top, middle, horizon), floatArrayOf(0f, 0.55f, 1f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, paint)
         paint.shader = null
@@ -63,6 +64,7 @@ class SkyView(context: Context) : View(context) {
             c.drawRect(x, y + up * 60, x + size, y + up * 60 + size, paint)
         }
         val gx = w * 0.75f; val gy = h * (0.55f - up * 0.08f)
+        paint.color = Color.BLACK
         paint.shader = RadialGradient(gx, gy, 380f, fade(mix(horizon, Color.WHITE, 0.5f), 0.45f), fade(horizon, 0f), Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, w, h, paint)
         for ((depth, row) in ROWS.withIndex()) {
@@ -72,7 +74,8 @@ class SkyView(context: Context) : View(context) {
             for (i in 0..240) path.lineTo(i * maxOf(3f, w / 240f), y - (row.heights[i] - 0.42f) * row.tall * 1.5f)
             path.lineTo(maxOf(720f, w), h); path.close()
             paint.style = Paint.Style.FILL
-            paint.shader = LinearGradient(0f, y - 80, 0f, y + 130, color, mix(color, horizon, if (depth < 4) 0.42f - depth * 0.08f else 0f), Shader.TileMode.CLAMP)
+            paint.color = Color.BLACK
+        paint.shader = LinearGradient(0f, y - 80, 0f, y + 130, color, mix(color, horizon, if (depth < 4) 0.42f - depth * 0.08f else 0f), Shader.TileMode.CLAMP)
             c.drawPath(path, paint)
             paint.shader = null
             paint.style = Paint.Style.STROKE; paint.strokeWidth = 1f

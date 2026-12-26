@@ -11,7 +11,7 @@ and can highlight where to tap. It asks before anything consequential. Android 1
 3. Turn on screen control (Accessibility). On Android 13+ a sideloaded app may first need
    App info > menu > Allow restricted settings. On Xiaomi/MIUI also allow "Display pop-up windows
    while running in the background" so it can open apps.
-4. Tap the blue OP bubble.
+4. Tap the blue mountain bubble.
 
 ## Using it
 - **Bubble:** tap for controls, hold to talk, drag to move. It stays where you drop it.
@@ -26,7 +26,7 @@ and can highlight where to tap. It asks before anything consequential. Android 1
 - Opening an app, home, back and scrolling run on the phone without a model.
 - The model gets the text of the screen; a screenshot is sent only when that isn't enough.
 - One reply can hold several steps, each checked against the real screen and the guard rails.
-- "Find the fastest model" times the models your account can use.
+- **Your AI > Time each model** times the models your account can use.
 
 ### Xiaomi, POCO and Redmi phones
 MIUI's network priority mode stalls every background app for up to 30 seconds after each app switch, which makes
@@ -34,7 +34,7 @@ OpenPhone look stuck on "Thinking". Turn it off in the Wi-Fi assistant settings,
 `adb shell settings put system user_network_priority_enabled 255` (note the old value first to be able to undo it).
 
 ## Thinking
-Set how much the model reasons per step in the app, or tap **Thinking** in the task box to change it for
+Set how much the model reasons per step in the app, or tap **Thinking** in the controls to change it for
 the next task. Low is the default. More thinking is slower and uses more of your plan.
 
 ## Safety
@@ -42,7 +42,7 @@ the next task. Low is the default. More thinking is slower and uses more of your
   installing or granting access, before flipping a system setting, before tapping something it can't read,
   and before every step inside banking, payment or trading apps.
 - It will not operate password manager or authenticator apps.
-- "Ask before every action" turns on confirmation for everything.
+- **Ask before > Every action** turns on confirmation for everything.
 - Stop cancels the task. Tasks end after 20 turns.
 - Password fields are never read or typed into, and no screenshot is sent while one is on screen.
 - Screenshots and on-screen text go to your provider and may include private content.
@@ -51,6 +51,9 @@ the next task. Low is the default. More thinking is slower and uses more of your
 ## ChatGPT sign-in
 Uses OpenAI's [Sign in with ChatGPT for open-source apps](https://developers.openai.com/siwc/token-sharing-open-source).
 Requests count toward your plan; manage or disconnect it in ChatGPT settings.
+
+## Design
+The look follows [Opensky](https://github.com/saadkamal/opensky) by Saad Kamal and contributors (MIT, see [NOTICE.md](NOTICE.md)).
 
 ## Build
 `gradle testDebugUnitTest assembleDebug` (JDK 17, Android SDK 35).
