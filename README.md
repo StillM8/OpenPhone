@@ -60,7 +60,7 @@ Try things like:
   <img src="docs/images/notch.png" alt="OpenPhone beside the camera hole: resting, working and showing an answer" width="100%">
 </p>
 
-**Made to fit your notch.** OpenPhone can rest beside the camera instead of floating, and open downwards while it works.
+**Made to fit your notch.** OpenPhone can rest beside the camera instead of floating, and open below the clock and icons while it works. Drag the shape to fit your camera.
 It starts from the shape your phone reports, and you can adjust the width, height and position yourself.
 
 OpenPhone can also remember things you tell it to.
@@ -105,6 +105,7 @@ From Android 17 it can also [block apps like this one](https://www.androidauthor
 <summary><b>Xiaomi, POCO and Redmi phones</b></summary>
 
 - Allow **Display pop-up windows while running in the background**, so OpenPhone can open apps.
+- To keep it running, leave its **Notification** on, and switch on **Autostart** and **No restrictions** under **Access**.
 - If it gets stuck on "Thinking", MIUI may be pausing its internet connection for up to 30 seconds after each app switch.
   Turn off network priority in the Wi-Fi assistant settings, or use a PC:
 
