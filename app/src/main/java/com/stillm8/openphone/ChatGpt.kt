@@ -110,12 +110,14 @@ class ChatGpt(context: Context) {
         account.getString("access_token")
     }
 
-    /** Models this account can use, as slug to display name. */
-    fun models(): List<Pair<String, String>> {
+    data class ModelInfo(val slug: String, val name: String, val efforts: List<String>)
+
+    /** Models this account can use. */
+    fun models(): List<ModelInfo> {
         val list = get("${OAuth.RESOURCE}/models", accessToken()).getJSONArray("models")
         return (0 until list.length()).map { list.getJSONObject(it) }
             .filter { it.optString("visibility") == "list" }
-            .map { it.getString("slug") to it.optString("display_name", it.getString("slug")) }
+            .map { ModelInfo(it.getString("slug"), it.optString("display_name", it.getString("slug")), Thinking.levels(it)) }
     }
 
     /** Revokes the session and clears tokens, keeping the registration. Returns false if revocation failed. */

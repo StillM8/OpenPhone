@@ -10,6 +10,8 @@ object Policy {
         RegexOption.IGNORE_CASE,
     )
 
+    private val SEARCH = Regex("\\b(search|find|url|web address)\\b", RegexOption.IGNORE_CASE)
+
     /** Password managers and authenticator apps are never operated or sent to the model. */
     private val SECRET_APPS = Regex("bitwarden|lastpass|1password|onepassword|keepass|dashlane|enpass|authenticator|authy|proton\\.android\\.pass")
 
@@ -21,11 +23,13 @@ object Policy {
 
     fun needsApproval(step: Step, label: String?, askEveryTime: Boolean, pkg: String = "", kind: String? = null): Boolean {
         val a = step.action
-        if (a is Action.Done || a is Action.Point || a is Action.Wait) return false
+        if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look) return false
         if (askEveryTime || step.risky) return true
         // Opening, going back and going home change nothing by themselves.
         if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return false
         if (moneyApp(pkg)) return true
+        // Enter can send a message, so only searching goes through without asking.
+        if (a == Action.Enter) return label == null || !SEARCH.containsMatchIn(label)
         if (a !is Action.Tap) return false
         // Flipping a system setting is a change the user should see first.
         if ("settings" in pkg && kind?.startsWith("switch") == true) return true

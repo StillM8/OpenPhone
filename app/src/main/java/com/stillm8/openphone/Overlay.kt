@@ -24,7 +24,7 @@ import android.widget.TextView
 import android.widget.Toast
 
 /** Floating bubble, task box, status strip, approval card and on-screen highlight. */
-class Overlay(private val context: Context, private val onTask: (String) -> Unit, private val onStop: () -> Unit) {
+class Overlay(private val context: Context, private val onTask: (String) -> Unit, private val onStop: () -> Unit, private val onOpen: () -> Unit) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private var panel: View? = null
     private var mark: View? = null
@@ -87,11 +87,18 @@ class Overlay(private val context: Context, private val onTask: (String) -> Unit
     }
 
     private fun showInput() {
+        onOpen()
         val input = EditText(context).apply {
             hint = "What should I do?"; setTextColor(Color.WHITE); setHintTextColor(Color.GRAY); maxLines = 3
         }
         val card = card().apply {
             addView(input)
+            val config = Config(context)
+            val thinking = button("") {}
+            fun refresh() { thinking.text = "Thinking: ${Thinking.name(config.effort)}" }
+            thinking.setOnClickListener { config.effort = Thinking.next(config.effort, config.efforts); refresh() }
+            refresh()
+            addView(row(thinking))
             addView(row(
                 button("Close") { showBubble() },
                 button("Speak") { listen(input) },
@@ -116,7 +123,11 @@ class Overlay(private val context: Context, private val onTask: (String) -> Unit
             setRecognitionListener(object : RecognitionListener {
                 fun words(b: Bundle?) =
                     b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { input.setText(it) }
-                override fun onResults(results: Bundle?) { words(results) }
+                override fun onResults(results: Bundle?) {
+                    words(results)
+                    // Spoken tasks start by themselves.
+                    input.text.toString().trim().takeIf { it.isNotEmpty() }?.let(onTask)
+                }
                 override fun onPartialResults(partial: Bundle?) { words(partial) }
                 override fun onError(error: Int) { input.hint = "Didn't catch that ($error)" }
                 override fun onReadyForSpeech(params: Bundle?) { input.hint = "Listening…" }
@@ -139,9 +150,11 @@ class Overlay(private val context: Context, private val onTask: (String) -> Unit
         show(card, params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP, false))
     }
 
-    fun showResult(text: String) {
+    fun showResult(text: String, stay: Boolean = false) {
         val card = card().apply { addView(label(text)); addView(row(button("OK") { showBubble() })) }
         show(card, params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.BOTTOM, false))
+        // Long enough to read, then back to the bubble.
+        if (!stay) card.postDelayed({ if (panel === card) showBubble() }, 3000L + text.length * 50L)
     }
 
     fun ask(question: String, target: Rect?, reply: (Boolean) -> Unit) {
@@ -160,7 +173,7 @@ class Overlay(private val context: Context, private val onTask: (String) -> Unit
     fun cancelApproval() { val a = answer; answer = null; a?.invoke(false) }
 
     fun point(target: Rect, caption: String) {
-        showResult(caption)
+        showResult(caption, stay = true)
         highlight(target)
     }
 

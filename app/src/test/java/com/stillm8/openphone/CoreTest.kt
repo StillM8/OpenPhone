@@ -100,4 +100,39 @@ class CoreTest {
         assertTrue(Policy.blockedApp("com.google.android.apps.authenticator2"))
         assertFalse(Policy.blockedApp("com.android.chrome"))
     }
+
+    @Test fun thinkingLevels() {
+        val listed = JSONObject("""{"supported_reasoning_levels":[{"effort":"high"},{"effort":"none"},{"effort":"low"}]}""")
+        assertEquals(listOf("none", "low", "high"), Thinking.levels(listed))
+        assertEquals(Thinking.COMMON, Thinking.levels(JSONObject()))
+        assertEquals("low", Thinking.next("high", Thinking.COMMON))
+        assertEquals("low", Thinking.next("unsupported", Thinking.COMMON))
+    }
+
+    @Test fun instantCommands() {
+        val apps = setOf("settings", "clock", "search and rescue")
+        fun m(t: String) = Instant.match(t) { it.lowercase() in apps }
+        assertEquals(Instant.Match(Action.OpenApp("Settings"), false), m("Open Settings."))
+        assertEquals(Instant.Match(Action.OpenApp("Clock"), false), m("open the Clock app"))
+        assertEquals(Instant.Match(Action.OpenApp("Settings"), true), m("Open Settings and go to the battery page"))
+        assertEquals(Instant.Match(Action.OpenApp("Search and Rescue"), false), m("open Search and Rescue"))
+        assertEquals(Instant.Match(Action.Swipe("up"), false), m("scroll down"))
+        assertEquals(null, m("open the battery page"))
+        assertEquals(null, m("message Ali"))
+    }
+
+    @Test fun plansDropStepsThatDependOnAnOldScreen() {
+        val plan = Protocol.parseAll("""{"steps":[{"action":"tap","id":1},{"action":"tap","label":"Battery"},{"action":"tap","id":4},{"action":"back"}]}""")
+        assertEquals(2, plan.size)
+        assertEquals("Battery", (plan[1].action as Action.Tap).label)
+        assertEquals(1, Protocol.parseAll("""{"action":"home"}""").size)
+        assertThrows(IllegalArgumentException::class.java) { Protocol.parseAll("""{"steps":[]}""") }
+    }
+
+    @Test fun enterOnlySkipsApprovalForSearch() {
+        val enter = Step(Action.Enter, "", false)
+        assertFalse(Policy.needsApproval(enter, "Search settings", false))
+        assertTrue(Policy.needsApproval(enter, "Message", false))
+        assertTrue(Policy.needsApproval(enter, null, false))
+    }
 }

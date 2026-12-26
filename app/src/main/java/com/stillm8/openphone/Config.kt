@@ -32,6 +32,17 @@ class Config(context: Context) {
         get() = prefs.getString("chatModel", "")!!
         set(v) = prefs.edit().putString("chatModel", v).apply()
 
+    /** Thinking levels the chosen ChatGPT model accepts. */
+    var efforts: List<String>
+        get() = prefs.getString("efforts", "")!!.split(',').filter { it.isNotEmpty() }.ifEmpty { Thinking.COMMON }
+        set(v) = prefs.edit().putString("efforts", v.joinToString(",")).apply()
+    var effort: String
+        get() = prefs.getString("effort", Thinking.DEFAULT)!!
+        set(v) = prefs.edit().putString("effort", v).apply()
+
+    /** False until the user picks a level; other providers may reject the setting, so it is not sent before that. */
+    val effortChosen: Boolean get() = prefs.contains("effort")
+
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String
         get() = prefs.getString("hostId", null) ?: "urn:uuid:${UUID.randomUUID()}".also {

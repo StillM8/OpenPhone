@@ -8,6 +8,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
+import android.util.Log
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -48,8 +49,36 @@ class MainActivity : Activity() {
                     val models = chatGpt.models()
                     runOnUiThread {
                         AlertDialog.Builder(this).setTitle("Model")
-                            .setItems(models.map { it.second }.toTypedArray()) { _, i ->
-                                config.chatModel = models[i].first
+                            .setItems(models.map { it.name }.toTypedArray()) { _, i ->
+                                config.chatModel = models[i].slug
+                                config.efforts = models[i].efforts
+                                if (config.effort !in models[i].efforts) config.effort = models[i].efforts.first()
+                                recreate()
+                            }.show()
+                    }
+                }
+            }
+            button("Find the fastest model") {
+                toast("Testing, this can take a minute")
+                background {
+                    val prompt = "Task: Open the battery page\nApp: com.android.settings\nPast actions:\nElements:\n" +
+                        "0. button \"Wi-Fi\"\n1. button \"Bluetooth\"\n2. button \"Battery\"\n3. button \"Display\""
+                    val results = chatGpt.models().take(8).map { m ->
+                        val effort = m.efforts.first()
+                        val ms = (1..2).map {
+                            val start = System.currentTimeMillis()
+                            runCatching { PlanModel(chatGpt, m.slug, effort).ask(prompt, null) }
+                                .fold({ System.currentTimeMillis() - start }, { Long.MAX_VALUE })
+                        }.max()
+                        Log.i("OpenPhone", "Speed ${m.slug} $effort: ${if (ms == Long.MAX_VALUE) "failed" else "$ms ms"}")
+                        m to ms
+                    }.filter { it.second != Long.MAX_VALUE }.sortedBy { it.second }
+                    runOnUiThread {
+                        AlertDialog.Builder(this).setTitle("Slowest of two tries")
+                            .setItems(results.map { "${it.first.name}: %.1f s".format(it.second / 1000.0) }.toTypedArray()) { _, i ->
+                                config.chatModel = results[i].first.slug
+                                config.efforts = results[i].first.efforts
+                                config.effort = results[i].first.efforts.first()
                                 recreate()
                             }.show()
                     }
@@ -75,6 +104,21 @@ class MainActivity : Activity() {
                 }
             }
         }
+        fun chooseThinking(levels: List<String>) = AlertDialog.Builder(this).setTitle("Thinking")
+            .setSingleChoiceItems(levels.map(Thinking::name).toTypedArray(), levels.indexOf(config.effort)) { d, i ->
+                config.effort = levels[i]
+                d.dismiss()
+                recreate()
+            }.show()
+        button("Thinking: ${Thinking.name(config.effort)}") {
+            if (!chatGpt.signedIn) chooseThinking(Thinking.COMMON) else background {
+                val models = chatGpt.models()
+                val current = models.firstOrNull { it.slug == config.chatModel } ?: models.firstOrNull()
+                config.efforts = current?.efforts ?: Thinking.COMMON
+                runOnUiThread { chooseThinking(config.efforts) }
+            }
+        }
+        text("More thinking is more careful, but slower and uses more of your plan. Low suits most tasks.")
         text("\nOr use your own OpenAI-compatible provider (used when signed out of ChatGPT).")
         val url = field("Provider address", config.baseUrl)
         val model = field("Model name", config.model)
@@ -83,7 +127,7 @@ class MainActivity : Activity() {
             "", InputType.TYPE_TEXT_VARIATION_PASSWORD,
         )
         val askAll = toggle("Ask before every action", config.askEveryTime)
-        val shots = toggle("Send screenshots to the provider", config.sendScreenshots)
+        val shots = toggle("Allow screenshots when text isn't enough", config.sendScreenshots)
         button("Save") {
             if (!Policy.endpointAllowed(url.text.toString())) {
                 Toast.makeText(this, "Use https (http only for local models)", Toast.LENGTH_LONG).show()

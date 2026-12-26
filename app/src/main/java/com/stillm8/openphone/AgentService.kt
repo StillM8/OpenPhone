@@ -15,7 +15,7 @@ import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
-import java.net.SocketTimeoutException
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -27,36 +27,64 @@ class AgentService : AccessibilityService() {
     private val shots = Executors.newSingleThreadExecutor()
     private lateinit var overlay: Overlay
 
+    @Volatile private var model: Model? = null
+
     /** Each task gets its own id; Stop bumps it so an old task can never act again. */
     @Volatile private var run = 0
 
     override fun onServiceConnected() {
-        overlay = Overlay(this, onTask = ::start, onStop = ::stop)
+        overlay = Overlay(this, onTask = ::start, onStop = ::stop, onOpen = ::warmUp)
         overlay.showBubble()
+        worker.execute { loadApps() }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() = stop()
     override fun onDestroy() {
         run++
+        cancelRequest()
         overlay.removeAll()
         worker.shutdownNow()
         shots.shutdown()
         super.onDestroy()
     }
 
+    private fun cancelRequest() {
+        val m = model ?: return
+        model = null
+        Thread { m.cancel() }.start()
+    }
+
     private fun stop() {
         run++
+        cancelRequest()
         overlay.cancelApproval()
         overlay.showBubble()
     }
 
+    /** Gets sign-in and the connection ready while the user is still typing or talking. */
+    private fun warmUp() {
+        Thread {
+            runCatching { ChatGpt(this).takeIf { it.signedIn }?.let { PlanModel(it, "", "").warmUp() } }
+        }.start()
+    }
+
     private fun start(task: String) {
         val id = ++run
+        cancelRequest()
         overlay.showStatus("Working…")
         worker.execute {
             try {
-                loop(id, task)
+                val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } }
+                if (instant != null) {
+                    Log.i("OpenPhone", "Handled on the phone, more to do: ${instant.rest}")
+                    val ok = perform(instant.action, null)
+                    if (ok && !instant.rest) { main.post { if (id == run) overlay.showBubble() }; return@execute }
+                    if (ok) settle(leaving = null)
+                    loop(id, task, instant.action.takeIf { ok })
+                } else {
+                    loop(id, task, null)
+                }
             } catch (e: Exception) {
                 finish(id, "Stopped: ${e.message ?: e.javaClass.simpleName}")
             }
@@ -77,104 +105,164 @@ class AgentService : AccessibilityService() {
         return Screen.read(app?.root ?: rootInActiveWindow)
     }
 
-    private fun loop(id: Int, task: String) {
+    private fun loop(id: Int, task: String, first: Action?) {
         val config = Config(this)
         val chatGpt = ChatGpt(this)
         val provider: Model = if (chatGpt.signedIn) {
-            val model = config.chatModel.ifEmpty {
-                checkNotNull(chatGpt.models().firstOrNull()) { "No ChatGPT models available" }.first
+            val slug = config.chatModel.ifEmpty {
+                checkNotNull(chatGpt.models().firstOrNull()) { "No ChatGPT models available" }.slug
             }
-            PlanModel(chatGpt, model)
+            PlanModel(chatGpt, slug, config.effort)
         } else {
             check(config.model.isNotEmpty()) { "Sign in with ChatGPT, or add an API provider in OpenPhone" }
-            Provider(config.baseUrl, config.model, config.apiKey)
+            Provider(config.baseUrl, config.model, config.apiKey, config.effort.takeIf { config.effortChosen })
         }
+        model = provider
+        if (id != run) return
+        provider.warmUp()
         val history = mutableListOf<String>()
-        Thread.sleep(400) // let the keyboard and task box close
-        repeat(MAX_STEPS) {
+        if (first != null) history.add(describe(first, null))
+        var look = false
+        repeat(MAX_TURNS) {
             if (id != run) return
-            val screen = onMain { readScreen() }
+            val screen = settle()
             if (screen.pkg == packageName) {
                 onMain { performGlobalAction(GLOBAL_ACTION_HOME) }
-                Thread.sleep(800)
+                settle(leaving = packageName)
                 return@repeat
             }
-            if (Policy.blockedApp(screen.pkg)) {
-                return finish(id, "I don't operate password or authenticator apps. Please do that part yourself.").let { }
-            }
-            val shot = if (config.sendScreenshots && !screen.hasPassword) screenshot() else null
+            if (Policy.blockedApp(screen.pkg)) return end(id, BLOCKED)
+            val allowed = config.sendScreenshots && !screen.hasPassword
+            if (look && !allowed) history.add("Screenshots are not available here")
+            val shot = if (allowed && (look || screen.unreadable)) screenshot() else null
+            look = false
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
-            val prompt = "Task: $task\nApp: ${screen.pkg}\nScreen: $size\nPast actions:\n" +
-                history.takeLast(10).joinToString("\n") + "\nElements:\n" + screen.describe()
+            val prompt = "Task: $task\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(12).joinToString("\n") +
+                (if (shot != null) "\nScreen: $size. The screenshot is scaled down; x,y are real screen pixels." else "") +
+                "\nElements:\n" + screen.describe(shot != null)
             main.post { if (id == run) overlay.showStatus("Thinking…") }
             val started = System.currentTimeMillis()
             val reply = try {
                 provider.ask(prompt, shot)
-            } catch (e: SocketTimeoutException) {
+            } catch (e: IOException) {
                 if (id != run) return
-                Log.w("OpenPhone", "Model timed out, retrying once")
-                main.post { if (id == run) overlay.showStatus("Still waiting, trying again…") }
+                Log.w("OpenPhone", "Request failed (${e.javaClass.simpleName}), retrying once")
+                main.post { if (id == run) overlay.showStatus("OpenAI is slow, trying again…") }
                 provider.ask(prompt, shot)
             }
-            Log.i("OpenPhone", "Model replied in ${System.currentTimeMillis() - started} ms")
+            Log.i("OpenPhone", "Model replied in ${System.currentTimeMillis() - started} ms, screenshot: ${shot != null}")
             if (id != run) return
 
-            val step = try {
-                Protocol.parse(reply)
+            val steps = try {
+                Protocol.parseAll(reply)
             } catch (e: IllegalArgumentException) {
                 history.add("Invalid reply: ${e.message}")
                 return@repeat
             }
-            val action = step.action
-            if (action is Action.Done) return finish(id, action.summary).let { }
-            val elementId = when (action) {
-                is Action.Tap -> action.id
-                is Action.Type -> action.id
-                is Action.Point -> action.id
-                else -> null
-            }
-            val element = elementId?.let { screen.elements.getOrNull(it) }
-            if (elementId != null && element == null) {
-                history.add("No element $elementId on screen")
-                return@repeat
-            }
-            if (action is Action.Point) {
-                main.post { if (id == run) overlay.point(element!!.bounds, action.caption) }
-                return
-            }
-            if (action is Action.Type && element!!.node.isPassword) {
-                return finish(id, "Please enter the password yourself, then start the task again.").let { }
-            }
-
-            val text = describe(action, element)
-            if (Policy.needsApproval(step, element?.label, config.askEveryTime, screen.pkg, element?.kind)) {
-                if (!approve(id, "$text\n${step.reason}", element)) {
-                    return finish(id, "Stopped. Nothing further was done.").let { }
+            var now = screen
+            for ((i, step) in steps.withIndex()) {
+                if (step.action == Action.Look) { look = true; break }
+                when (act(id, step, now, i == 0, config, history)) {
+                    Next.END -> return
+                    Next.ASK_AGAIN -> break
+                    Next.CONTINUE -> now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
                 }
             }
-            // The screen may have changed while the model was thinking or the question was open.
-            if (action is Action.Tap || action is Action.Type || action is Action.Swipe) {
-                val now = onMain { readScreen() }
-                val same = now.pkg == screen.pkg && (elementId == null || now.elements.getOrNull(elementId)?.let {
-                    Policy.sameLabel(element!!.label, it.label, step.risky) && it.bounds == element.bounds
-                } == true)
-                if (!same) {
-                    history.add("Screen changed, skipped: $text")
-                    return@repeat
-                }
-            }
-            if (id != run) return
-            main.post { if (id == run) overlay.showStatus(text) }
-            val ok = perform(action, element)
-            history.add(text + if (ok) "" else " (failed)")
-            Thread.sleep(if (action is Action.OpenApp) 2000 else 900)
         }
-        finish(id, "Stopped after $MAX_STEPS steps.")
+        finish(id, "Stopped after $MAX_TURNS turns.")
+    }
+
+    private enum class Next { CONTINUE, ASK_AGAIN, END }
+
+    private fun end(id: Int, message: String) { finish(id, message) }
+
+    /** Carries out one step on [screen]. [seen] is true when the model chose it looking at this very screen. */
+    private fun act(id: Int, step: Step, screen: Screen, seen: Boolean, config: Config, history: MutableList<String>): Next {
+        if (id != run) return Next.END
+        val action = step.action
+        if (action is Action.Done) { finish(id, action.summary); return Next.END }
+        if (Policy.blockedApp(screen.pkg) && action !is Action.OpenApp && action != Action.Home) {
+            finish(id, BLOCKED)
+            return Next.END
+        }
+        var now = screen
+        val byPosition = action is Action.Tap && action.id == null && action.label == null
+        val needsElement = (action is Action.Tap && !byPosition) || action is Action.Type || action is Action.Point || action == Action.Enter
+        fun locate(s: Screen): Element? = when (action) {
+            is Action.Tap -> if (action.label != null) s.find(action.label) else action.id?.let { s.elements.getOrNull(it) }
+            is Action.Type -> if (action.id != null) s.elements.getOrNull(action.id) else s.focused()
+            is Action.Point -> s.elements.getOrNull(action.id)
+            Action.Enter -> s.focused()
+            else -> null
+        }
+        var element = locate(now)
+        if (needsElement && element == null && !seen) {
+            // A planned step can arrive before its screen has finished loading.
+            val deadline = System.currentTimeMillis() + 2000
+            while (element == null && System.currentTimeMillis() < deadline && id == run) {
+                Thread.sleep(150)
+                now = onMain { readScreen() }
+                element = locate(now)
+            }
+            if (Policy.blockedApp(now.pkg)) { finish(id, BLOCKED); return Next.END }
+        }
+        val text = describe(action, element)
+        if (needsElement && element == null) {
+            history.add("Not on screen: $text")
+            return Next.ASK_AGAIN
+        }
+        if (action is Action.Point) {
+            main.post { if (id == run) overlay.point(element!!.bounds, action.caption) }
+            return Next.END
+        }
+        if (element?.node?.isPassword == true && action !is Action.Tap) {
+            finish(id, "Please enter the password yourself, then start the task again.")
+            return Next.END
+        }
+        val asked = Policy.needsApproval(step, element?.label, config.askEveryTime, now.pkg, element?.kind)
+        if (asked && !approve(id, "$text\n${step.reason}", element)) {
+            finish(id, "Stopped. Nothing further was done.")
+            return Next.END
+        }
+        // The screen may have changed while the model was thinking or the question was open.
+        if ((asked || seen) && (needsElement || action is Action.Swipe || byPosition)) {
+            val fresh = onMain { readScreen() }
+            val target = element
+            val same = fresh.pkg == now.pkg && (target == null || fresh.elements.any {
+                it.bounds == target.bounds && it.kind == target.kind && Policy.sameLabel(target.label, it.label, step.risky)
+            })
+            if (!same) {
+                history.add("Screen changed, skipped: $text")
+                return Next.ASK_AGAIN
+            }
+        }
+        if (id != run) return Next.END
+        main.post { if (id == run) overlay.showStatus(text) }
+        val ok = perform(action, element)
+        history.add(text + if (ok) "" else " (failed)")
+        return if (ok) Next.CONTINUE else Next.ASK_AGAIN
+    }
+
+    /** Waits until the screen stops changing instead of a fixed pause. [leaving] waits for another app to appear. */
+    private fun settle(leaving: String? = null): Screen {
+        val deadline = System.currentTimeMillis() + if (leaving != null) 2500 else 900
+        Thread.sleep(120)
+        var last = onMain { readScreen() }
+        var signature = last.outline()
+        while (System.currentTimeMillis() < deadline) {
+            Thread.sleep(100)
+            val now = onMain { readScreen() }
+            val next = now.outline()
+            if (next == signature && now.elements.isNotEmpty() && now.pkg != leaving) return now
+            last = now
+            signature = next
+        }
+        return last
     }
 
     private fun describe(a: Action, e: Element?): String {
-        val target = e?.label?.takeIf { it.isNotBlank() }?.let { "\"$it\"" }
+        val target = (e?.label?.takeIf { it.isNotBlank() } ?: (a as? Action.Tap)?.label)?.let { "\"$it\"" }
         return when (a) {
             is Action.Tap -> (if (a.long) "Long-press " else "Tap ") + (target ?: e?.kind ?: "at ${a.x},${a.y}")
             is Action.Type -> "Type \"${a.text}\" into ${target ?: "the field"}"
@@ -183,6 +271,8 @@ class AgentService : AccessibilityService() {
             Action.Back -> "Go back"
             Action.Home -> "Go to home screen"
             Action.Wait -> "Wait"
+            Action.Enter -> "Press enter in ${target ?: "the field"}"
+            Action.Look -> "Look"
             is Action.Point -> a.caption
             is Action.Done -> a.summary
         }
@@ -205,7 +295,9 @@ class AgentService : AccessibilityService() {
         is Action.Tap -> {
             val x = e?.bounds?.centerX() ?: a.x!!
             val y = e?.bounds?.centerY() ?: a.y!!
-            gesture(x, y, x, y, if (a.long) 700 else 60)
+            // Pressing the control itself is quicker than a finger gesture and cannot land on our own panel.
+            val clicked = !a.long && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            clicked || gesture(x, y, x, y, if (a.long) 700 else 60)
         }
         is Action.Type -> onMain {
             val args = Bundle().apply {
@@ -225,17 +317,27 @@ class AgentService : AccessibilityService() {
                 else -> gesture(w * 2 / 10, cy, w * 8 / 10, cy, 300)
             }
         }
+        Action.Enter -> onMain { e!!.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
+        Action.Wait -> { Thread.sleep(1000); true }
         is Action.OpenApp -> openApp(a.name)
         Action.Back -> onMain { performGlobalAction(GLOBAL_ACTION_BACK) }
         Action.Home -> onMain { performGlobalAction(GLOBAL_ACTION_HOME) }
         else -> true
     }
 
+    /** Installed apps as name to package. Read once per service start, refreshed when a name is not found. */
+    @Volatile private var apps: List<Pair<String, String>> = emptyList()
+
+    private fun loadApps() = packageManager
+        .queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
+        .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
+        .filter { it.second != packageName }
+        .also { apps = it }
+
+    private fun launchable() = apps.ifEmpty { loadApps() }
+
     private fun openApp(name: String): Boolean {
-        val launcher = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
-        val apps = packageManager.queryIntentActivities(launcher, 0)
-            .map { it.loadLabel(packageManager).toString() to it.activityInfo.packageName }
-            .filter { it.second != packageName }
+        if (launchable().none { it.first.contains(name, true) }) loadApps()
         val match = apps.firstOrNull { it.first.equals(name, true) }
             ?: apps.firstOrNull { it.first.contains(name, true) } ?: return false
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
@@ -247,7 +349,7 @@ class AgentService : AccessibilityService() {
         val latch = CountDownLatch(1)
         var ok = false
         onMain { overlay.setTouchable(false) }
-        Thread.sleep(100)
+        Thread.sleep(50)
         main.post {
             val path = Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }
             val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
@@ -274,10 +376,10 @@ class AgentService : AccessibilityService() {
                     val soft = hard?.copy(Bitmap.Config.ARGB_8888, false)
                     s.hardwareBuffer.close()
                     if (soft != null) {
-                        // Half size keeps uploads small; element bounds stay in real screen pixels.
-                        val small = Bitmap.createScaledBitmap(soft, soft.width / 2, soft.height / 2, true)
+                        // Small enough to upload quickly while text stays readable.
+                        val small = Bitmap.createScaledBitmap(soft, soft.width * 2 / 5, soft.height * 2 / 5, true)
                         val out = ByteArrayOutputStream()
-                        small.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                        small.compress(Bitmap.CompressFormat.JPEG, 50, out)
                         result = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
                     }
                     latch.countDown()
@@ -290,5 +392,8 @@ class AgentService : AccessibilityService() {
         return result
     }
 
-    private companion object { const val MAX_STEPS = 25 }
+    private companion object {
+        const val MAX_TURNS = 20
+        const val BLOCKED = "I don't operate password or authenticator apps. Please do that part yourself."
+    }
 }
