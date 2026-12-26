@@ -105,6 +105,9 @@ def open_with(how):
 
 threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8099), FakeAI).serve_forever, daemon=True).start()
 adb("install", "-r", "-g", sys.argv[1], check=True)
+# A fresh emulator is still busy, and Android restarts the service when it gets round to the install.
+subprocess.run(["adb", "shell", "am", "wait-for-broadcast-idle"], capture_output=True, timeout=300)
+time.sleep(15)
 sh("input keyevent 82; wm dismiss-keyguard; settings put secure show_ime_with_hard_keyboard 1")
 adb("logcat", "-c")
 
@@ -115,7 +118,7 @@ shot("1-bubble")
 
 open_with("type")
 expect("the text box opens", until(lambda: f"mCurrentFocus" in windows() and re.search(rf"mCurrentFocus=Window\{{[^}}]*{PKG}\}}", windows()) is not None))
-sh("input text 'open%sthe%sdisplay%spage'")
+sh("input text 'show%sme%show%sbright%sthis%sis'")
 time.sleep(1)
 shot("2-typing")
 rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "25", "/sdcard/task.mp4"])
