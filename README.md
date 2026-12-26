@@ -13,7 +13,16 @@ and can highlight where to tap. It asks before anything consequential. Android 1
    while running in the background" so it can open apps.
 4. Tap the blue OP bubble.
 
+## Using it
+- **Bubble:** tap for controls, hold to talk, drag to move. It stays where you drop it.
+- **Controls:** back, home, scroll, recents, torch, volume and more, plus your recent tasks, one tap each.
+- **While it works:** a slim pill shows progress. **Add** changes or extends the task; **Stop** ends it.
+- **Follow-ups:** for ten minutes it remembers the last few tasks, so "now do the same for Lahore" works.
+
 ## Speed
+- Web, YouTube and map searches, timers, alarms, settings pages, torch, volume and media also run without a model.
+- The first step starts while the model is still writing the rest.
+- A task that worked before is repeated without the model. Tasks that flip switches or needed approval never are.
 - Opening an app, home, back and scrolling run on the phone without a model.
 - The model gets the text of the screen; a screenshot is sent only when that isn't enough.
 - One reply can hold several steps, each checked against the real screen and the guard rails.

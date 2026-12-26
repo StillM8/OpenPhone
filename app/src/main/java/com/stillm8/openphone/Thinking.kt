@@ -13,13 +13,17 @@ object Thinking {
     /** Accepted by every current ChatGPT reasoning model, so safe when the catalog doesn't say. */
     val COMMON = listOf("low", "medium", "high")
 
+    private val CAN_SKIP = setOf("gpt-6.1-terra", "gpt-6-luna", "gpt-6-sol")
+
     fun name(effort: String) = NAMES[effort] ?: effort
 
     /** Levels listed for a model in the catalog, lightest first. */
     fun levels(model: JSONObject): List<String> {
         val list = model.optJSONArray("supported_reasoning_levels") ?: return COMMON
         val found = (0 until list.length()).map { list.optJSONObject(it)?.optString("effort") ?: list.optString(it) }
-        return NAMES.keys.filter { it in found }.ifEmpty { COMMON }
+        // The catalog leaves this out, but OpenAI documents it for these models.
+        val off = if (model.optString("slug") in CAN_SKIP) listOf("none") else emptyList()
+        return NAMES.keys.filter { it in found || it in off }.ifEmpty { COMMON }
     }
 
     fun next(current: String, levels: List<String>): String = levels[(levels.indexOf(current) + 1) % levels.size]

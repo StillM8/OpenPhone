@@ -1,24 +1,84 @@
 package com.stillm8.openphone
 
+import java.net.URLEncoder
+
 /** Commands the phone can carry out by itself, without waiting for a model. */
 object Instant {
     /** [rest] is true when the task continues after this action, so the model takes over from there. */
     data class Match(val action: Action, val rest: Boolean)
 
-    private val OPEN = Regex("^(?:please )?(?:open|launch|start) (?:up )?(?:the )?(.+)$", RegexOption.IGNORE_CASE)
-    private val THEN = Regex(",? (?:and then|and|then) |, ", RegexOption.IGNORE_CASE)
+    private val I = RegexOption.IGNORE_CASE
+    private val OPEN = Regex("^(?:please )?(?:open|launch|start) (?:up )?(?:the )?(.+)$", I)
+    private val THEN = Regex(",? (?:and then|and|then) |, ", I)
+    private val PAGE = Regex("^(?:open|show|go to) (settings (?:and|then) (?:go to|open|show) )?(?:me )?(?:the )?(.+?)( page| settings)?$", I)
+    private val WEB = Regex("^(?:google|search (?:google|the web|online)(?: for)?|(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google)) (.+)$", I)
+    private val TUBE = Regex("^(?:search youtube for|open youtube (?:and|then) search(?: for)?) (.+)$", I)
+    private val MAPS = Regex("^(?:navigate|directions|take me) to (.+)$", I)
+    private val TIMER = Regex("^(?:set |start )?(?:a )?(?:timer for (\\d{1,3}) (second|minute|hour)s?|(\\d{1,3})[ -](second|minute|hour) timer)$", I)
+    private val ALARM = Regex("^(?:set )?(?:an )?(?:alarm (?:for|at)|wake me up at) (\\d{1,2})(?::(\\d{2}))? ?(am|pm)$", I)
+
+    private val PAGES = mapOf(
+        "wifi" to "android.settings.WIFI_SETTINGS", "wi-fi" to "android.settings.WIFI_SETTINGS",
+        "bluetooth" to "android.settings.BLUETOOTH_SETTINGS", "display" to "android.settings.DISPLAY_SETTINGS",
+        "sound" to "android.settings.SOUND_SETTINGS", "battery" to "android.intent.action.POWER_USAGE_SUMMARY",
+        "storage" to "android.settings.INTERNAL_STORAGE_SETTINGS", "location" to "android.settings.LOCATION_SOURCE_SETTINGS",
+        "accessibility" to "android.settings.ACCESSIBILITY_SETTINGS", "airplane mode" to "android.settings.AIRPLANE_MODE_SETTINGS",
+        "date and time" to "android.settings.DATE_SETTINGS", "about phone" to "android.settings.DEVICE_INFO_SETTINGS",
+        "keyboard" to "android.settings.INPUT_METHOD_SETTINGS", "nfc" to "android.settings.NFC_SETTINGS",
+        "developer options" to "android.settings.APPLICATION_DEVELOPMENT_SETTINGS",
+    )
+
+    private val PHRASES: Map<String, Action> = buildMap {
+        fun all(a: Action, vararg words: String) = words.forEach { put(it, a) }
+        all(Action.Home, "go home", "home", "home screen", "go to home screen")
+        all(Action.Back, "go back", "back")
+        all(Action.Swipe("up"), "scroll down", "swipe up", "down")
+        all(Action.Swipe("down"), "scroll up", "swipe down", "up")
+        all(Action.Control("recents"), "recent apps", "show recent apps", "recents")
+        all(Action.Control("notifications"), "notifications", "show notifications", "open notifications")
+        all(Action.Control("quick settings"), "quick settings", "show quick settings")
+        all(Action.Control("screenshot"), "screenshot", "take a screenshot")
+        all(Action.Control("lock"), "lock", "lock the phone", "lock my phone", "lock the screen")
+        for (w in listOf("torch", "flashlight")) {
+            all(Action.Control("torch on"), "$w on", "turn on $w", "turn on the $w", "turn the $w on")
+            all(Action.Control("torch off"), "$w off", "turn off $w", "turn off the $w", "turn the $w off")
+        }
+        all(Action.Control("volume up"), "volume up", "turn it up", "louder")
+        all(Action.Control("volume down"), "volume down", "turn it down", "quieter")
+        all(Action.Control("mute"), "mute"); all(Action.Control("unmute"), "unmute")
+        all(Action.Control("play pause"), "play", "pause", "resume", "play pause")
+        all(Action.Control("next"), "next song", "next track", "skip this song")
+        all(Action.Control("previous"), "previous song", "previous track")
+    }
+
+    private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** [isApp] says whether a name is exactly an installed app, so guesses are always left to the model. */
     fun match(task: String, isApp: (String) -> Boolean): Match? {
         val t = task.trim().trimEnd('.', '!', '?').trim()
-        when (t.lowercase()) {
-            "go home", "home", "home screen", "go to home screen" -> return Match(Action.Home, false)
-            "go back", "back" -> return Match(Action.Back, false)
-            "scroll down", "swipe up" -> return Match(Action.Swipe("up"), false)
-            "scroll up", "swipe down" -> return Match(Action.Swipe("down"), false)
+        PHRASES[t.lowercase()]?.let { return Match(it, false) }
+        // Anything with a second instruction in it goes to the model.
+        fun single(r: Regex) = r.find(t.removePrefix("please "))?.groupValues?.get(1)?.takeIf { !THEN.containsMatchIn(it) }
+        single(WEB)?.let { return Match(Action.View("https://www.google.com/search?q=${enc(it)}"), false) }
+        single(TUBE)?.let { return Match(Action.View("https://www.youtube.com/results?search_query=${enc(it)}"), false) }
+        single(MAPS)?.let { return Match(Action.View("https://www.google.com/maps/dir/?api=1&destination=${enc(it)}"), false) }
+        PAGE.find(t)?.let { m ->
+            val explicit = m.groupValues[1].isNotEmpty() || m.groupValues[3].isNotEmpty()
+            PAGES[m.groupValues[2].lowercase()]?.takeIf { explicit }?.let { return Match(Action.SystemPage(it), false) }
+        }
+        TIMER.find(t)?.let { m ->
+            val n = (m.groupValues[1] + m.groupValues[3]).toInt()
+            val unit = (m.groupValues[2] + m.groupValues[4]).lowercase()
+            val seconds = n * when (unit) { "second" -> 1; "minute" -> 60; else -> 3600 }
+            if (seconds in 1..86_400) return Match(Action.Timer(seconds), false)
+        }
+        ALARM.find(t)?.let { m ->
+            val h = m.groupValues[1].toInt()
+            val min = m.groupValues[2].ifEmpty { "0" }.toInt()
+            if (h in 1..12 && min < 60) return Match(Action.Alarm(h % 12 + if (m.groupValues[3].equals("pm", true)) 12 else 0, min), false)
         }
         val target = OPEN.find(t)?.groupValues?.get(1) ?: return null
-        fun app(name: String) = listOf(name, name.replace(Regex(" app$", RegexOption.IGNORE_CASE), "")).firstOrNull(isApp)
+        fun app(name: String) = listOf(name, name.replace(Regex(" app$", I), "")).firstOrNull(isApp)
         app(target)?.let { return Match(Action.OpenApp(it), false) }
         val split = THEN.find(target) ?: return null
         return app(target.substring(0, split.range.first))?.let { Match(Action.OpenApp(it), true) }

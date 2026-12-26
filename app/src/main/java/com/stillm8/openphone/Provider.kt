@@ -5,12 +5,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
 
 abstract class Model {
-    @Volatile private var active: HttpURLConnection? = null
+    private val active: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
     @Volatile private var cancelled = false
 
-    abstract fun ask(prompt: String, jpegBase64: String?): String
+    /** [onText] gets everything written so far, each time more arrives. */
+    abstract fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit = {}): String
 
     /** Opens the connection ahead of time. */
     open fun warmUp() = Unit
@@ -18,14 +20,14 @@ abstract class Model {
     /** Drops the request in flight. Call off the main thread. */
     fun cancel() {
         cancelled = true
-        active?.disconnect()
+        active.forEach { it.disconnect() }
     }
 
     /** Sends JSON and hands the open response to [read]. Logs timings only, never content. */
     protected fun post(url: String, body: JSONObject, token: String, timeoutMs: Int, accept: String, read: (HttpURLConnection) -> String): String {
         val bytes = body.toString().toByteArray()
         val c = URL(url).openConnection() as HttpURLConnection
-        active = c
+        active.add(c)
         try {
             check(!cancelled) { "Cancelled" }
             c.requestMethod = "POST"
@@ -54,7 +56,7 @@ abstract class Model {
             c.disconnect()
             throw e
         } finally {
-            active = null
+            active.remove(c)
         }
     }
 }
@@ -69,7 +71,7 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String, private
         chatGpt.models()
     }
 
-    override fun ask(prompt: String, jpegBase64: String?): String {
+    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
         val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
         if (jpegBase64 != null) content.put(
             JSONObject().put("type", "input_image").put("image_url", "data:image/jpeg;base64,$jpegBase64"),
@@ -87,7 +89,7 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String, private
                         first = false
                         Log.i("OpenPhone", "First words after ${System.currentTimeMillis() - opened} ms")
                     }
-                })
+                }, onText)
             }
         }
     }
@@ -103,7 +105,7 @@ class Provider(
     private val apiKey: String,
     private val effort: String?,
 ) : Model() {
-    override fun ask(prompt: String, jpegBase64: String?): String {
+    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
         require(Policy.endpointAllowed(baseUrl)) { "Use an https address (http only for local models)" }
         val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
         if (jpegBase64 != null) content.put(

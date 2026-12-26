@@ -143,9 +143,10 @@ class MainActivity : Activity() {
                 Toast.makeText(this, "Saved", Toast.LENGTH_SHORT).show()
             }
         }
+        button("Forget recent and learned tasks") { config.forget(); toast("Forgotten") }
         button("Turn on screen control") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
         button("Allow microphone") { requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 1) }
-        text("After turning on screen control, tap the blue OP bubble in any app.")
+        text("After turning on screen control, use the blue OP bubble in any app: tap for controls, hold to talk, drag to move.")
         setContentView(ScrollView(this).apply { addView(root); fitsSystemWindows = true })
     }
 }

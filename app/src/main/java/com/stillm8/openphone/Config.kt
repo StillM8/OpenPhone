@@ -1,5 +1,7 @@
 package com.stillm8.openphone
 
+import org.json.JSONArray
+import org.json.JSONObject
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -42,6 +44,37 @@ class Config(context: Context) {
 
     /** False until the user picks a level; other providers may reject the setting, so it is not sent before that. */
     val effortChosen: Boolean get() = prefs.contains("effort")
+
+    /** Where the bubble was last dropped: which edge, and how far down as a share of the screen. */
+    var anchorRight: Boolean
+        get() = prefs.getBoolean("anchorRight", true)
+        set(v) = prefs.edit().putBoolean("anchorRight", v).apply()
+    var anchorY: Float
+        get() = prefs.getFloat("anchorY", 0.45f)
+        set(v) = prefs.edit().putFloat("anchorY", v).apply()
+
+    /** Latest tasks, newest first, for one-tap repeats. Stored encrypted. */
+    val recentTasks: List<String>
+        get() = runCatching { JSONArray(secret("recent")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())
+
+    fun addRecent(task: String) =
+        setSecret("recent", JSONArray((listOf(task) + recentTasks.filterNot { it.equals(task, true) }).take(8)).toString())
+
+    private fun plans() = runCatching { JSONObject(secret("plans")) }.getOrDefault(JSONObject())
+
+    /** Steps that completed this task before, so it can be repeated without a model. */
+    fun plan(task: String): List<Step>? = plans().optString(task.trim().lowercase()).takeIf { it.isNotEmpty() }
+        ?.let { runCatching { Protocol.parseAll(it, 12) }.getOrNull() }
+
+    fun savePlan(task: String, steps: List<Step>) {
+        // It has to start by opening an app; otherwise it depends on whatever happened to be on screen.
+        if (steps.size !in 2..10 || steps.first().action !is Action.OpenApp) return
+        val all = plans().put(task.trim().lowercase(), Protocol.encode(steps))
+        while (all.length() > 40) all.remove(all.keys().next())
+        setSecret("plans", all.toString())
+    }
+
+    fun forget() = prefs.edit().remove("plans").remove("recent").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

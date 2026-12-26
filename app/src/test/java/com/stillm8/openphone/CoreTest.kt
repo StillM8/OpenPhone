@@ -115,10 +115,10 @@ class CoreTest {
         fun m(t: String) = Instant.match(t) { it.lowercase() in apps }
         assertEquals(Instant.Match(Action.OpenApp("Settings"), false), m("Open Settings."))
         assertEquals(Instant.Match(Action.OpenApp("Clock"), false), m("open the Clock app"))
-        assertEquals(Instant.Match(Action.OpenApp("Settings"), true), m("Open Settings and go to the battery page"))
+        assertEquals(Instant.Match(Action.OpenApp("Settings"), true), m("Open Settings and find dark mode"))
         assertEquals(Instant.Match(Action.OpenApp("Search and Rescue"), false), m("open Search and Rescue"))
         assertEquals(Instant.Match(Action.Swipe("up"), false), m("scroll down"))
-        assertEquals(null, m("open the battery page"))
+        assertEquals(null, m("open the last photo"))
         assertEquals(null, m("message Ali"))
     }
 
@@ -137,5 +137,35 @@ class CoreTest {
         assertFalse(Policy.needsApproval(enter, Policy.words("searchInput"), false))
         assertTrue(Policy.needsApproval(enter, "Message", false))
         assertTrue(Policy.needsApproval(enter, null, false))
+    }
+
+    @Test fun moreInstantCommands() {
+        fun m(t: String) = Instant.match(t) { it.lowercase() in setOf("settings", "chrome", "youtube") }
+        assertEquals(Action.View("https://www.google.com/search?q=weather+in+Rawalpindi"), m("Open Chrome and search for weather in Rawalpindi")?.action)
+        assertEquals(Action.View("https://www.google.com/search?q=cats"), m("google cats")?.action)
+        assertEquals(true, m("Open Chrome and search for cats and open the first result")?.rest)
+        assertEquals(Action.SystemPage("android.intent.action.POWER_USAGE_SUMMARY"), m("Open Settings and go to the battery page")?.action)
+        assertEquals(Action.SystemPage("android.settings.WIFI_SETTINGS"), m("open wifi settings")?.action)
+        assertEquals(true, m("Open Settings and turn off Bluetooth")?.rest)
+        assertEquals(Action.Timer(600), m("set a timer for 10 minutes")?.action)
+        assertEquals(Action.Timer(300), m("5 minute timer")?.action)
+        assertEquals(Action.Alarm(19, 30), m("set an alarm for 7:30 pm")?.action)
+        assertEquals(Action.Alarm(0, 0), m("alarm for 12 am")?.action)
+        assertEquals(null, m("set an alarm for 7"))
+        assertEquals(Action.Control("torch on"), m("Turn on the flashlight")?.action)
+        assertEquals(null, m("search for Ali"))
+    }
+
+    @Test fun stepsArriveWhileTheReplyIsStillBeingWritten() {
+        val reply = """{"steps":[{"action":"type","text":"a } \" ] b"},{"action":"tap","label":"Go"},{"action":"tap","id":3},{"action":"back"}]}"""
+        val s = StepStream()
+        val got = (1..reply.length).flatMap { s.take(reply.substring(0, it)) }
+        assertEquals(listOf(Action.Type(null, "a } \" ] b"), Action.Tap(null, null, null, false, "Go")), got.map { it.action })
+        assertThrows(IllegalArgumentException::class.java) { StepStream().take("""{"steps":[{"action":"nope"}""") }
+    }
+
+    @Test fun plansSurviveStorage() {
+        val plan = listOf<Action>(Action.OpenApp("Settings"), Action.Tap(null, null, null, false, "Battery"), Action.Type(null, "hi"), Action.Enter).map { Step(it, "", false) }
+        assertEquals(plan, Protocol.parseAll(Protocol.encode(plan), 12))
     }
 }

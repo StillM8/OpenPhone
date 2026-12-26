@@ -79,7 +79,7 @@ object OAuth {
     }
 
     /** Collects text from a Responses API event stream. Only response.completed counts as success. */
-    fun readStream(lines: Sequence<String>): String {
+    fun readStream(lines: Sequence<String>, onText: (String) -> Unit = {}): String {
         val text = StringBuilder()
         for (line in lines) {
             if (!line.startsWith("data:")) continue
@@ -87,7 +87,7 @@ object OAuth {
             if (!data.startsWith("{")) continue
             val event = JSONObject(data)
             when (val type = event.optString("type")) {
-                "response.output_text.delta" -> text.append(event.optString("delta"))
+                "response.output_text.delta" -> { text.append(event.optString("delta")); onText(text.toString()) }
                 "response.completed" -> return text.toString()
                 "response.failed", "response.incomplete", "error" -> {
                     val error = event.optJSONObject("response")?.optJSONObject("error") ?: event.optJSONObject("error") ?: event

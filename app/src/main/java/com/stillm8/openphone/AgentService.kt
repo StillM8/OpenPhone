@@ -5,23 +5,31 @@ import android.accessibilityservice.GestureDescription
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Path
+import android.hardware.camera2.CameraCharacteristics
+import android.hardware.camera2.CameraManager
+import android.media.AudioManager
+import android.net.Uri
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.provider.AlarmClock
 import android.util.Base64
 import android.util.Log
 import android.view.Display
+import android.view.KeyEvent
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
 import java.io.IOException
+import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
-class AgentService : AccessibilityService() {
+class AgentService : AccessibilityService(), Overlay.Host {
     private val main = Handler(Looper.getMainLooper())
     private val worker = Executors.newSingleThreadExecutor()
     private val shots = Executors.newSingleThreadExecutor()
@@ -33,7 +41,7 @@ class AgentService : AccessibilityService() {
     @Volatile private var run = 0
 
     override fun onServiceConnected() {
-        overlay = Overlay(this, onTask = ::start, onStop = ::stop, onOpen = ::warmUp)
+        overlay = Overlay(this, this)
         overlay.showBubble()
         worker.execute { loadApps() }
     }
@@ -57,6 +65,7 @@ class AgentService : AccessibilityService() {
 
     private fun stop() {
         run++
+        paused = false
         cancelRequest()
         overlay.cancelApproval()
         overlay.showBubble()
@@ -69,27 +78,104 @@ class AgentService : AccessibilityService() {
         }.start()
     }
 
+    // ---- what the overlay asks for
+
+    override fun onTask(text: String) = start(text)
+    override fun onStop() = stop()
+    override fun onOpen() = warmUp()
+    override fun onPause(paused: Boolean) { this.paused = paused }
+    override fun onAdd(text: String) { notes.add(text); paused = false }
+    override fun onControl(action: Action) { worker.execute { runCatching { perform(action, null) } } }
+
+    /** Things the user added while the task was running. */
+    private val notes = ConcurrentLinkedQueue<String>()
+    @Volatile private var paused = false
+
+    /** Recent tasks and how they ended, so "now do the same for…" makes sense. */
+    private class Turn(val at: Long, val task: String, val result: String)
+    private val turns = ArrayDeque<Turn>()
+    private fun recentTurns() = synchronized(turns) {
+        turns.removeAll { System.currentTimeMillis() - it.at > FOLLOW_UP_MS }
+        turns.toList()
+    }
+    private fun remember(task: String, result: String) = synchronized(turns) {
+        turns.addLast(Turn(System.currentTimeMillis(), task, result))
+        while (turns.size > 4) turns.removeFirst()
+    }
+    @Volatile private var current = ""
+
+    /** Steps of this run that could be repeated without a model, or null once something can't be. */
+    private var record: MutableList<Step>? = null
+
     private fun start(task: String) {
         val id = ++run
         cancelRequest()
+        paused = false
+        notes.clear()
         overlay.showStatus("Working…")
         worker.execute {
+            val config = Config(this)
+            current = task
+            record = null
             try {
+                config.addRecent(task)
                 val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } }
-                if (instant != null) {
-                    Log.i("OpenPhone", "Handled on the phone, more to do: ${instant.rest}")
+                if (instant != null && !instant.rest) {
+                    Log.i("OpenPhone", "Handled on the phone")
+                    if (perform(instant.action, null)) {
+                        remember(task, "Done")
+                        main.post { if (id == run) overlay.showBubble() }
+                        return@execute
+                    }
+                }
+                val history = mutableListOf<String>()
+                val known = config.plan(task)
+                if (known != null) {
+                    if (replay(id, known, config, history)) return@execute
+                    if (id != run) return@execute
+                    loop(id, task, null, null, history)
+                } else if (instant != null && instant.rest) {
                     val from = onMain { readScreen() }.pkg
                     val ok = perform(instant.action, null)
-                    if (ok && !instant.rest) { main.post { if (id == run) overlay.showBubble() }; return@execute }
-                    if (ok) settle(leaving = from)
-                    loop(id, task, instant.action.takeIf { ok })
+                    if (ok) {
+                        history.add(describe(instant.action, null))
+                        record = mutableListOf(Step(instant.action, "", false))
+                    }
+                    loop(id, task, instant.action.takeIf { ok }, if (ok) settle(leaving = from) else null, history)
                 } else {
-                    loop(id, task, null)
+                    loop(id, task, null, null, history)
                 }
             } catch (e: Exception) {
                 finish(id, "Stopped: ${e.message ?: e.javaClass.simpleName}")
             }
         }
+    }
+
+    /** Repeats a task that worked before. Every step still goes through the guard rails. */
+    private fun replay(id: Int, steps: List<Step>, config: Config, history: MutableList<String>): Boolean {
+        var now = onMain { readScreen() }
+        for (step in steps) {
+            if (!checkpoint(id)) return true
+            if (notes.isNotEmpty()) return false
+            when (act(id, step, now, false, config, history)) {
+                Next.END -> return true
+                Next.ASK_AGAIN -> { Log.i("OpenPhone", "Known task no longer fits, asking the model"); return false }
+                Next.CONTINUE -> {
+                    val before = lastOutline
+                    now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                    if (step.action is Action.Tap && now.outline() == before) return false
+                }
+            }
+        }
+        Log.i("OpenPhone", "Repeated a known task without the model")
+        finish(id, "Done")
+        return true
+    }
+
+    /** Waits while the user is adding something. False when the task was stopped. */
+    private fun checkpoint(id: Int): Boolean {
+        while (paused && id == run) Thread.sleep(50)
+        return id == run
     }
 
     private fun <T> onMain(block: () -> T): T {
@@ -98,7 +184,12 @@ class AgentService : AccessibilityService() {
         return t.get(5, TimeUnit.SECONDS)
     }
 
-    private fun finish(id: Int, message: String) = main.post { if (id == run) overlay.showResult(message) }
+    private fun finish(id: Int, message: String) {
+        if (id != run) return
+        paused = false
+        remember(current, message)
+        main.post { if (id == run) overlay.showResult(message) }
+    }
 
     private fun readScreen(): Screen {
         val app = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -106,7 +197,39 @@ class AgentService : AccessibilityService() {
         return Screen.read(app?.root ?: rootInActiveWindow)
     }
 
-    private fun loop(id: Int, task: String, first: Action?) {
+    /** Marks the end of a reply on the step queue. */
+    private class End(val error: Exception?)
+
+    /** Asks in the background and delivers steps one by one, while the rest is still being written. */
+    private fun request(id: Int, provider: Model, prompt: String, shot: String?): LinkedBlockingQueue<Any> {
+        val queue = LinkedBlockingQueue<Any>()
+        Thread {
+            val started = System.currentTimeMillis()
+            var sent = 0
+            fun put(s: Step) {
+                if (sent++ == 0) Log.i("OpenPhone", "First step after ${System.currentTimeMillis() - started} ms, screenshot: ${shot != null}")
+                queue.put(s)
+            }
+            fun ask() {
+                val stream = StepStream()
+                val reply = provider.ask(prompt, shot) { text -> stream.take(text).forEach(::put) }
+                if (sent == 0) Protocol.parseAll(reply).forEach(::put)
+            }
+            val error = try {
+                try { ask() } catch (e: IOException) {
+                    if (sent > 0 || id != run) throw e
+                    Log.w("OpenPhone", "Request failed (${e.javaClass.simpleName}), retrying once")
+                    main.post { if (id == run) overlay.showStatus("Slow reply, retrying…") }
+                    ask()
+                }
+                null
+            } catch (e: Exception) { e }
+            queue.put(End(error))
+        }.start()
+        return queue
+    }
+
+    private fun loop(id: Int, task: String, first: Action?, opened: Screen?, history: MutableList<String>) {
         val config = Config(this)
         val chatGpt = ChatGpt(this)
         val provider: Model = if (chatGpt.signedIn) {
@@ -119,76 +242,98 @@ class AgentService : AccessibilityService() {
             Provider(config.baseUrl, config.model, config.apiKey, config.effort.takeIf { config.effortChosen })
         }
         model = provider
-        if (id != run) return
-        provider.warmUp()
-        val history = mutableListOf<String>()
-        if (first != null) history.add(describe(first, null))
+        val earlier = recentTurns()
+        // Only tasks that make sense on their own may be repeated later without a model.
+        val standsAlone = first != null || earlier.isEmpty()
+        if (record == null && history.isEmpty()) record = mutableListOf()
+        var goal = task
         var look = false
+        var ready = opened
         repeat(MAX_TURNS) {
-            if (id != run) return
-            val screen = settle()
+            if (!checkpoint(id)) return
+            val screen = ready ?: settle()
+            ready = null
             if (screen.pkg == packageName) {
                 onMain { performGlobalAction(GLOBAL_ACTION_HOME) }
                 settle(leaving = packageName)
                 return@repeat
             }
-            if (Policy.blockedApp(screen.pkg)) return end(id, BLOCKED)
+            if (Policy.blockedApp(screen.pkg)) return finish(id, BLOCKED)
+            while (true) {
+                val note = notes.poll() ?: break
+                goal += "\nWhile you were working, the user added: $note"
+                record = null
+            }
             val allowed = config.sendScreenshots && !screen.hasPassword
             if (look && !allowed) history.add("Screenshots are not available here")
             val shot = if (allowed && (look || screen.unreadable)) screenshot() else null
             look = false
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
-            val prompt = "Task: $task\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(12).joinToString("\n") +
+            val prompt = (if (earlier.isEmpty()) "" else "Earlier tasks, only for context when the new one refers to them:\n" +
+                earlier.joinToString("\n") { "- ${it.task} -> ${it.result.take(200)}" } + "\n\n") +
+                "Task: $goal\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(12).joinToString("\n") +
                 (if (shot != null) "\nScreen: $size. The screenshot is scaled down; x,y are real screen pixels." else "") +
                 "\nElements:\n" + screen.describe(shot != null)
             main.post { if (id == run) overlay.showStatus("Thinking…") }
-            val started = System.currentTimeMillis()
-            val reply = try {
-                provider.ask(prompt, shot)
-            } catch (e: IOException) {
-                if (id != run) return
-                Log.w("OpenPhone", "Request failed (${e.javaClass.simpleName}), retrying once")
-                main.post { if (id == run) overlay.showStatus("OpenAI is slow, trying again…") }
-                provider.ask(prompt, shot)
-            }
-            Log.i("OpenPhone", "Model replied in ${System.currentTimeMillis() - started} ms, screenshot: ${shot != null}")
-            if (id != run) return
 
-            val steps = try {
-                Protocol.parseAll(reply)
-            } catch (e: IllegalArgumentException) {
-                history.add("Invalid reply: ${e.message}")
-                return@repeat
-            }
+            val queue = request(id, provider, prompt, shot)
             var now = screen
-            for ((i, step) in steps.withIndex()) {
-                if (step.action == Action.Look) { look = true; break }
-                when (act(id, step, now, i == 0, config, history)) {
-                    Next.END -> return
-                    Next.ASK_AGAIN -> break
-                    Next.CONTINUE -> {
-                        val before = lastOutline
-                        now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
-                        // Never carry on to "done" after a tap that did nothing.
-                        if (step.action is Action.Tap && now.outline() == before) {
-                            Log.i("OpenPhone", "Tap changed nothing, asking again")
-                            history.add("That tap changed nothing visible. Check before saying it is done.")
-                            break
-                        }
-                    }
+            var i = 0
+            while (true) {
+                val item = queue.poll(500, TimeUnit.MILLISECONDS)
+                if (id != run) return
+                if (item == null) continue
+                if (item is End) {
+                    val e = item.error
+                    if (e is IllegalArgumentException) history.add("Invalid reply: ${e.message}")
+                    else if (e != null && i == 0) throw e
+                    else if (i > 0) ready = now
+                    break
+                }
+                val step = item as Step
+                if (!checkpoint(id)) return
+                // The user changed the plan, so the rest of this one no longer counts.
+                if (notes.isNotEmpty()) break
+                if (step.action == Action.Look) { look = true; record = null; break }
+                // Only a "done" that was planned in advance doesn't depend on what was on screen.
+                if (step.action is Action.Done && i > 0 && standsAlone) record?.let { config.savePlan(task, it) }
+                val next = act(id, step, now, i++ == 0, config, history)
+                if (next == Next.END) return
+                if (next == Next.ASK_AGAIN) { record = null; break }
+                val before = lastOutline
+                now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                // Never carry on to "done" after a tap that did nothing.
+                if (step.action is Action.Tap && now.outline() == before) {
+                    Log.i("OpenPhone", "Tap changed nothing, asking again")
+                    history.add("That tap changed nothing visible. Check before saying it is done.")
+                    record = null
+                    break
                 }
             }
         }
         finish(id, "Stopped after $MAX_TURNS turns.")
     }
 
+    /** Notes a finished step in a form that works on another day, or gives up on repeating this task. */
+    private fun note(action: Action, element: Element?, screen: Screen, asked: Boolean) {
+        val list = record ?: return
+        val label = element?.label.orEmpty()
+        val safe = when {
+            asked || element?.kind?.startsWith("switch") == true -> null
+            action is Action.Tap -> Action.Tap(null, null, null, action.long, label)
+                .takeIf { label.isNotBlank() && screen.find(label)?.bounds == element?.bounds }
+            action is Action.Type -> Action.Type(null, action.text).takeIf { element?.node?.isFocused == true }
+            action is Action.OpenApp || action is Action.Swipe || action == Action.Enter || action == Action.Back || action == Action.Wait -> action
+            else -> null
+        }
+        if (safe == null) record = null else list.add(Step(safe, "", false))
+    }
+
     /** The screen just before the last step, to tell whether the step had any effect. */
     private var lastOutline = ""
 
     private enum class Next { CONTINUE, ASK_AGAIN, END }
-
-    private fun end(id: Int, message: String) { finish(id, message) }
 
     /** Carries out one step on [screen]. [seen] is true when the model chose it looking at this very screen. */
     private fun act(id: Int, step: Step, screen: Screen, seen: Boolean, config: Config, history: MutableList<String>): Next {
@@ -267,6 +412,7 @@ class AgentService : AccessibilityService() {
         if (id != run) return Next.END
         main.post { if (id == run) overlay.showStatus(text) }
         lastOutline = now.outline()
+        note(action, element, now, asked)
         val began = System.currentTimeMillis()
         val ok = perform(action, element)
         // The kind of step only; what is on screen never goes to the log.
@@ -278,11 +424,11 @@ class AgentService : AccessibilityService() {
     /** Waits until the screen stops changing instead of a fixed pause. [leaving] waits for another app to appear. */
     private fun settle(leaving: String? = null): Screen {
         val deadline = System.currentTimeMillis() + if (leaving != null) 2500 else 900
-        Thread.sleep(120)
+        Thread.sleep(60)
         var last = onMain { readScreen() }
         var signature = last.outline()
         while (System.currentTimeMillis() < deadline) {
-            Thread.sleep(100)
+            Thread.sleep(60)
             val now = onMain { readScreen() }
             val next = now.outline()
             if (next == signature && now.elements.isNotEmpty() && now.pkg != leaving) return now
@@ -304,6 +450,7 @@ class AgentService : AccessibilityService() {
             Action.Wait -> "Wait"
             Action.Enter -> "Press enter in ${target ?: "the field"}"
             Action.Look -> "Look"
+            is Action.Control, is Action.View, is Action.SystemPage, is Action.Timer, is Action.Alarm -> "Phone control"
             is Action.Point -> a.caption
             is Action.Done -> a.summary
         }
@@ -351,9 +498,63 @@ class AgentService : AccessibilityService() {
         Action.Enter -> onMain { e!!.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
         Action.Wait -> { Thread.sleep(1000); true }
         is Action.OpenApp -> openApp(a.name)
+        is Action.Control -> control(a.name)
+        is Action.View -> launch(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)))
+        is Action.SystemPage -> launch(Intent(a.action))
+        is Action.Timer -> launch(Intent(AlarmClock.ACTION_SET_TIMER)
+            .putExtra(AlarmClock.EXTRA_LENGTH, a.seconds).putExtra(AlarmClock.EXTRA_SKIP_UI, true))
+        is Action.Alarm -> launch(Intent(AlarmClock.ACTION_SET_ALARM)
+            .putExtra(AlarmClock.EXTRA_HOUR, a.hour).putExtra(AlarmClock.EXTRA_MINUTES, a.minute))
         Action.Back -> onMain { performGlobalAction(GLOBAL_ACTION_BACK) }
         Action.Home -> onMain { performGlobalAction(GLOBAL_ACTION_HOME) }
         else -> true
+    }
+
+    private fun launch(intent: Intent): Boolean = onMain {
+        runCatching { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
+    }
+
+    @Volatile private var torch = false
+
+    private fun control(name: String): Boolean {
+        val audio = getSystemService(AudioManager::class.java)
+        fun global(a: Int) = onMain { performGlobalAction(a) }
+        fun volume(direction: Int): Boolean {
+            audio.adjustSuggestedStreamVolume(direction, AudioManager.STREAM_MUSIC, AudioManager.FLAG_SHOW_UI)
+            return true
+        }
+        fun media(key: Int): Boolean {
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, key))
+            audio.dispatchMediaKeyEvent(KeyEvent(KeyEvent.ACTION_UP, key))
+            return true
+        }
+        fun light(on: Boolean): Boolean {
+            val camera = getSystemService(CameraManager::class.java)
+            val id = camera.cameraIdList.firstOrNull {
+                camera.getCameraCharacteristics(it).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            } ?: return false
+            camera.setTorchMode(id, on)
+            torch = on
+            return true
+        }
+        return when (name) {
+            "recents" -> global(GLOBAL_ACTION_RECENTS)
+            "notifications" -> global(GLOBAL_ACTION_NOTIFICATIONS)
+            "quick settings" -> global(GLOBAL_ACTION_QUICK_SETTINGS)
+            "screenshot" -> { onMain { overlay.setVisible(false) }; Thread.sleep(150); global(GLOBAL_ACTION_TAKE_SCREENSHOT).also { Thread.sleep(600); onMain { overlay.setVisible(true) } } }
+            "lock" -> global(GLOBAL_ACTION_LOCK_SCREEN)
+            "torch on" -> light(true)
+            "torch off" -> light(false)
+            "torch" -> light(!torch)
+            "volume up" -> volume(AudioManager.ADJUST_RAISE)
+            "volume down" -> volume(AudioManager.ADJUST_LOWER)
+            "mute" -> volume(AudioManager.ADJUST_MUTE)
+            "unmute" -> volume(AudioManager.ADJUST_UNMUTE)
+            "play pause" -> media(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+            "next" -> media(KeyEvent.KEYCODE_MEDIA_NEXT)
+            "previous" -> media(KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+            else -> false
+        }
     }
 
     /** Installed apps as name to package. Read once per service start, refreshed when a name is not found. */
@@ -425,6 +626,7 @@ class AgentService : AccessibilityService() {
 
     private companion object {
         const val MAX_TURNS = 20
+        const val FOLLOW_UP_MS = 10 * 60_000L
         const val BLOCKED = "I don't operate password or authenticator apps. Please do that part yourself."
     }
 }
