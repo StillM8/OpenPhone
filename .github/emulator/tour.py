@@ -32,7 +32,7 @@ sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; set
 time.sleep(8)
 adb("logcat", "-c")
 for page in ("home", "motion", "voice", "ask", "ways", "notch", "memory", "past", "ai", "more", "permissions"):
-    sh(f"am start -W -n {PKG}/.MainActivity --es page {page}")
+    sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
     time.sleep(3)
     shot(page)
 sh("input keyevent 4")

@@ -151,7 +151,7 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         // A soft light behind it, breathing slowly.
         val breath = (0.5 + 0.5 * sin(SystemClock.uptimeMillis() / 1900.0)).toFloat()
         paint.style = Paint.Style.FILL
-        paint.shader = RadialGradient(width / 2f, height * 0.5f, height * 0.62f, Color.argb((46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        paint.shader = RadialGradient(width / 2f, height * 0.5f, minOf(width, height) * 0.5f, Color.argb((46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         paint.shader = LinearGradient(0f, body.top, 0f, body.bottom, intArrayOf(Color.rgb(20, 40, 92), Color.rgb(38, 92, 176), Color.rgb(92, 160, 222)), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
         c.drawRoundRect(body, round, round, paint); paint.shader = null
@@ -248,7 +248,7 @@ class ClimbView(context: Context, private val levels: List<String>, picked: Stri
     private fun spot(i: Int) = if (levels.size < 2) 0.5f else 0.06f + 0.88f * i / (levels.size - 1)
 
     /** The height of the ridge, 0 to 1. It gets higher and steeper towards the end. */
-    private fun high(x: Float) = (0.1f + 0.62f * x * x + (0.08f + 0.2f * x) * (Ridge.at(x * 5.2, 21.0).toFloat() - 0.45f)).coerceIn(0.04f, 1f)
+    private fun high(x: Float) = (0.2f + 0.5f * x + (0.24f + 0.2f * x) * (Ridge.at(x * 6.4, 21.0).toFloat() - 0.55f)).coerceIn(0.06f, 1f)
 
     private fun ridge(to: Float) {
         val base = height - 2 * d; val room = height - 26 * d
@@ -261,7 +261,7 @@ class ClimbView(context: Context, private val levels: List<String>, picked: Stri
     override fun onDraw(c: Canvas) {
         val w = width.toFloat(); val x = w * at
         paint.style = Paint.Style.FILL
-        ridge(w); paint.shader = null; paint.color = Color.argb(46, 160, 200, 255); c.drawPath(path, paint)
+        ridge(w); paint.shader = null; paint.color = Color.argb(58, 150, 195, 255); c.drawPath(path, paint)
         ridge(x)
         paint.shader = LinearGradient(0f, 0f, w, 0f, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
         // Where one can stop.

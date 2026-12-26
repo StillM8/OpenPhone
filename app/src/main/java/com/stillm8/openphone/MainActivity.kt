@@ -488,7 +488,7 @@ class MainActivity : Activity() {
         setOnClickListener { run() }
     }
 
-    private fun glass(radius: Int = 24) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(android.graphics.Color.argb(150, 34, 60, 112), android.graphics.Color.argb(170, 14, 28, 64)))
+    private fun glass(radius: Int = 24) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(android.graphics.Color.argb(236, 30, 54, 104), android.graphics.Color.argb(242, 16, 32, 72)))
         .apply { cornerRadius = ui.dp(radius).toFloat(); setStroke(ui.dp(1), Tone.LINE) }
 
     /** A tile says one thing with a picture and a few words. What is behind it opens from there. */
