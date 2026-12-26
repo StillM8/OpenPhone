@@ -379,7 +379,9 @@ class CoreTest {
         fun run(vararg loud: Float): List<Breath.State> { val b = Breath(); repeat(10) { b.add(FloatArray(1600) { 0.001f }) }; b.named(); return loud.map { v -> b.add(FloatArray(1600) { v }) } }
         assertEquals(Breath.State.PAUSED, run(0.1f, 0.001f, 0.001f, 0.001f, 0.001f).last())
         assertEquals(Breath.State.TALKING, run(0.1f, 0.1f, 0.1f, 0.1f).last())
-        assertEquals(Breath.State.DONE, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(9) { 0.001f }).last())
+        // Time to breathe in "do this … and that".
+        assertEquals(Breath.State.TALKING, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(10) { 0.001f }).last())
+        assertEquals(Breath.State.DONE, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(11) { 0.001f }).last())
     }
 
     @Test fun aStuckConnectionIsOvertaken() {
