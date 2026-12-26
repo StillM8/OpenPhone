@@ -13,7 +13,10 @@ object Instant {
     private val PAGE = Regex("^(?:open|show|go to) (settings (?:and|then) (?:go to|open|show) )?(?:me )?(?:the )?(.+?)( page| settings)?$", I)
     private val WEB = Regex("^(?:google|search (?:google|the web|online)(?: for)?|(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google)) (.+)$", I)
     private val TUBE = Regex("^(?:search youtube for|open youtube (?:and|then) search(?: for)?) (.+)$", I)
-    private val MAPS = Regex("^(?:navigate|directions|take me) to (.+)$", I)
+    private val MAPS = Regex("^(?:navigate|(?:show me |give me |get )?directions|take me) to (.+)$", I)
+    private val CALL = Regex("^(?:call|dial|ring) (\\+?[\\d -]{5,18})$", I)
+    private val COUNT = listOf("one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "ten" to 10, "fifteen" to 15, "twenty" to 20, "thirty" to 30, "forty five" to 45)
+        .map { Regex("\\b${it.first}(?=[ -](?:second|minute|hour))", I) to it.second.toString() }
     private val TIMER = Regex("^(?:set |start )?(?:a )?(?:timer for (\\d{1,3}) (second|minute|hour)s?|(\\d{1,3})[ -](second|minute|hour) timer)$", I)
     private val ALARM = Regex("^(?:set )?(?:an )?(?:alarm (?:for|at)|wake me up at) (\\d{1,2})(?::(\\d{2}))? ?(am|pm)$", I)
 
@@ -40,8 +43,8 @@ object Instant {
         all(Action.Control("screenshot"), "screenshot", "take a screenshot")
         all(Action.Control("lock"), "lock", "lock the phone", "lock my phone", "lock the screen")
         for (w in listOf("torch", "flashlight")) {
-            all(Action.Control("torch on"), "$w on", "turn on $w", "turn on the $w", "turn the $w on")
-            all(Action.Control("torch off"), "$w off", "turn off $w", "turn off the $w", "turn the $w off")
+            all(Action.Control("torch on"), "$w on", "turn on $w", "turn on the $w", "turn the $w on", "switch on the $w", "$w")
+            all(Action.Control("torch off"), "$w off", "turn off $w", "turn off the $w", "turn the $w off", "switch off the $w", "kill the $w")
         }
         all(Action.Control("volume up"), "volume up", "turn it up", "louder")
         all(Action.Control("volume down"), "volume down", "turn it down", "quieter")
@@ -66,7 +69,9 @@ object Instant {
             val explicit = m.groupValues[1].isNotEmpty() || m.groupValues[3].isNotEmpty()
             PAGES[m.groupValues[2].lowercase()]?.takeIf { explicit }?.let { return Match(Action.SystemPage(it), false) }
         }
-        TIMER.find(t)?.let { m ->
+        // The number is filled in; pressing call is a step of its own, with its own question.
+        CALL.find(t)?.let { return Match(Action.View("tel:${it.groupValues[1].filter { c -> c.isDigit() || c == '+' }}"), true) }
+        TIMER.find(COUNT.fold(t) { s, (word, n) -> s.replace(word, n) })?.let { m ->
             val n = (m.groupValues[1] + m.groupValues[3]).toInt()
             val unit = (m.groupValues[2] + m.groupValues[4]).lowercase()
             val seconds = n * when (unit) { "second" -> 1; "minute" -> 60; else -> 3600 }

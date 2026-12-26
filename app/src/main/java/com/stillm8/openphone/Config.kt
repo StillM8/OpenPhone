@@ -192,7 +192,12 @@ class Config(context: Context) {
         setSecret("plans", all.toString())
     }
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").apply()
+    /** The last tasks and how they ended, oldest first. */
+    var past: List<Past>
+        get() = Past.decode(secret("past"))
+        set(v) = setSecret("past", if (v.isEmpty()) "" else Past.encode(v))
+
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

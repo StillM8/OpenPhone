@@ -161,6 +161,32 @@ def task(name):
 
 task("bubble")
 
+
+def say(words):
+    open_with("type")
+    until(typing)
+    sh(f"input text '{words.replace(' ', '%s')}'")
+    time.sleep(1)
+    sh("input keyevent 66")
+
+
+# Looking back, and going on from the last task.
+asked.clear()
+say("what was the last thing you did")
+time.sleep(3)
+shot("last-result")
+expect("looking back needs no AI", not asked and ours() == 1)
+say("is Settings installed")
+time.sleep(3)
+shot("is-it-installed")
+expect("whether an app is there needs no AI", not asked)
+open_with("controls")
+time.sleep(2)
+shot("small-panel")
+say("now do it again")
+expect("a follow-up gets the last steps", until(lambda: len(asked) >= 1, 20) and "Steps of the last one" in asked[0] and "Apps on this phone: " in asked[0])
+sh(f"am start -n {PKG}/.MainActivity")
+
 # A camera hole at the top, as many phones have.
 sh("cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.hole")
 time.sleep(8)

@@ -59,6 +59,11 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onPause(paused: Boolean)
         fun onAdd(text: String, others: List<String> = emptyList())
         fun appNames(): List<String>
+        /** What was asked last, or null when that is too long ago to go on with. */
+        fun lastTask(): String?
+        /** Whether there is anything to look back at, and showing the last of it again. */
+        fun hasPast(): Boolean
+        fun onLast()
         /** Android has cut the service off, so nothing can be shown any more. */
         fun onLost() {}
         /** The user dropped the bubble on the ×. */
@@ -592,13 +597,13 @@ class Overlay(private val context: Context, private val host: Host) {
         val view = box().apply {
             setPadding(dp(8), dp(6), dp(8), dp(8))
             val head = bar(
-                field("Ask ${config.name}…") { showType(false) },
+                field(if (host.lastTask() == null) "Ask ${config.name}…" else "Go on, or ask something new…") { showType(false) },
                 ui.round(R.drawable.ic_gear, "Settings") { host.onSettings() },
                 ui.round(R.drawable.ic_close, "Close") { showBubble() },
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(false) },
             )
             addView(head)
-            val chips = listOfNotNull(thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
+            val chips = listOfNotNull(chip("Last result") { host.onLast() }.takeIf { host.hasPast() }, thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
             addView(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20))
                 layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, top = 6, right = 2)
@@ -648,7 +653,7 @@ class Overlay(private val context: Context, private val host: Host) {
         config.lastVoice = false
         if (add) { adding = true; host.onPause(true) }
         val input = EditText(context).apply {
-            hint = if (add) "Add or change something" else "What should I do?"
+            hint = if (add) "Add or change something" else if (host.lastTask() != null) "What next?" else "What should I do?"
             setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3); textSize = 15f; background = null
             setPadding(dp(8), 0, dp(4), 0)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
@@ -914,7 +919,7 @@ class Overlay(private val context: Context, private val host: Host) {
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
         movable(result, anchor = true)
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L + lines.size * 1000L)
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 12_000L + text.length * 50L + lines.size * 1000L)
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */

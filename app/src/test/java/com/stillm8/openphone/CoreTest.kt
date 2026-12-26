@@ -15,6 +15,25 @@ import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
 class CoreTest {
+    @Test fun looksBack() {
+        for (q in listOf("What was the last thing you did?", "what did you do", "show me the last result", "show me that again", "What was the last task")) assertTrue(q, Past.asksLast(q))
+        for (q in listOf("show me the last message", "what did you do with my photos", "open the last photo", "show me the last email from Ali")) assertFalse(q, Past.asksLast(q))
+        assertEquals("instagram", Past.asksApp("Is Instagram installed?")?.lowercase())
+        assertEquals("whatsapp", Past.asksApp("do i have whatsapp on my phone"))
+        assertNull(Past.asksApp("do i have any new messages"))
+        val p = Past(1_000, "Check the battery", "It is at 44%", listOf("Open Settings"), listOf("Battery: 44%"))
+        assertEquals(listOf(p), Past.decode(Past.encode(listOf(p))))
+        assertEquals(emptyList<Past>(), Past.decode(""))
+        assertEquals("Check the battery, 2 hours ago\nIt is at 44%\n• Battery: 44%", p.again(1_000 + 2 * 3_600_000L))
+    }
+
+    @Test fun moreWithoutAnAi() {
+        assertEquals(Instant.Match(Action.Timer(600), false), Instant.match("set a timer for ten minutes") { false })
+        assertEquals(Instant.Match(Action.View("tel:03001234567"), true), Instant.match("call 0300 1234567") { false })
+        assertEquals(Action.Control("torch off"), Instant.match("kill the torch") { false }?.action)
+        assertNull(Instant.match("call mom") { false })
+    }
+
     @Test fun parsesFencedReply() {
         val s = Protocol.parse("```json\n{\"action\":\"tap\",\"id\":3,\"reason\":\"open\"}\n```")
         assertEquals(Action.Tap(3, null, null, false), s.action)

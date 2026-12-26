@@ -1,0 +1,41 @@
+package com.stillm8.openphone
+
+import org.json.JSONArray
+import org.json.JSONObject
+
+/** A finished task: what was asked, how it ended, the steps taken, and what was written down on the way. */
+data class Past(val at: Long, val task: String, val result: String, val did: List<String> = emptyList(), val found: List<String> = emptyList()) {
+    /** The answer once more, for the user to read. */
+    fun again(now: Long) = "$task, ${ago(at, now)}\n$result" + if (found.isEmpty()) "" else "\n" + found.joinToString("\n") { "• $it" }
+
+    companion object {
+        const val MAX = 20
+        private val I = RegexOption.IGNORE_CASE
+        private val LAST = Regex("^(?:what(?: was|'s|’s| is) (?:the |your )?last (?:thing|task)(?: (?:that )?(?:you|it) did)?|what did (?:you|it) (?:just |last )?do(?: last| just now)?|" +
+            "what did (?:you|it) (?:find|say)(?: again)?|show (?:me )?(?:the |your )?last (?:result|answer|task)(?: again)?|show (?:me )?(?:that|it) again)$", I)
+        private val HAVE = Regex("^(?:is (?:the )?(.+?)(?: app)? (?:installed|on (?:my|this|the) phone)|do i have (?:the )?(.+?)(?: app)?(?: installed| on (?:my|this) phone))$", I)
+
+        private fun plain(task: String) = task.trim().trimEnd('.', '!', '?').trim()
+
+        /** Only plain questions about the last task. "Show me the last message" is for the AI. */
+        fun asksLast(task: String) = LAST.matches(plain(task))
+
+        /** The app somebody wants to know about, or null. */
+        fun asksApp(task: String) = HAVE.find(plain(task))?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
+
+        fun ago(at: Long, now: Long): String {
+            val m = (now - at) / 60_000
+            fun of(n: Long, unit: String) = "$n $unit${if (n == 1L) "" else "s"} ago"
+            return if (m < 1) "just now" else if (m < 60) of(m, "minute") else if (m < 48 * 60) of(m / 60, "hour") else of(m / 1440, "day")
+        }
+
+        fun encode(list: List<Past>) = JSONArray(list.takeLast(MAX).map {
+            JSONObject().put("at", it.at).put("task", it.task).put("result", it.result).put("did", JSONArray(it.did)).put("found", JSONArray(it.found))
+        }).toString()
+
+        fun decode(s: String): List<Past> = runCatching {
+            fun list(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map(a::getString)
+            JSONArray(s).let { a -> (0 until a.length()).map(a::getJSONObject).map { Past(it.getLong("at"), it.getString("task"), it.getString("result"), list(it.optJSONArray("did")), list(it.optJSONArray("found"))) } }
+        }.getOrDefault(emptyList())
+    }
+}

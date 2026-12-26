@@ -35,7 +35,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, LISTENS, TEACH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, PAST, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, LISTENS, TEACH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -88,7 +88,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
+        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
         Page.NOTCH, Page.LISTENS, Page.TEACH -> Page.WAYS
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -179,6 +179,7 @@ class MainActivity : Activity() {
             Page.ASK -> askBefore()
             Page.PERMISSIONS -> permissions()
             Page.MEMORY -> memory()
+            Page.PAST -> past()
             Page.VOICE -> voice()
             Page.WAYS -> ways()
             Page.NOTCH -> notch()
@@ -438,6 +439,7 @@ class MainActivity : Activity() {
             item("Ask before", if (config.askEveryTime) "Every action" else "Paying, deleting, installing and giving access", end = chevron()) { open(Page.ASK) }, line(),
             item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
                 end = chevron()) { open(Page.MEMORY) }, line(),
+            item("History", config.past.lastOrNull()?.let { "Last: ${it.task.take(60)}" } ?: "What it did for you will be here", end = chevron()) { open(Page.PAST) }, line(),
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
@@ -769,6 +771,19 @@ class MainActivity : Activity() {
             box.addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
         }
         box.addView(hint("Kept encrypted on this phone and sent to your AI with each task."))
+    }
+
+    private fun past() = sheet("History").apply {
+        val box = getChildAt(0) as LinearLayout
+        val list = config.past.reversed()
+        if (list.isEmpty()) box.addView(hint("Nothing yet."))
+        list.forEach { p ->
+            box.addView(ui.column(ui.text(p.task, 15, strong = true), ui.text(Past.ago(p.at, System.currentTimeMillis()), 12, Tone.TEXT3), ui.text(p.result, 14, Tone.TEXT2).apply { setTextIsSelectable(true) },
+                *p.found.map { ui.text("• $it", 14, Tone.TEXT2).apply { setTextIsSelectable(true) } }.toTypedArray()).apply { setPadding(0, ui.dp(12), 0, ui.dp(12)) })
+            box.addView(line())
+        }
+        if (list.isNotEmpty()) box.addView(careful("Clear history", "", "Tap again to clear it") { config.past = emptyList(); render() })
+        box.addView(hint("The last ${Past.MAX} tasks, kept encrypted on this phone. The last 8 go to your AI with each task, so you can ask about them or go on from there."))
     }
 
     private fun voice() = sheet("Voice").apply {
