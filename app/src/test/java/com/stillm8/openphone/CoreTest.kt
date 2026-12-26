@@ -15,6 +15,20 @@ import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
 class CoreTest {
+    @Test fun flicks() {
+        for (far in listOf(400f, 900f, 1600f, 2400f)) {
+            val v = Flick.speed(far, 2.75f)
+            assertEquals(far.toDouble(), v * Flick.DOWN / 1000 + Flick.roll(v, 2.75f), 2.0)
+        }
+        // The cursor never goes back, never jumps, and is slower at the end than at the start.
+        val way = (0..Flick.total(110).toInt() step 5).map { Flick.along(it.toDouble(), 110) }
+        val steps = way.zipWithNext { a, b -> b - a }
+        assertTrue(steps.all { it >= 0 })
+        assertTrue(steps.zipWithNext { a, b -> b - a }.all { it < 1e-9 && it > -0.01 })
+        assertTrue(steps.last() < steps.first() / 50)
+        assertEquals(1.0, way.last(), 0.002)
+    }
+
     @Test fun looksBack() {
         for (q in listOf("What was the last thing you did?", "what did you do", "show me the last result", "show me that again", "What was the last task")) assertTrue(q, Past.asksLast(q))
         for (q in listOf("show me the last message", "what did you do with my photos", "open the last photo", "show me the last email from Ali")) assertFalse(q, Past.asksLast(q))

@@ -9,6 +9,7 @@ import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.util.Log
 import com.k2fsa.sherpa.onnx.KeywordSpotter
+import java.util.concurrent.FutureTask
 
 /**
  * Waits for "Hey OpenPhone" with a small model on the phone. Sound is checked in memory and thrown away:
@@ -101,12 +102,13 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
     private fun goOn(mic: AudioRecord, chunk: ShortArray, breath: Breath, ago: Float): Boolean {
         breath.named(ago)
         var talking = false
+        val writer = FutureTask { WakeModel.writer(context) }
         while (alive) {
             val n = mic.read(chunk, 0, chunk.size)
             if (n <= 0) break
             when (breath.add(FloatArray(n) { chunk[it] / 32768f })) {
                 Breath.State.PAUSED -> return false
-                Breath.State.TALKING -> { if (!talking) { talking = true; Log.i("OpenPhone", "Voice: same breath"); events.onBreath() }; events.onLevel(breath.level) }
+                Breath.State.TALKING -> { if (!talking) { talking = true; Thread(writer, "writer").start(); Log.i("OpenPhone", "Voice: same breath"); events.onBreath() }; events.onLevel(breath.level) }
                 Breath.State.DONE -> break
                 Breath.State.WAITING -> Unit
             }
@@ -114,7 +116,7 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
         if (!talking) return false
         mic.stop()
         val began = System.currentTimeMillis()
-        val text = runCatching { WakeModel.write(context, breath.sound()) }
+        val text = runCatching { WakeModel.write(context, writer.get(), breath.sound()) }
             .onFailure { Log.w("OpenPhone", "Writing it down failed: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
         Log.i("OpenPhone", "Voice: written on the phone in ${System.currentTimeMillis() - began} ms, words: ${text != null}")
         events.onBreathText(text)

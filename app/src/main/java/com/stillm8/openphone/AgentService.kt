@@ -68,7 +68,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (::overlay.isInitialized) overlay.turned()
     }
 
+    /** When something on screen last scrolled. */
+    @Volatile private var rolled = 0L
+
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
+        if (event?.eventType == AccessibilityEvent.TYPE_VIEW_SCROLLED) rolled = SystemClock.uptimeMillis()
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || wake == null) return
         main.removeCallbacks(whereAmI)
         main.postDelayed(whereAmI, 250)
@@ -373,7 +377,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     if (id != run) return@execute
                     loop(id, task, others, null, null, history)
                 } else if (instant != null && instant.rest) {
-                    val from = onMain { readScreen() }.pkg
+                    val from = readScreen().pkg
                     val ok = perform(instant.action, null)
                     if (ok) {
                         history.add(describe(instant.action, null))
@@ -391,7 +395,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     /** Repeats a task that worked before. Every step still goes through the guard rails. */
     private fun replay(id: Int, steps: List<Step>, config: Config, history: MutableList<String>): Boolean {
-        var now = onMain { readScreen() }
+        var now = readScreen()
         for (step in steps) {
             if (!checkpoint(id)) return true
             if (notes.isNotEmpty()) return false
@@ -631,7 +635,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 // A slow phone can take a moment to open a page. Waiting for it is quicker than asking again.
                 if (step.action is Action.Tap && now.outline() == before) now = change(id, before) ?: now
                 val label = scrolledTo
-                if (step.action is Action.Tap && label != null && now.outline() == before) onMain { readScreen() }.find(label)?.takeIf { id == run }?.let {
+                if (step.action is Action.Tap && label != null && now.outline() == before) readScreen().find(label)?.takeIf { id == run }?.let {
                     Log.i("OpenPhone", "Tap changed nothing after scrolling, pressing once more")
                     gesture(it.bounds.centerX(), it.bounds.centerY(), it.bounds.centerX(), it.bounds.centerY(), 60)
                     now = settle()
@@ -652,7 +656,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                         Log.i("OpenPhone", "Check failed, asking again")
                         history.add("Check failed: \"${step.see}\" is not on screen after that. It may still have worked, so look before you repeat anything, and get this part right first.")
                         record = null
-                        now = onMain { readScreen() }
+                        now = readScreen()
                         setback(id, history)
                         break
                     }
@@ -670,7 +674,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         while (id == run && System.currentTimeMillis() < deadline) {
             Thread.sleep(100)
             forgetScreen()
-            if (onMain { readScreen() }.outline() != before) return settle()
+            if (readScreen().outline() != before) return settle()
         }
         return null
     }
@@ -684,7 +688,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (id != run || System.currentTimeMillis() > deadline) return null
             Thread.sleep(150)
             forgetScreen()
-            now = onMain { readScreen() }
+            now = readScreen()
         }
     }
 
@@ -742,7 +746,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val deadline = System.currentTimeMillis() + if (byLabel) 600 else 2000
             while (element == null && System.currentTimeMillis() < deadline && id == run) {
                 Thread.sleep(150)
-                now = onMain { readScreen() }
+                now = readScreen()
                 element = locate(now)
             }
             if (Policy.blockedApp(now.pkg)) { finish(id, BLOCKED); return Next.END }
@@ -752,25 +756,28 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // Looking through the rest of a list needs no model: first the way it was going, then the other way.
             val pkg = now.pkg
             // An inbox or a feed has no end, and by then the model knows better. On its side the phone shows little at a time.
-            val most = resources.displayMetrics.let { if (it.widthPixels > it.heightPixels) 12_000 else 6000 }
+            val most = resources.displayMetrics.let { if (it.widthPixels > it.heightPixels) 12_000 else 8000 }
             main.post { if (id == run) overlay.showStatus("Looking for \"${(action as Action.Tap).label}\"") }
             for (down in if (lastSwipe == "down") listOf(false, true) else listOf(true, false)) {
                 var scrolls = 0
                 val enough = System.currentTimeMillis() + most
+                val way = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
                 while (element == null && scrolls++ < 20 && id == run && now.pkg == pkg && System.currentTimeMillis() < enough) {
-                    val lists = now.lists()
-                    val b = (lists.firstOrNull() ?: break).bounds
-                    val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * if (down) 0.7f else 0.35f) }
-                    Thread.sleep(there)
-                    if (id != run) return Next.END
-                    val way = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
-                    val moved = onMain {
-                        lists.any { it.node.performAction(way) }.also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * if (down) 0.35f else 0.7f, 260) }
+                    // Only a list that says it can still go that way: pulling at the top of a page would reload it.
+                    val list = now.lists().firstOrNull { l -> l.node.actionList.any { it.id == way } } ?: break
+                    val b = list.bounds
+                    val before = now.outline()
+                    // Too low for a thumb, such as on a phone on its side with the keyboard open.
+                    if (b.height() > 160 * resources.displayMetrics.density) {
+                        val from = b.top + b.height() * if (down) 0.72f else 0.3f
+                        Thread.sleep(onMain { overlay.cursorTo(b.exactCenterX(), from) })
+                        if (id != run) return Next.END
+                        flick(b.centerX(), from.toInt(), !down, b.height() * 0.8f, true)
+                        now = settle()
                     }
-                    // At the end, the last scroll may still have been moving when it was read.
-                    now = if (moved) settle() else { Thread.sleep(250); forgetScreen(); onMain { readScreen() } }
+                    // Some pages don't follow a finger there. The list's own way works on those.
+                    if (now.outline() == before) { if (!list.node.performAction(way)) break; rest(300); now = settle(); if (now.outline() == before) break }
                     element = locate(now)
-                    if (!moved) break
                 }
                 if (element != null || id != run || now.pkg != pkg) break
             }
@@ -809,7 +816,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         while (id == run && System.currentTimeMillis() < arrives) Thread.sleep(8)
         // The screen may have changed while the model was thinking or the question was open.
         if ((asked || seen || arrives > 0 && element?.node?.isClickable != true) && (needsElement || action is Action.Swipe || byPosition)) {
-            val fresh = onMain { readScreen() }
+            val fresh = readScreen()
             val target = element
             val same = fresh.pkg == now.pkg && (target == null || fresh.elements.any {
                 it.bounds == target.bounds && it.kind == target.kind && Policy.sameLabel(target.label, it.label, step.risky)
@@ -865,13 +872,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val began = System.currentTimeMillis()
         val deadline = began + if (leaving != null) 2500 else 900
         Thread.sleep(60)
-        var last = onMain { readScreen() }
+        var last = readScreen()
         var signature = last.outline()
         // A page that is still empty after one full of text is loading, not finished. Games and maps are empty all along.
         val hadText = readable
         while (System.currentTimeMillis() < deadline || hadText && last.unreadable && System.currentTimeMillis() < began + 2500) {
             Thread.sleep(60)
-            val now = onMain { readScreen() }
+            val now = readScreen()
             val next = now.outline()
             if (next == signature && now.elements.isNotEmpty() && now.pkg != leaving && !(hadText && now.unreadable)) return now.also { readable = !it.unreadable }
             last = now
@@ -920,8 +927,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val w = resources.displayMetrics.widthPixels
         val h = resources.displayMetrics.heightPixels
         return when (direction) {
-            "up" -> intArrayOf(w / 2, h * 7 / 10, w / 2, h * 3 / 10)
-            "down" -> intArrayOf(w / 2, h * 3 / 10, w / 2, h * 7 / 10)
+            "up" -> intArrayOf(w / 2, h * 7 / 10, w / 2, h * 7 / 10)
+            "down" -> intArrayOf(w / 2, h * 3 / 10, w / 2, h * 3 / 10)
             "left" -> intArrayOf(w * 8 / 10, h / 2, w * 2 / 10, h / 2)
             else -> intArrayOf(w * 2 / 10, h / 2, w * 8 / 10, h / 2)
         }
@@ -958,7 +965,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }
         is Action.Swipe -> {
             val s = swipe(a.direction)
-            gesture(s[0], s[1], s[2], s[3], 300, guide)
+            if (a.direction == "up" || a.direction == "down") flick(s[0], s[1], a.direction == "down", resources.displayMetrics.heightPixels * 0.65f, guide)
+            else gesture(s[0], s[1], s[2], s[3], 200, guide).also { rest(300) }
         }
         Action.Enter -> onMain { e!!.node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id) }
         Action.Wait -> { Thread.sleep(1000); true }
@@ -1038,6 +1046,30 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val match = apps.first { it.first == label }
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
         return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
+    }
+
+    /** Pushes the page at [x],[y] so that it rolls about [far] pixels, and waits until it has come to rest. */
+    private fun flick(x: Int, y: Int, down: Boolean, far: Float, guide: Boolean): Boolean {
+        val density = resources.displayMetrics.density
+        val speed = Flick.speed(far, density)
+        val push = (speed * Flick.DOWN / 1000).toInt()
+        val ok = gesture(x, y, x, (if (down) y + push else y - push).coerceIn(1, resources.displayMetrics.heightPixels - 1), Flick.DOWN, guide)
+        if (ok) rest(Flick.time(speed, density))
+        return ok
+    }
+
+    /**
+     * Waits until nothing scrolls any more, which takes about [ms]. Reading a page while it rolls makes it stutter, because the app has to
+     * answer in between drawing. Apps that don't tell when they scroll get the whole time.
+     */
+    private fun rest(ms: Long) {
+        val began = SystemClock.uptimeMillis()
+        while (true) {
+            Thread.sleep(20)
+            val now = SystemClock.uptimeMillis()
+            if (if (rolled >= began - Flick.DOWN) now - rolled > 110 && now - began > 110 else now - began > ms) return
+            if (now - began > ms + 700) return
+        }
     }
 
     private fun gesture(x1: Int, y1: Int, x2: Int, y2: Int, ms: Long, guide: Boolean = false): Boolean {

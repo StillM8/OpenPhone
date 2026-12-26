@@ -7,6 +7,7 @@ import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
+import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
@@ -127,7 +128,8 @@ object WakeModel {
         } finally { packed.delete() }
     }
 
-    fun write(context: Context, sound: FloatArray): String? { load(folder(context)); return Breath.task(Breath.write(speech(context), sound), Config(context).name) }
+    fun writer(context: Context): OfflineRecognizer { load(folder(context)); return Breath.writer(speech(context)) }
+    fun write(context: Context, writer: OfflineRecognizer, sound: FloatArray): String? = Breath.task(Breath.write(writer, sound), Config(context).name)
 
     private var loaded = false
 

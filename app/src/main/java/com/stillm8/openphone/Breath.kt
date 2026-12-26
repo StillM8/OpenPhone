@@ -43,7 +43,7 @@ class Breath {
         quiet = if (speech) 0 else quiet + 1
         return when {
             spoken < 3 -> if (since >= 5) State.PAUSED else State.WAITING
-            quiet >= 9 || since > 100 -> State.DONE
+            quiet >= 11 || since > 200 -> State.DONE
             else -> State.TALKING
         }
     }
@@ -65,14 +65,17 @@ class Breath {
     companion object {
         private const val BEFORE = 25
 
-        fun write(at: File, sound: FloatArray): String {
-            val writer = OfflineRecognizer(OfflineRecognizerConfig(
-                featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80),
-                modelConfig = OfflineModelConfig(
-                    moonshine = OfflineMoonshineModelConfig(encoder = "$at/encoder_model.ort", mergedDecoder = "$at/decoder_model_merged.ort"),
-                    tokens = "$at/tokens.txt", numThreads = 4,
-                ),
-            ))
+        /** Takes a moment to load, so it starts while the user is still talking. */
+        fun writer(at: File) = OfflineRecognizer(OfflineRecognizerConfig(
+            featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80),
+            modelConfig = OfflineModelConfig(
+                moonshine = OfflineMoonshineModelConfig(encoder = "$at/encoder_model.ort", mergedDecoder = "$at/decoder_model_merged.ort"),
+                tokens = "$at/tokens.txt", numThreads = 4,
+            ),
+        ))
+
+        /** Writes [sound] down and lets go of [writer]. */
+        fun write(writer: OfflineRecognizer, sound: FloatArray): String {
             try {
                 val stream = writer.createStream()
                 try { stream.acceptWaveform(sound, Wake.RATE); writer.decode(stream); return writer.getResult(stream).text.trim() } finally { stream.release() }
