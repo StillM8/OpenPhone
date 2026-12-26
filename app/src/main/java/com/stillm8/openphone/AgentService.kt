@@ -77,7 +77,16 @@ class AgentService : AccessibilityService() {
 
     private fun loop(id: Int, task: String) {
         val config = Config(this)
-        val provider = Provider(config.baseUrl, config.model, config.apiKey)
+        val chatGpt = ChatGpt(this)
+        val provider: Model = if (chatGpt.signedIn) {
+            val model = config.chatModel.ifEmpty {
+                checkNotNull(chatGpt.models().firstOrNull()) { "No ChatGPT models available" }.first
+            }
+            PlanModel(chatGpt, model)
+        } else {
+            check(config.model.isNotEmpty()) { "Sign in with ChatGPT, or add an API provider in OpenPhone" }
+            Provider(config.baseUrl, config.model, config.apiKey)
+        }
         val history = mutableListOf<String>()
         Thread.sleep(400) // let the keyboard and task box close
         repeat(MAX_STEPS) {

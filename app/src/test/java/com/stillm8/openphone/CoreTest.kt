@@ -5,6 +5,12 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.json.JSONArray
+import org.json.JSONObject
+import java.security.KeyPairGenerator
+import java.security.Signature
+import java.security.interfaces.RSAPublicKey
+import java.util.Base64
 
 class CoreTest {
     @Test fun parsesFencedReply() {
@@ -36,5 +42,44 @@ class CoreTest {
         assertFalse(Policy.endpointAllowed("http://example.com/v1"))
         assertFalse(Policy.endpointAllowed("http://10.example.com/v1"))
         assertFalse(Policy.endpointAllowed("https://user@evil.test/v1"))
+    }
+
+    @Test fun pkceMatchesRfcExample() {
+        assertEquals("E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM", OAuth.challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"))
+    }
+
+    @Test fun nameHintOnlyOnFirstRegistration() {
+        val first = OAuth.authorizeUrl(null, "urn:uuid:a", "http://127.0.0.1:1455/auth/callback", "s", "n", "v")
+        assertTrue("client_id=dynamic_agent_client" in first && "agent_name_hint=OpenPhone" in first)
+        val again = OAuth.authorizeUrl("oaiapp_1", "urn:uuid:a", "http://127.0.0.1:1455/auth/callback", "s", "n", "v")
+        assertTrue("client_id=oaiapp_1" in again)
+        assertFalse("agent_name_hint" in again)
+    }
+
+    @Test fun verifiesIdTokens() {
+        val pair = KeyPairGenerator.getInstance("RSA").apply { initialize(2048) }.generateKeyPair()
+        val public = pair.public as RSAPublicKey
+        val enc = Base64.getUrlEncoder().withoutPadding()
+        fun part(s: String) = enc.encodeToString(s.toByteArray())
+        val body = part("{\"alg\":\"RS256\",\"kid\":\"k\"}") + "." +
+            part("{\"iss\":\"i\",\"aud\":[\"c\"],\"exp\":1000,\"nonce\":\"n\",\"sub\":\"u\"}")
+        val sig = Signature.getInstance("SHA256withRSA").apply { initSign(pair.private); update(body.toByteArray()) }.sign()
+        val token = "$body.${enc.encodeToString(sig)}"
+        val jwks = JSONObject().put("keys", JSONArray().put(JSONObject().put("kid", "k").put("kty", "RSA")
+            .put("n", enc.encodeToString(public.modulus.toByteArray()))
+            .put("e", enc.encodeToString(public.publicExponent.toByteArray()))))
+        assertEquals("u", OAuth.verifyIdToken(token, jwks, "i", "c", "n", 500).getString("sub"))
+        for ((client, nonce, now) in listOf(Triple("x", "n", 500L), Triple("c", "x", 500L), Triple("c", "n", 5000L))) {
+            assertThrows(IllegalArgumentException::class.java) { OAuth.verifyIdToken(token, jwks, "i", client, nonce, now) }
+        }
+    }
+
+    @Test fun readsStreamOnlyWhenCompleted() {
+        val delta = "data: {\"type\":\"response.output_text.delta\",\"delta\":\"hi\"}"
+        assertEquals("hi", OAuth.readStream(sequenceOf(delta, "data: {\"type\":\"response.completed\"}")))
+        assertThrows(IllegalStateException::class.java) { OAuth.readStream(sequenceOf(delta)) }
+        assertThrows(IllegalStateException::class.java) {
+            OAuth.readStream(sequenceOf("data: {\"type\":\"response.failed\"}"))
+        }
     }
 }

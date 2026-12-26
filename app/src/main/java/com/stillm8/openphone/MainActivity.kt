@@ -2,7 +2,9 @@ package com.stillm8.openphone
 
 import android.Manifest
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
@@ -33,7 +35,47 @@ class MainActivity : Activity() {
         fun button(title: String, run: () -> Unit) =
             Button(this).apply { text = title; setOnClickListener { run() } }.also(root::addView)
 
-        text("Use any OpenAI-compatible provider with a model that can read images.")
+        val chatGpt = ChatGpt(this)
+        fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+        fun background(work: () -> Unit) = Thread {
+            try { work() } catch (e: Exception) { runOnUiThread { toast(e.message ?: e.javaClass.simpleName) } }
+        }.start()
+
+        if (chatGpt.signedIn) {
+            text("Using your ChatGPT plan ${chatGpt.email}\nModel: ${config.chatModel.ifEmpty { "first available" }}")
+            button("Choose model") {
+                background {
+                    val models = chatGpt.models()
+                    runOnUiThread {
+                        AlertDialog.Builder(this).setTitle("Model")
+                            .setItems(models.map { it.second }.toTypedArray()) { _, i ->
+                                config.chatModel = models[i].first
+                                recreate()
+                            }.show()
+                    }
+                }
+            }
+            button("Manage usage") {
+                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://chatgpt.com/settings/usage")))
+            }
+            button("Sign out") {
+                background {
+                    val revoked = chatGpt.signOut()
+                    runOnUiThread {
+                        if (!revoked) toast("Signed out here. Also disconnect OpenPhone in ChatGPT settings.")
+                        recreate()
+                    }
+                }
+            }
+        } else {
+            button("Continue with ChatGPT") {
+                background {
+                    chatGpt.signIn { url -> runOnUiThread { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }
+                    runOnUiThread { toast("Signed in"); recreate() }
+                }
+            }
+        }
+        text("\nOr use your own OpenAI-compatible provider (used when signed out of ChatGPT).")
         val url = field("Provider address", config.baseUrl)
         val model = field("Model name", config.model)
         val key = field(
