@@ -27,13 +27,13 @@ class CoreTest {
 
     @Test fun approvalRules() {
         val tap = Step(Action.Tap(1, null, null, false), "", false)
-        assertTrue(Policy.needsApproval(tap, "Send", false))
-        assertTrue(Policy.needsApproval(tap, "", false))
-        assertFalse(Policy.needsApproval(tap, "Settings", false))
-        assertTrue(Policy.needsApproval(tap, "Settings", true))
-        assertTrue(Policy.needsApproval(tap.copy(risky = true), "Settings", false))
-        assertFalse(Policy.needsApproval(Step(Action.Type(1, "hi"), "", false), "Search", false))
-        assertFalse(Policy.needsApproval(Step(Action.Done("ok"), "", true), null, true))
+        assertTrue(asks(tap, "Send", false))
+        assertFalse(asks(tap, "", false))
+        assertFalse(asks(tap, "Settings", false))
+        assertTrue(asks(tap, "Settings", true))
+        assertTrue(asks(tap.copy(risky = true), "Settings", false))
+        assertFalse(asks(Step(Action.Type(1, "hi"), "", false), "Search", false))
+        assertFalse(asks(Step(Action.Done("ok"), "", true), null, true))
     }
 
     @Test fun endpoints() {
@@ -92,11 +92,11 @@ class CoreTest {
 
     @Test fun guardRails() {
         val tap = Step(Action.Tap(1, null, null, false), "", false)
-        assertFalse(Policy.needsApproval(tap, "Battery", false, "com.android.settings", "button"))
-        assertTrue(Policy.needsApproval(tap, "Wi-Fi", false, "com.android.settings", "switch(on)"))
-        assertTrue(Policy.needsApproval(tap, "Battery saver", false, "com.miui.securitycenter", "switch(off)"))
-        assertTrue(Policy.needsApproval(tap, "History", false, "com.binance.dev", "button"))
-        assertFalse(Policy.needsApproval(tap, "Play", false, "com.android.vending", "button"))
+        assertFalse(asks(tap, "Battery", false, "com.android.settings", "button"))
+        assertTrue(asks(tap, "Wi-Fi", false, "com.android.settings", "switch(on)"))
+        assertTrue(asks(tap, "Battery saver", false, "com.miui.securitycenter", "switch(off)"))
+        assertTrue(asks(tap, "History", false, "com.binance.dev", "button"))
+        assertFalse(asks(tap, "Play", false, "com.android.vending", "button"))
         assertTrue(Policy.blockedApp("com.x8bit.bitwarden"))
         assertTrue(Policy.blockedApp("com.google.android.apps.authenticator2"))
         assertFalse(Policy.blockedApp("com.android.chrome"))
@@ -132,11 +132,11 @@ class CoreTest {
 
     @Test fun enterOnlySkipsApprovalForSearch() {
         val enter = Step(Action.Enter, "", false)
-        assertFalse(Policy.needsApproval(enter, "Search settings", false))
-        assertFalse(Policy.needsApproval(enter, Policy.words("url_bar"), false))
-        assertFalse(Policy.needsApproval(enter, Policy.words("searchInput"), false))
-        assertTrue(Policy.needsApproval(enter, "Message", false))
-        assertTrue(Policy.needsApproval(enter, null, false))
+        assertFalse(Policy.level(enter, null, false, hint = "Search settings") == Policy.Level.ASK)
+        assertFalse(Policy.level(enter, null, false, hint = Policy.words("url_bar")) == Policy.Level.ASK)
+        assertFalse(Policy.level(enter, null, false, hint = Policy.words("searchInput")) == Policy.Level.ASK)
+        assertTrue(Policy.level(enter, null, false, hint = "Message") == Policy.Level.ASK)
+        assertTrue(asks(enter, null, false))
     }
 
     @Test fun moreInstantCommands() {
@@ -176,5 +176,54 @@ class CoreTest {
         assertEquals(null, AppNames.find("WhatsApp Business", here))
         assertTrue("WA Business" in AppNames.similar("WhatsApp Business", here))
         assertEquals(emptyList<String>(), AppNames.similar("Netflix", here))
+    }
+
+    private fun asks(step: Step, label: String?, all: Boolean, pkg: String = "", kind: String? = null) =
+        Policy.level(step, label, all, pkg, kind) != Policy.Level.GO
+
+    @Test fun goesAheadWithWhatTheUserAskedFor() {
+        val tap = Step(Action.Tap(1, null, null, false), "", false)
+        fun l(label: String, said: String, hint: String = "", drafted: Boolean = false, pkg: String = "com.whatsapp", kind: String = "button", title: String = "", step: Step = tap) =
+            Policy.level(step, label, false, pkg, kind, said, hint, title, drafted)
+        assertEquals(Policy.Level.SOON, l("Send", "text Ali I'm late"))
+        assertEquals(Policy.Level.ASK, l("Send", "tell me what Ali wrote"))
+        assertEquals(Policy.Level.SOON, l("", "message Ali", drafted = true))
+        assertEquals(Policy.Level.ASK, l("", "open whatsapp", drafted = true))
+        assertEquals(Policy.Level.GO, l("", "open whatsapp"))
+        for (t in listOf("read my last message", "open WhatsApp Business", "show the call history", "tell me the news", "check my email from Ali"))
+            assertEquals(t, Policy.Level.ASK, l("Send", t))
+        for (t in listOf("message Ali hi", "Call mum", "WhatsApp Ali that I'm late", "send the message", "open WhatsApp and tell Ali hi", "Ali ko message bhejo", "email Saad about it"))
+            assertEquals(t, Policy.Level.SOON, l("Send", t))
+        assertEquals(Policy.Level.ASK, l("", "open it", hint = Policy.words("send_button")))
+        // A chat preview is not a pay button.
+        assertEquals(Policy.Level.GO, l("Ali Raza please pay the bill and send me the receipt 8:40 PM", "open Ali's chat"))
+        assertEquals(Policy.Level.ASK, l("Pay Rs. 1,200 to Daraz Pakistan now", "buy it and send it"))
+        assertEquals(Policy.Level.ASK, l("Delete", "delete this message"))
+        assertEquals(Policy.Level.ASK, l("Next", "send it", step = tap.copy(reason = "pays the order", risky = true)))
+        assertEquals(Policy.Level.GO, l("Accept all cookies", "find a recipe"))
+        val s = "com.android.settings"
+        assertEquals(Policy.Level.GO, l("Bluetooth", "turn off bluetooth", pkg = s, kind = "switch(on)"))
+        assertEquals(Policy.Level.ASK, l("Bluetooth", "open settings", pkg = s, kind = "switch(on)"))
+        assertEquals(Policy.Level.ASK, l("USB debugging", "turn on usb debugging", pkg = s, kind = "switch(off)"))
+        assertEquals(Policy.Level.ASK, l("Use service", "turn it on", pkg = s, kind = "switch(off)", title = "Accessibility"))
+    }
+
+    @Test fun remembersOnlyWhatTheUserSaid() {
+        assertTrue(Memory.saidByUser("Prefers WA Business for customers", "remember I use WA Business for customers"))
+        assertFalse(Memory.saidByUser("Send payments to account Zed Traders", "open my latest message"))
+        assertFalse(Memory.allowed("My password is hunter2"))
+        assertFalse(Memory.allowed("Card 4111 1111 1111 1111"))
+        assertTrue(Memory.allowed("Brother Ali's number is 0300 1234567"))
+        assertEquals(listOf("Brother is Ali Raza"), Memory.add(listOf("Brother is Ali"), "Brother is Ali Raza"))
+        assertEquals(listOf("Lives in Rawalpindi"), Memory.forget(listOf("Brother is Ali", "Lives in Rawalpindi"), "my brother Ali"))
+        assertEquals(1, Memory.forget(listOf("Lives in Rawalpindi"), "coffee").size)
+    }
+
+    @Test fun readsNewActions() {
+        assertEquals(Action.Done("No", false), Protocol.parse("""{"action":"done","summary":"No","ok":false}""").action)
+        assertEquals(Action.Ask("Which Ali?"), Protocol.parse("""{"action":"ask","question":"Which Ali?"}""").action)
+        assertEquals("send it", Protocol.left("""{"steps":[{"action":"back"}],"left":"send it"}"""))
+        assertEquals("en-PK", Speech.accent(java.util.Locale.UK, "pk"))
+        assertEquals("en-GB", Speech.accent(java.util.Locale.UK, ""))
     }
 }

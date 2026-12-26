@@ -38,7 +38,8 @@ import kotlin.math.hypot
  */
 class Overlay(private val context: Context, private val host: Host) {
     interface Host {
-        fun onTask(text: String)
+        /** [others] are other ways the same speech could be heard. */
+        fun onTask(text: String, others: List<String> = emptyList())
         fun onStop()
         fun onOpen()
         fun onSettings()
@@ -48,7 +49,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onControl(action: Action)
         /** Holds the running task while the user adds something to it. */
         fun onPause(paused: Boolean)
-        fun onAdd(text: String)
+        fun onAdd(text: String, others: List<String> = emptyList())
+        fun appNames(): List<String>
     }
 
     private val wm = context.getSystemService(WindowManager::class.java)
@@ -241,11 +243,11 @@ class Overlay(private val context: Context, private val host: Host) {
         return c
     }
 
-    private fun send(text: String, add: Boolean) {
+    private fun send(text: String, add: Boolean, others: List<String> = emptyList()) {
         val t = text.trim()
         if (t.isEmpty()) return
         adding = false
-        if (add) { showStatus("Got it"); host.onAdd(t) } else host.onTask(t)
+        if (add) { showStatus("Got it"); host.onAdd(t, others) } else host.onTask(t, others)
     }
 
     private fun dismiss(add: Boolean) {
@@ -295,8 +297,8 @@ class Overlay(private val context: Context, private val host: Host) {
 
     fun voiceReady() = showListening(voiceAdd)
 
-    fun voiceText(text: String?, problem: String?) = when {
-        !text.isNullOrBlank() -> send(text, voiceAdd)
+    fun voiceText(heard: List<String>, problem: String?) = when {
+        heard.isNotEmpty() -> send(heard.first(), voiceAdd, heard.drop(1))
         problem != null && !voiceAdd -> showResult(problem)
         problem != null -> { Toast.makeText(context, problem, Toast.LENGTH_LONG).show(); dismiss(true) }
         else -> dismiss(voiceAdd)
@@ -320,24 +322,28 @@ class Overlay(private val context: Context, private val host: Host) {
         host.onVoiceHelp(ask)
     }
 
-    private fun showListening(add: Boolean) {
+    /** Tries Google's online service first, then the phone's own, then the phone's voice box. */
+    private fun showListening(add: Boolean, online: Boolean = !config.speechOnPhone) {
         config.lastVoice = true
         if (add) { adding = true; host.onPause(true) }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
+        val service = if (online) Speech.online(context) else null
+        if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
         val (view, heard, wave) = listeningPanel(add, "Listening…")
         var ready = false
         fun fallBack(why: String) {
             if (panel !== view) return
-            Log.w("OpenPhone", "Voice: $why, using the phone's voice box")
-            voiceHelp(add, ask = false)
+            Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
+            if (service != null) showListening(add, online = false) else voiceHelp(add, ask = false)
         }
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
-        recognizer = SpeechRecognizer.createSpeechRecognizer(context).apply {
+        recognizer = (if (service != null) SpeechRecognizer.createSpeechRecognizer(context, service) else SpeechRecognizer.createSpeechRecognizer(context)).apply {
             setRecognitionListener(object : RecognitionListener {
-                fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull().orEmpty()
-                override fun onPartialResults(partial: Bundle?) { words(partial).takeIf { it.isNotBlank() }?.let { heard.text = it } }
-                override fun onResults(results: Bundle?) { if (panel === view) words(results).let { if (it.isBlank()) dismiss(add) else send(it, add) } }
+                fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
+                override fun onPartialResults(partial: Bundle?) { words(partial).firstOrNull()?.let { heard.text = it } }
+                override fun onResults(results: Bundle?) {
+                    if (panel === view) words(results).let { if (it.isEmpty()) dismiss(add) else send(it.first(), add, it.drop(1)) }
+                }
                 override fun onError(error: Int) {
                     if (panel !== view) return
                     if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return fallBack("error $error")
@@ -355,11 +361,9 @@ class Overlay(private val context: Context, private val host: Host) {
                 override fun onEndOfSpeech() = Unit
                 override fun onEvent(eventType: Int, params: Bundle?) = Unit
             })
-            startListening(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                    .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
-            )
+            // The phone's own service may not know the accent, so it keeps its usual language unless one was chosen.
+            val language = if (service != null) Speech.language(context, config) else config.speechLanguage.ifEmpty { null }
+            startListening(Speech.request(language, host.appNames()))
         }
     }
 
@@ -386,7 +390,10 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun clearMark() { mark?.let { wm.removeView(it) }; mark = null }
 
-    fun showResult(text: String, stay: Boolean = false) {
+    /** The task waits for the answer, which goes through the same field and microphone. */
+    fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }
+
+    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", onClose: () -> Unit = { showBubble() }) {
         adding = false
         val result = label(text, 6).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
@@ -394,8 +401,8 @@ class Overlay(private val context: Context, private val host: Host) {
         }
         val view = box().apply {
             addView(bar(
-                field("Ask a follow-up…") { host.onOpen(); showType(false) },
-                ui.round(R.drawable.ic_close, "Close") { showBubble() },
+                field(hint) { host.onOpen(); showType(false) },
+                ui.round(R.drawable.ic_close, "Close") { onClose() },
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { host.onOpen(); showListening(false) },
             ))
             addView(result)
@@ -406,19 +413,21 @@ class Overlay(private val context: Context, private val host: Host) {
         if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L)
     }
 
-    fun ask(question: String, target: Rect?, reply: (Boolean) -> Unit) {
+    /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */
+    fun ask(question: String, target: Rect?, seconds: Int = 0, reply: (Boolean) -> Unit) {
         adding = false
         answer = reply
         fun done(yes: Boolean) { val a = answer; answer = null; a?.invoke(yes) }
         fun no() { done(false); host.onStop() }
-        val text = ui.text(question.substringBefore('\n') + "?", 17, strong = true, lines = 5)
+        val text = ui.text(question.substringBefore('\n') + if (seconds > 0) "" else "?", 17, strong = true, lines = 5)
         val why = question.substringAfter('\n', "").trim()
+        val yes = ui.button("Allow", primary = true) { done(true) }
         val view = box().apply {
-            addView(bar(label("Waiting for you", 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }, ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { no() }))
+            addView(bar(label(if (seconds > 0) "Stop it if this is wrong" else "Waiting for you", 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }, ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { no() }))
             addView(ui.column(text).apply {
                 setPadding(dp(8), dp(8), dp(10), dp(10))
                 if (why.isNotEmpty()) addView(ui.text(why, 14, Tone.TEXT2, lines = 4).apply { layoutParams = ui.lp(WRAP, WRAP, top = 4) })
-                addView(ui.row(ui.button("Don’t allow") { no() }.stretch(), ui.button("Allow", primary = true) { done(true) }.stretch(9))
+                addView(ui.row(ui.button(if (seconds > 0) "Stop" else "Don’t allow") { no() }.stretch(), yes.stretch(9))
                     .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 16) })
             })
         }
@@ -427,6 +436,13 @@ class Overlay(private val context: Context, private val host: Host) {
         show(view, card(if (low) Gravity.TOP else Gravity.BOTTOM, false))
         movable(text, anchor = false)
         target?.let { highlight(it) }
+        fun tick(left: Int) {
+            if (panel !== view || answer == null) return
+            if (left == 0) return done(true)
+            yes.text = "Go now ($left)"
+            view.postDelayed({ tick(left - 1) }, 1000)
+        }
+        if (seconds > 0) tick(seconds)
     }
 
     fun cancelApproval() { val a = answer; answer = null; a?.invoke(false) }

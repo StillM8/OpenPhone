@@ -46,28 +46,27 @@ class VoiceActivity : Activity() {
         try {
             @Suppress("DEPRECATION")
             startActivityForResult(
-                Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                    .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+                Speech.request(Speech.language(this, Config(this)), emptyList())
                     .putExtra(RecognizerIntent.EXTRA_PROMPT, "What should OpenPhone do?"), 2,
             )
         } catch (e: ActivityNotFoundException) {
             Log.w("OpenPhone", "No voice box on this phone")
-            answer(null, "No speech service found. Install or turn on the Google app, or type instead.")
+            answer(emptyList(), "No speech service found. Install or turn on the Google app, or type instead.")
         }
     }
 
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) =
-        answer(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull(), null)
+        answer(data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS).orEmpty().filter { it.isNotBlank() }, null)
 
-    private fun answer(text: String?, problem: String?) {
+    private fun answer(heard: List<String>, problem: String?) {
         answered = true
         finish()
-        AgentService.running?.onVoiceText(text, problem)
+        AgentService.running?.onVoiceText(heard, problem)
     }
 
     override fun onDestroy() {
-        if (!answered && isFinishing) AgentService.running?.onVoiceText(null, null)
+        if (!answered && isFinishing) AgentService.running?.onVoiceText(emptyList(), null)
         super.onDestroy()
     }
 

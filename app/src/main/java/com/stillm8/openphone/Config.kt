@@ -63,6 +63,25 @@ class Config(context: Context) {
         get() = prefs.getFloat("anchorY", 0.45f)
         set(v) = prefs.edit().putFloat("anchorY", v).apply()
 
+    var remembers: Boolean
+        get() = prefs.getBoolean("remembers", true)
+        set(v) = prefs.edit().putBoolean("remembers", v).apply()
+
+    /** Things the user told OpenPhone about themselves. Stored encrypted. */
+    var memories: List<String>
+        get() = runCatching { JSONArray(secret("memory")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())
+        set(v) = setSecret("memory", if (v.isEmpty()) "" else JSONArray(v).toString())
+
+    /** Google's online recognition hears far better; the small one on the phone keeps the voice on the phone. */
+    var speechOnPhone: Boolean
+        get() = prefs.getBoolean("speechOnPhone", false)
+        set(v) = prefs.edit().putBoolean("speechOnPhone", v).apply()
+
+    /** A language tag such as en-PK, or empty to follow the phone. */
+    var speechLanguage: String
+        get() = prefs.getString("speechLanguage", "")!!
+        set(v) = prefs.edit().putString("speechLanguage", v).apply()
+
     /** Latest tasks, newest first, for one-tap repeats. Stored encrypted. */
     val recentTasks: List<String>
         get() = runCatching { JSONArray(secret("recent")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())

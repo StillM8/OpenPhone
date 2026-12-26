@@ -82,11 +82,43 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     // ---- what the overlay asks for
 
-    override fun onTask(text: String) = start(text)
+    override fun onTask(text: String, others: List<String>) {
+        // While a question is open, whatever the user says next is the answer.
+        if (waiting) { overlay.showStatus("Working…"); notes.add(spoken(text, others)) } else start(text, others)
+    }
+    override fun appNames() = apps.map { it.first }
+
+    private fun spoken(text: String, others: List<String>) =
+        if (others.isEmpty()) text else "$text\n(Spoken, so it may be misheard. Also heard as: ${others.distinct().take(4).joinToString(" | ")})"
+
+    /** True while the running task has asked the user something. */
+    @Volatile private var waiting = false
+
+    /** Asks and waits. Null when the user stopped the task or never answered. */
+    private fun askUser(id: Int, question: String): String? {
+        waiting = true
+        try {
+            main.post { if (id == run) overlay.showQuestion(question) }
+            val until = System.currentTimeMillis() + ANSWER_MS
+            while (id == run && System.currentTimeMillis() < until) {
+                notes.poll()?.let { return it }
+                Thread.sleep(100)
+            }
+        } finally { waiting = false }
+        finish(id, "Stopped, because this had no answer: $question")
+        return null
+    }
+
+    /** Everything the user said for this task. Only this can allow sending, switching and remembering. */
+    @Volatile private var said = ""
+
+    /** Something was typed outside a search field and may not have been sent yet. */
+    private var draft: String? = null
+
     override fun onStop() = stop()
     override fun onOpen() = warmUp()
     override fun onPause(paused: Boolean) { this.paused = paused }
-    override fun onAdd(text: String) { notes.add(text); paused = false }
+    override fun onAdd(text: String, others: List<String>) { notes.add(spoken(text, others)); paused = false }
     override fun onVoiceHelp(ask: Boolean) {
         startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(VoiceActivity.HELP, if (ask) VoiceActivity.ASK else VoiceActivity.PHONE))
@@ -95,7 +127,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
     fun onAssist() { main.postDelayed({ warmUp(); overlay.assist() }, 150) }
     fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
-    fun onVoiceText(text: String?, problem: String?) { main.postDelayed({ overlay.voiceText(text, problem) }, 150) }
+    fun onVoiceText(heard: List<String>, problem: String?) { main.postDelayed({ overlay.voiceText(heard, problem) }, 150) }
 
     override fun onSettings() {
         overlay.showBubble()
@@ -123,7 +155,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Steps of this run that could be repeated without a model, or null once something can't be. */
     private var record: MutableList<Step>? = null
 
-    private fun start(task: String) {
+    private fun start(task: String, others: List<String> = emptyList()) {
         val id = ++run
         cancelRequest()
         paused = false
@@ -132,6 +164,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         worker.execute {
             val config = Config(this)
             current = task
+            said = task
+            draft = null
             record = null
             try {
                 config.addRecent(task)
@@ -149,7 +183,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (known != null) {
                     if (replay(id, known, config, history)) return@execute
                     if (id != run) return@execute
-                    loop(id, task, null, null, history)
+                    loop(id, task, others, null, null, history)
                 } else if (instant != null && instant.rest) {
                     val from = onMain { readScreen() }.pkg
                     val ok = perform(instant.action, null)
@@ -157,9 +191,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
                         history.add(describe(instant.action, null))
                         record = mutableListOf(Step(instant.action, "", false))
                     }
-                    loop(id, task, instant.action.takeIf { ok }, if (ok) settle(leaving = from) else null, history)
+                    loop(id, task, others, instant.action.takeIf { ok }, if (ok) settle(leaving = from) else null, history)
                 } else {
-                    loop(id, task, null, null, history)
+                    loop(id, task, others, null, null, history)
                 }
             } catch (e: Exception) {
                 finish(id, "Stopped: ${e.message ?: e.javaClass.simpleName}")
@@ -214,7 +248,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     /** Marks the end of a reply on the step queue. */
-    private class End(val error: Exception?)
+    private class End(val error: Exception?, val left: String = "")
 
     /** Asks in the background and delivers steps one by one, while the rest is still being written. */
     private fun request(id: Int, provider: Model, prompt: String, shot: String?): LinkedBlockingQueue<Any> {
@@ -222,6 +256,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Thread {
             val started = System.currentTimeMillis()
             var sent = 0
+            var left = ""
             fun put(s: Step) {
                 if (sent++ == 0) Log.i("OpenPhone", "First step after ${System.currentTimeMillis() - started} ms, screenshot: ${shot != null}")
                 queue.put(s)
@@ -230,6 +265,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 val stream = StepStream()
                 val reply = provider.ask(prompt, shot) { text -> stream.take(text).forEach(::put) }
                 if (sent == 0) Protocol.parseAll(reply).forEach(::put)
+                left = Protocol.left(reply)
             }
             val error = try {
                 try { ask() } catch (e: IOException) {
@@ -240,12 +276,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 }
                 null
             } catch (e: Exception) { e }
-            queue.put(End(error))
+            queue.put(End(error, left))
         }.start()
         return queue
     }
 
-    private fun loop(id: Int, task: String, first: Action?, opened: Screen?, history: MutableList<String>) {
+    private fun loop(id: Int, task: String, others: List<String>, first: Action?, opened: Screen?, history: MutableList<String>) {
         val config = Config(this)
         val chatGpt = ChatGpt(this)
         val provider: Model = if (chatGpt.signedIn) {
@@ -262,7 +298,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
         // Only tasks that make sense on their own may be repeated later without a model.
         val standsAlone = first != null || earlier.isEmpty()
         if (record == null && history.isEmpty()) record = mutableListOf()
-        var goal = task
+        var goal = spoken(task, others)
+        var left = ""
+        var pushed = false
+        var questions = 0
         var look = false
         var ready = opened
         repeat(MAX_TURNS) {
@@ -278,6 +317,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             while (true) {
                 val note = notes.poll() ?: break
                 goal += "\nWhile you were working, the user added: $note"
+                said += "\n$note"
                 record = null
             }
             val allowed = config.sendScreenshots && !screen.hasPassword
@@ -286,9 +326,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
             look = false
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
-            val prompt = (if (earlier.isEmpty()) "" else "Earlier tasks, only for context when the new one refers to them:\n" +
+            val known = if (config.remembers) config.memories else emptyList()
+            val prompt = (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + "\n\n") +
+                (if (earlier.isEmpty()) "" else "Earlier tasks, only for context when the new one refers to them:\n" +
                 earlier.joinToString("\n") { "- ${it.task} -> ${it.result.take(200)}" } + "\n\n") +
-                "Task: $goal\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(12).joinToString("\n") +
+                "Task: $goal\nApp: ${screen.pkg}\nPast actions:\n" + history.takeLast(25).joinToString("\n") +
+                (if (left.isEmpty()) "" else "\nYour note of what is left: $left") +
                 (if (shot != null) "\nScreen: $size. The screenshot is scaled down; x,y are real screen pixels." else "") +
                 "\nElements:\n" + screen.describe(shot != null)
             main.post { if (id == run) overlay.showStatus("Thinking…") }
@@ -305,6 +348,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     if (e is IllegalArgumentException) history.add("Invalid reply: ${e.message}")
                     else if (e != null && i == 0) throw e
                     else if (i > 0) ready = now
+                    if (e == null) left = item.left
                     break
                 }
                 val step = item as Step
@@ -312,6 +356,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 // The user changed the plan, so the rest of this one no longer counts.
                 if (notes.isNotEmpty()) break
                 if (step.action == Action.Look) { look = true; record = null; break }
+                if (step.action is Action.Ask) {
+                    record = null
+                    if (questions++ >= 2) { history.add("No more questions. Decide yourself and continue."); break }
+                    val reply = askUser(id, step.action.question) ?: return
+                    goal += "\nYou asked: ${step.action.question}\nThe user answered: $reply"
+                    said += "\n$reply"
+                    break
+                }
+                if (step.action is Action.Done && !step.action.ok && !pushed) {
+                    pushed = true
+                    record = null
+                    history.add("You wanted to give up: ${step.action.summary}. Try a different route first.")
+                    break
+                }
                 // Only a "done" that was planned in advance doesn't depend on what was on screen.
                 if (step.action is Action.Done && i > 0 && standsAlone) record?.let { config.savePlan(task, it) }
                 val next = act(id, step, now, i++ == 0, config, history)
@@ -356,6 +414,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (id != run) return Next.END
         val action = step.action
         if (action is Action.Done) { finish(id, action.summary); return Next.END }
+        if (action is Action.Remember || action is Action.Forget) { history.add(memory(action, config)); record = null; return Next.CONTINUE }
         if (Policy.blockedApp(screen.pkg) && action !is Action.OpenApp && action != Action.Home) {
             finish(id, BLOCKED)
             return Next.END
@@ -408,8 +467,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
             finish(id, "Please enter the password yourself, then start the task again.")
             return Next.END
         }
-        val asked = Policy.needsApproval(step, if (action == Action.Enter) element?.purpose else element?.label, config.askEveryTime, now.pkg, element?.kind)
-        if (asked && !approve(id, "$text\n${step.reason}", element)) {
+        // A tap by position still lands on something; judge it by that.
+        val under = element ?: (action as? Action.Tap)?.takeIf { byPosition }?.let { t ->
+            now.elements.filter { it.bounds.contains(t.x!!, t.y!!) && it.kind != "list" }.minByOrNull { it.bounds.width() * it.bounds.height() }
+        }
+        val level = Policy.level(
+            step, under?.label, config.askEveryTime, now.pkg, under?.kind, said, under?.purpose.orEmpty(),
+            now.elements.filter { it.kind == "text" }.take(3).joinToString(" ") { it.label }, draft != null,
+        )
+        val asked = level != Policy.Level.GO
+        val about = draft?.takeIf { level == Policy.Level.SOON }?.let { "“${it.take(200)}”" } ?: step.reason
+        if (asked && !approve(id, "$text\n$about", under, if (level == Policy.Level.SOON) COUNTDOWN else 0)) {
             finish(id, "Stopped. Nothing further was done.")
             return Next.END
         }
@@ -433,6 +501,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val ok = perform(action, element)
         // The kind of step only; what is on screen never goes to the log.
         Log.i("OpenPhone", "Step ${action.javaClass.simpleName} ok=$ok in ${System.currentTimeMillis() - began} ms")
+        if (ok && action is Action.Type && !Policy.isSearch(element?.purpose.orEmpty())) draft = action.text
+        if (ok && asked || action is Action.OpenApp) draft = null
         history.add(text + when {
             ok -> ""
             action is Action.OpenApp -> AppNames.similar(action.name, launchable().map { it.first }).let {
@@ -441,6 +511,22 @@ class AgentService : AccessibilityService(), Overlay.Host {
             else -> " (failed)"
         })
         return if (ok) Next.CONTINUE else Next.ASK_AGAIN
+    }
+
+    private fun memory(action: Action, config: Config): String = when {
+        !config.remembers -> "Remembering is turned off in the app"
+        action is Action.Forget -> {
+            val before = config.memories
+            config.memories = Memory.forget(before, action.fact)
+            if (config.memories.size < before.size) "Forgotten: ${action.fact}" else "Nothing like that was remembered"
+        }
+        action is Action.Remember && Memory.allowed(action.fact) &&
+            Memory.saidByUser(action.fact, said + "\n" + recentTurns().joinToString("\n") { it.task }) -> {
+            config.memories = Memory.add(config.memories, action.fact)
+            Log.i("OpenPhone", "Remembered something")
+            "Remembered: ${action.fact}"
+        }
+        else -> "Not remembered: only things the user said, and no secrets"
     }
 
     /** Waits until the screen stops changing instead of a fixed pause. [leaving] waits for another app to appear. */
@@ -475,15 +561,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
             is Action.Control, is Action.View, is Action.SystemPage, is Action.Timer, is Action.Alarm -> "Phone control"
             is Action.Point -> a.caption
             is Action.Done -> a.summary
+            is Action.Ask -> a.question
+            is Action.Remember, is Action.Forget -> "Memory"
         }
     }
 
-    private fun approve(id: Int, question: String, element: Element?): Boolean {
+    private fun approve(id: Int, question: String, element: Element?, seconds: Int): Boolean {
         val latch = CountDownLatch(1)
         var yes = false
         main.post {
             if (id != run) latch.countDown()
-            else overlay.ask(question, element?.bounds) { yes = it; latch.countDown() }
+            else overlay.ask(question, element?.bounds, seconds) { yes = it; latch.countDown() }
         }
         val answered = latch.await(2, TimeUnit.MINUTES)
         onMain { if (id == run) overlay.showStatus("Working…") }
@@ -649,7 +737,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
         /** The running service, for the app's own screens. */
         @Volatile var running: AgentService? = null
             private set
-        const val MAX_TURNS = 20
+        const val MAX_TURNS = 40
+        /** Seconds to stop something the user asked to send. */
+        const val COUNTDOWN = 4
+        const val ANSWER_MS = 3 * 60_000L
         const val FOLLOW_UP_MS = 10 * 60_000L
         const val BLOCKED = "I don't operate password or authenticator apps. Please do that part yourself."
     }

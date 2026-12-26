@@ -20,7 +20,10 @@ and can highlight where to tap. It asks before anything consequential. Android 1
 - **Follow-ups:** for ten minutes it remembers the last few tasks, so "now do the same for Lahore" works.
 
 - **Assistant:** choose OpenPhone under **Default assistant** and your assistant button or gesture opens it.
-- **Voice:** uses your phone's speech service. If that fails, OpenPhone opens the phone's own voice box instead.
+- **Voice:** uses Google's online speech recognition, in your SIM country's accent. Change both under **Voice**. If it fails, OpenPhone opens the phone's own voice box instead.
+
+- **Memory:** say "remember that…" and it is used in later tasks. See, add or erase it under **Memory**. It is saved only from
+  what you say, never from the screen, is encrypted on the phone, and goes to your AI provider with each task.
 
 ## Speed
 - Web, YouTube and map searches, timers, alarms, settings pages, torch, volume and media also run without a model.
@@ -41,12 +44,13 @@ Set how much the model reasons per step in the app, or tap **Thinking** in the c
 the next task. Low is the default. More thinking is slower and uses more of your plan.
 
 ## Safety
-- Acts on its own by default. It still asks before sending, posting, calling, paying, ordering, deleting,
-  installing or granting access, before flipping a system setting, before tapping something it can't read,
-  and before every step inside banking, payment or trading apps.
+- Acts on its own by default. It always asks before paying, ordering, deleting, installing, granting access or signing out,
+  before weakening the phone's security, and before every step inside banking, payment or trading apps.
+- Messages, posts and calls you asked for go out after a 4 second countdown you can stop. If you didn't ask for one, it asks first.
+- Settings you asked to switch are switched without a question.
 - It will not operate password manager or authenticator apps.
 - **Ask before > Every action** turns on confirmation for everything.
-- Stop cancels the task. Tasks end after 20 turns.
+- Stop cancels the task. Tasks end after 40 turns.
 - Password fields are never read or typed into, and no screenshot is sent while one is on screen.
 - Screenshots and on-screen text go to your provider and may include private content.
 - The API key and ChatGPT tokens are encrypted with the Android Keystore.

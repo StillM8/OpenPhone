@@ -4,11 +4,36 @@ import java.net.URI
 
 /** Decides what needs the user's approval. The model can raise risk but never lower it. */
 object Policy {
-    private val RISKY = Regex(
-        "\\b(send|post|publish|share|pay|buy|purchase|order|checkout|transfer|delete|remove|erase|reset|" +
-            "uninstall|install|allow|grant|accept|agree|confirm|submit|call|dial|sign ?out|log ?out|block|unfriend)\\b",
-        RegexOption.IGNORE_CASE,
+    /** GO runs at once, SOON runs after a short countdown the user can stop, ASK waits for a yes. */
+    enum class Level { GO, SOON, ASK }
+
+    private val I = RegexOption.IGNORE_CASE
+
+    /** Costs money, can't be undone, or opens the phone to others: always a question, whoever asked for it. */
+    private val COSTLY = Regex(
+        "\\b(pay|buy|purchase|order|checkout|check out|transfer|withdraw|donate|subscribe|delete|remove|erase|reset|clear (all|data|chat)|" +
+            "uninstall|install|allow|grant|sign ?out|log ?out|block|unfriend|confirm|agree|accept|submit)\\b", I,
     )
+
+    /** Reaches other people. */
+    private val SENDS = Regex("\\b(send|post|publish|share|reply|comment|call|dial|tweet)\\b", I)
+
+    private val HARMLESS = Regex("\\b(cookies?|don.?t allow|deny|not now|order (history|details)|call (history|log))\\b", I)
+
+    /** The user's own words asking for something to go out, in English and in Urdu as people type it. */
+    private val WANTS_SEND = Regex(
+        "\\b(send|publish|share|reply|dial|tweet|forward|invite|" +
+            // The same word can be a thing instead of a request: "my last message", "open WhatsApp".
+            "(?<!\\b(my|the|an?|this|that|last|latest|new|unread|missed|his|her|their|from|open|in|on|any|every|all|to) )" +
+            "(post|comment|call|ring|message|msg|text|whatsapp|e-?mail|mail) (?!from\\b|history\\b|log\\b|size\\b|app\\b|and\\b|settings\\b|business\\b)\\S+|" +
+            "(tell|ask|let|remind) (?!me\\b)\\w+|bhej\\w*|call kar\\w*|bata ?do)\\b|بھیج|کال|میسج|پیغام", I,
+    )
+    private val WANTS_CHANGE = Regex(
+        "\\b(turn|switch|enable|disable|toggle|activate|deactivate|change|set|on kar\\w*|off kar\\w*|band kar\\w*|chalu)\\b|آن کر|بند کر", I,
+    )
+
+    /** Switches that weaken the phone, even when the user asked for them. */
+    private val SENSITIVE = Regex("accessib|permission|unknown|debug|developer|\\bpass(word|code)|screen lock|admin|protect|factory|find my|backup|security|usb", I)
 
     /** Where phone settings live, including Xiaomi's separate security and battery apps. */
     private val SYSTEM_APPS = Regex("settings|^com\\.(android|miui|xiaomi)\\.")
@@ -27,22 +52,49 @@ object Policy {
     fun blockedApp(pkg: String) = SECRET_APPS.containsMatchIn(pkg.lowercase())
     fun moneyApp(pkg: String) = MONEY_APPS.containsMatchIn(pkg.lowercase())
 
-    fun needsApproval(step: Step, label: String?, askEveryTime: Boolean, pkg: String = "", kind: String? = null): Boolean {
-        val a = step.action
-        if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look) return false
-        if (askEveryTime || step.risky) return true
-        // Opening, going back and going home change nothing by themselves.
-        if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return false
-        if (moneyApp(pkg)) return true
-        // Enter can send a message, so only searching goes through without asking.
-        if (a == Action.Enter) return label == null || !SEARCH.containsMatchIn(label)
-        if (a !is Action.Tap) return false
-        // Flipping a system setting is a change the user should see first.
-        if (SYSTEM_APPS.containsMatchIn(pkg) && kind?.startsWith("switch") == true) return true
-        if (kind == "input") return false
-        // A tap with no readable label (coordinates, icon-only) cannot be judged, so ask.
-        return label.isNullOrBlank() || RISKY.containsMatchIn(label)
+    /** A chat row or an article can mention paying without being a button for it, so only short or verb-first text counts. */
+    private fun says(r: Regex, label: String): Boolean {
+        if (HARMLESS.containsMatchIn(label)) return false
+        val words = label.trim().split(Regex("\\s+"))
+        return r.containsMatchIn((if (words.size <= 5) words else words.take(2)).joinToString(" "))
     }
+
+    /**
+     * [said] is what the user asked for in their own words; nothing on screen and nothing the model writes can stand in for it.
+     * [hint] is the control's ID and hint, [title] the top of the screen, [drafted] true once something was typed outside a search.
+     */
+    fun level(
+        step: Step, label: String?, askEveryTime: Boolean, pkg: String = "", kind: String? = null,
+        said: String = "", hint: String = "", title: String = "", drafted: Boolean = false,
+    ): Level {
+        val a = step.action
+        if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look || a is Action.Ask ||
+            a is Action.Remember || a is Action.Forget) return Level.GO
+        if (askEveryTime) return Level.ASK
+        // Opening, going back and going home change nothing by themselves.
+        if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return if (step.risky) Level.ASK else Level.GO
+        if (moneyApp(pkg)) return Level.ASK
+        val send = if (WANTS_SEND.containsMatchIn(said)) Level.SOON else Level.ASK
+        val name = label.orEmpty()
+        if (step.risky) return if (says(COSTLY, name) || says(COSTLY, hint) || COSTLY.containsMatchIn(step.reason)) Level.ASK
+            else if (says(SENDS, name) || says(SENDS, hint) || SENDS.containsMatchIn(step.reason)) send
+            else if (kind?.startsWith("switch") == true) change(said, name, title) else Level.ASK
+        // Enter can send a message, so only searching goes through at once.
+        if (a == Action.Enter) return if (SEARCH.containsMatchIn(hint)) Level.GO else send
+        if (a !is Action.Tap) return Level.GO
+        if (kind == "input") return Level.GO
+        if (says(COSTLY, name) || says(COSTLY, hint)) return Level.ASK
+        if (says(SENDS, name) || says(SENDS, hint)) return send
+        if (SYSTEM_APPS.containsMatchIn(pkg) && kind?.startsWith("switch") == true) return change(said, name, title)
+        // An icon without a name is usually harmless, but next to something just written it may be the send button.
+        if (name.isBlank() && drafted) return send
+        return Level.GO
+    }
+
+    private fun change(said: String, label: String, title: String) =
+        if (WANTS_CHANGE.containsMatchIn(said) && !SENSITIVE.containsMatchIn("$label $title")) Level.GO else Level.ASK
+
+    fun isSearch(hint: String) = SEARCH.containsMatchIn(hint)
 
     /**
      * Is this still the element the user approved? Counters and clocks may tick while the question is
@@ -50,7 +102,7 @@ object Policy {
      */
     fun sameLabel(before: String, now: String, risky: Boolean): Boolean {
         if (before == now) return true
-        if (risky || RISKY.containsMatchIn(before) || RISKY.containsMatchIn(now)) return false
+        if (risky || listOf(before, now).any { COSTLY.containsMatchIn(it) || SENDS.containsMatchIn(it) }) return false
         val digits = Regex("[0-9]+")
         return before.replace(digits, "#") == now.replace(digits, "#")
     }

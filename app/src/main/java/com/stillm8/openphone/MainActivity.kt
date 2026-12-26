@@ -24,7 +24,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -69,7 +69,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MORE -> Page.HOME
+        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.MORE -> Page.HOME
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
     }
@@ -139,6 +139,8 @@ class MainActivity : Activity() {
             Page.THINKING -> thinking()
             Page.ASK -> askBefore()
             Page.PERMISSIONS -> permissions()
+            Page.MEMORY -> memory()
+            Page.VOICE -> voice()
             Page.KEY -> key()
             Page.MORE -> more()
         }
@@ -366,7 +368,10 @@ class MainActivity : Activity() {
         addView(ui.column(
             item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
             item("Thinking", Thinking.name(config.effort), end = chevron()) { open(Page.THINKING) }, line(),
-            item("Ask before", if (config.askEveryTime) "Every action" else "Sending, buying, deleting and changing settings", end = chevron()) { open(Page.ASK) }, line(),
+            item("Ask before", if (config.askEveryTime) "Every action" else "Paying, deleting, installing and giving access", end = chevron()) { open(Page.ASK) }, line(),
+            item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
+                end = chevron()) { open(Page.MEMORY) }, line(),
+            item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Open OpenPhone with your phone’s assistant button or gesture",
                 end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
@@ -442,10 +447,54 @@ class MainActivity : Activity() {
     }
 
     private fun askBefore() = sheet("Ask before",
-        choice("Only when it matters", "Sending, posting, calling, paying, deleting, installing, and changing phone settings", !config.askEveryTime, "Suggested") { config.askEveryTime = false; render() },
+        choice("Only when it matters", "Always asks before paying, ordering, deleting, installing and giving access. What you told it to send goes out after a 4 second countdown", !config.askEveryTime, "Suggested") { config.askEveryTime = false; render() },
         choice("Every action", "Slower. You approve each step", config.askEveryTime) { config.askEveryTime = true; render() },
         hint("In banking and payment apps it always asks. It never opens password apps or fills in passwords. You can press Stop at any time."),
     )
+
+    private fun memory() = sheet("Memory").apply {
+        val box = getChildAt(0) as LinearLayout
+        box.addView(switchRow("Remember things about me", "From what you say, never from your screen", config.remembers) { config.remembers = it })
+        val (view, field) = input("Add something yourself", "")
+        field.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+        field.hint = "My brother’s name is…"
+        box.addView(view)
+        val warn = hint("Passwords, codes and card numbers can’t be saved here.").apply { setTextColor(Tone.WARN); visibility = View.GONE }
+        box.addView(warn)
+        box.addView(ui.row(gap(), ui.button("Save", primary = true) {
+            val fact = field.text.toString().trim()
+            when {
+                fact.isEmpty() -> Unit
+                !Memory.allowed(fact) -> warn.visibility = View.VISIBLE
+                else -> { config.memories = Memory.add(config.memories, fact); render() }
+            }
+        }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10, bottom = 4) })
+        val list = config.memories
+        if (list.isNotEmpty()) {
+            box.addView(section("What it knows"))
+            list.reversed().forEach { fact ->
+                box.addView(ui.row(
+                    ui.text(fact, 15).apply { layoutParams = ui.lp(0, WRAP, 1f); setPadding(0, ui.dp(12), 0, ui.dp(12)) },
+                    ui.round(R.drawable.ic_close, "Forget $fact", Style.Kind.BARE, 44) { config.memories = config.memories - fact; render() },
+                ))
+                box.addView(line())
+            }
+            box.addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
+        }
+        box.addView(hint("Kept encrypted on this phone and sent to your AI with each task."))
+    }
+
+    private fun voice() = sheet("Voice").apply {
+        val box = getChildAt(0) as LinearLayout
+        box.addView(section("Who listens"))
+        box.addView(choice("Google online", "Understands best. Your voice goes to Google", !config.speechOnPhone, "Suggested") { config.speechOnPhone = false; render() })
+        box.addView(choice("Your phone’s own service", "Usually stays on the phone. Makes more mistakes", config.speechOnPhone) { config.speechOnPhone = true; render() })
+        box.addView(section("Language and accent"))
+        Speech.LANGUAGES.forEach { (tag, name) ->
+            box.addView(choice(name, if (tag.isEmpty()) "Now ${java.util.Locale.forLanguageTag(Speech.language(context, Config(context))).displayName}".takeIf { config.speechLanguage.isEmpty() }.orEmpty() else "",
+                config.speechLanguage == tag) { config.speechLanguage = tag; render() })
+        }
+    }
 
     private fun permissions() = sheet("Access", *accessRows())
 
