@@ -346,4 +346,30 @@ class CoreTest {
         assertEquals(Breath.State.TALKING, run(0.1f, 0.1f, 0.1f, 0.1f).last())
         assertEquals(Breath.State.DONE, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(9) { 0.001f }).last())
     }
+
+    @Test fun aStuckConnectionIsOvertaken() {
+        val dropped = java.util.concurrent.LinkedBlockingQueue<String>()
+        val started = System.currentTimeMillis()
+        val won = Race.run(listOf({ Thread.sleep(700); "stuck" }, { "fresh" }, { error("not needed") }), 100, { dropped.put(it) })
+        assertEquals("fresh", won.value); assertEquals(1, won.at)
+        assertTrue(System.currentTimeMillis() - started < 600)
+        assertEquals("stuck", dropped.poll(3, java.util.concurrent.TimeUnit.SECONDS))
+    }
+
+    @Test fun aQuickAnswerIsAskedForOnce() {
+        val asked = java.util.concurrent.atomic.AtomicInteger()
+        assertEquals("a", Race.run(listOf({ asked.incrementAndGet(); "a" }, { asked.incrementAndGet(); "b" }), 300, {}).value)
+        assertEquals(1, asked.get())
+    }
+
+    @Test fun aSlowFirstCanStillWin() {
+        assertEquals("slow", Race.run(listOf({ Thread.sleep(200); "slow" }, { Thread.sleep(2000); "b" }), 100, {}).value)
+    }
+
+    @Test fun failuresMoveOnAtOnceAndTheLastIsReported() {
+        val started = System.currentTimeMillis()
+        assertEquals("ok", Race.run<String>(listOf({ error("dead") }, { "ok" }), 5000, {}).value)
+        assertTrue(System.currentTimeMillis() - started < 2000)
+        assertEquals("two", runCatching { Race.run(listOf<() -> String>({ error("one") }, { Thread.sleep(50); error("two") }), 5000, {}) }.exceptionOrNull()!!.message)
+    }
 }

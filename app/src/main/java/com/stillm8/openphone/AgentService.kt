@@ -433,6 +433,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             check(config.model.isNotEmpty()) { "Sign in with ChatGPT, or add an API provider in OpenPhone" }
             Provider(config.baseUrl, config.model, config.apiKey, config.effort.takeIf { config.effortChosen })
         }
+        provider.onSlow = { main.post { if (id == run) overlay.showStatus("Slow internet, trying again…") } }
         model = provider
         val earlier = recentTurns()
         // Only tasks that make sense on their own may be repeated later without a model.

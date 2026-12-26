@@ -7,6 +7,7 @@ import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.IOException
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -17,6 +18,9 @@ class Refused(val code: Int, val body: String) : IllegalStateException("AI provi
 abstract class Model {
     private val active: MutableSet<Call> = ConcurrentHashMap.newKeySet()
     @Volatile private var cancelled = false
+
+    /** Called when an answer is late and the question goes out again. */
+    @Volatile var onSlow: () -> Unit = {}
 
     /** [onText] gets everything written so far, each time more arrives. */
     abstract fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit = {}): String
@@ -37,19 +41,31 @@ abstract class Model {
             // Compressed event streams can be held back until a block fills up.
             .header("Accept-Encoding", "identity")
         if (token.isNotBlank()) request.header("Authorization", "Bearer $token")
-        val call = Net.http.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build().newCall(request.build())
-        active.add(call)
+        // A streamed answer starts within a second or two, so a longer silence is the connection and not the AI thinking.
+        val main = Net.http
+        val clients = if (accept == "text/event-stream") listOf(main, Net.fresh(old = true), Net.fresh(old = false)) else listOf(main)
+        val calls = clients.map { it.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build().newCall(request.build()) }
+        active.addAll(calls)
         try {
             check(!cancelled) { "Cancelled" }
             val start = System.currentTimeMillis()
+            val won = Race.run(calls.map { call -> { call.execute() } }, SLOW_MS, { it.close() }) {
+                if (cancelled) throw IOException("Cancelled")
+                Log.w("OpenPhone", "No answer after ${System.currentTimeMillis() - start} ms, asking over connection ${it + 1}")
+                onSlow()
+            }
+            calls.forEachIndexed { i, call -> if (i != won.at) call.cancel() }
+            if (won.at > 0) Net.keep(clients[won.at])
             // Closing the answer keeps the connection, so the next step skips the handshake.
-            return call.execute().use { answer ->
-                Log.i("OpenPhone", "HTTP ${answer.code}: sent ${bytes.size / 1024} KB, answered after ${System.currentTimeMillis() - start} ms")
+            return won.value.use { answer ->
+                Log.i("OpenPhone", "HTTP ${answer.code}: sent ${bytes.size / 1024} KB, answered after ${System.currentTimeMillis() - start} ms, connection ${won.at + 1}")
                 if (!answer.isSuccessful) throw Refused(answer.code, answer.body.string().take(2000))
                 read(answer.body.byteStream())
             }
-        } finally { active.remove(call) }
+        } finally { active.removeAll(calls.toSet()) }
     }
+
+    private companion object { const val SLOW_MS = 4000L }
 }
 
 /** The user's ChatGPT plan, through the public Responses API. */
