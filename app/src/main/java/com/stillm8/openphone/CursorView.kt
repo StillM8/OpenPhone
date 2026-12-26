@@ -27,6 +27,7 @@ import kotlin.math.sin
 class CursorView(context: Context) : View(context) {
     private val d = resources.displayMetrics.density
     private val ease = PathInterpolator(0.3f, 0f, 0.1f, 1f)
+    private val flick = PathInterpolator(0.16f, 0.55f, 0.12f, 1f)
     private val at = IntArray(2)
 
     /** The tip, in screen pixels. */
@@ -90,12 +91,15 @@ class CursorView(context: Context) : View(context) {
         val bend = minOf(far * 0.12f, 46 * d) * if (x >= fromX) -1 else 1
         val sideX = -(y - fromY) / far * bend; val sideY = (x - fromX) / far * bend
         val tilt = ((x - fromX) / (170 * d)).coerceIn(-1f, 1f) * 13
+        // It may set off while a flick is still running out.
+        val held = press; val leant = lean
         move = run(glideTime(x, y), ease, { t ->
             val arc = sin(t * PI).toFloat()
             tipX = fromX + (x - fromX) * t + sideX * arc
             tipY = fromY + (y - fromY) * t + sideY * arc
-            lean = tilt * arc
-        }, { tipX = x; tipY = y; lean = 0f })
+            lean = tilt * arc + leant * (1 - t)
+            press = held * (1 - t)
+        }, { tipX = x; tipY = y; lean = 0f; press = 0f })
     }
 
     fun click() {
@@ -106,15 +110,27 @@ class CursorView(context: Context) : View(context) {
         }, { press = 0f; ripple = -1f })
     }
 
-    /** Presses down and drags to [x],[y] at the same pace as the real gesture. */
+    /**
+     * Flicks to [x],[y] like a thumb: a bow that sets off fast and slows into the end, as the page itself does. [ms] is how long
+     * the finger is down. The cursor runs on for as long again, while the page is still rolling out. The way back in [glide] bows
+     * to the other side, so scrolling on and on is one round movement.
+     */
     fun drag(x: Float, y: Float, ms: Long) {
         move?.cancel(); tap?.cancel()
         val fromX = tipX; val fromY = tipY
+        val far = maxOf(1f, hypot(x - fromX, y - fromY))
+        val bow = -minOf(far * 0.14f, 40 * d)
+        val sideX = -(y - fromY) / far * bow; val sideY = (x - fromX) / far * bow
+        val tilt = (if (sideX < 0) -1 else 1) * 8f
         ripple = -1f; lean = 0f
-        move = run(ms, null, { t ->
-            press = minOf(1f, t * 6)
-            tipX = fromX + (x - fromX) * t; tipY = fromY + (y - fromY) * t
-        }, { tap = run(160, null, { press = 1 - it }, { press = 0f }) })
+        move = run(ms * 2, flick, { t ->
+            val arc = sin(t * PI).toFloat()
+            tipX = fromX + (x - fromX) * t + sideX * arc
+            tipY = fromY + (y - fromY) * t + sideY * arc
+            lean = tilt * arc
+            // Down at once, and let go of over the last stretch.
+            press = minOf(1f, t * 8, (1 - t) * 4)
+        }, { tipX = x; tipY = y; lean = 0f; press = 0f })
     }
 
     /** Draws in, swells and bursts. Calls [done] when nothing is left to see. */
