@@ -330,7 +330,7 @@ class Glyph(context: Context, private val kind: Kind, private val count: Int = 0
                 path.cubicTo(cx + s * 0.85f, cy + s * 0.25f, cx + s * 0.4f, cy + s * 0.75f, cx, cy + s); path.cubicTo(cx - s * 0.4f, cy + s * 0.75f, cx - s * 0.85f, cy + s * 0.25f, cx - s * 0.8f, cy - s * 0.62f)
                 path.cubicTo(cx - s * 0.7f, cy - s * 0.65f, cx - s * 0.4f, cy - s * 0.7f, cx, cy - s); path.close()
                 paint.style = Paint.Style.FILL; paint.color = Color.BLACK; paint.shader = LinearGradient(0f, cy - s, 0f, cy + s, Color.argb(120, 102, 215, 255), Color.argb(if (count > 0) 200 else 30, 56, 68, 223), Shader.TileMode.CLAMP); c.drawPath(path, paint); paint.shader = null
-                paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * d; c.drawPath(path, paint)
+                paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * d; paint.color = tint; c.drawPath(path, paint)
                 val beat = (0.8 + 0.2 * sin(t * 1.6)).toFloat()
                 paint.style = Paint.Style.FILL; paint.color = Color.WHITE; c.drawCircle(cx, cy - s * 0.05f, s * 0.2f * beat, paint)
             }
