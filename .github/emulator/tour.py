@@ -28,8 +28,14 @@ sh(f"input keyevent 82; wm dismiss-keyguard; dumpsys deviceidle whitelist +{PKG}
 adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
 sh(f"run-as {PKG} mkdir -p shared_prefs; cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
 sh("cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.hole; settings put global animator_duration_scale 1")
-sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
-time.sleep(8)
+# Android may take this back while it is still busy with the new app.
+for _ in range(6):
+    sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
+    time.sleep(8)
+    if PKG in sh("dumpsys accessibility | grep -i 'Bound services'"):
+        break
+else:
+    sys.exit("See and tap did not stay on")
 adb("logcat", "-c")
 for page in ("home", "motion", "voice", "ask", "ways", "notch", "past", "ai", "more", "permissions"):
     sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
