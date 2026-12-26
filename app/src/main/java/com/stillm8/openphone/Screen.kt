@@ -3,7 +3,10 @@ package com.stillm8.openphone
 import android.graphics.Rect
 import android.view.accessibility.AccessibilityNodeInfo
 
-data class Element(val node: AccessibilityNodeInfo, val label: String, val bounds: Rect, val kind: String)
+data class Element(val node: AccessibilityNodeInfo, val label: String, val bounds: Rect, val kind: String) {
+    /** What a field is for, from its hint and ID. Never from its contents, which could say anything. */
+    val purpose: String get() = Policy.words((node.hintText?.toString().orEmpty()) + " " + node.viewIdResourceName.orEmpty().substringAfterLast('/'))
+}
 
 data class Screen(val pkg: String, val elements: List<Element>, val hasPassword: Boolean) {
     /** Too little readable text to work from, such as a game, a map or a drawn page. */
@@ -20,7 +23,8 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
         val l = label.trim()
         fun pick(test: (String) -> Boolean): List<Element> {
             val hits = elements.filter { test(it.label) }
-            return hits.filter { it.kind != "text" }.ifEmpty { hits }
+            // A page title often repeats the name of the switch under it.
+            return hits.filter { it.kind.startsWith("switch") }.ifEmpty { hits.filter { it.kind != "text" } }.ifEmpty { hits }
         }
         pick { it.equals(l, true) }.firstOrNull()?.let { return it }
         return pick { it.startsWith(l, true) }.singleOrNull() ?: pick { it.contains(l, true) }.singleOrNull()
@@ -42,6 +46,14 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
                 return (0 until n.childCount).mapNotNull { n.getChild(it) }
                     .joinToString(" ") { textUnder(it, depth + 1) }.trim()
             }
+            /** Many settings rows are a plain clickable row with the real switch inside; the row must count as the switch. */
+            fun toggle(n: AccessibilityNodeInfo, depth: Int): AccessibilityNodeInfo? {
+                if (n.isCheckable) return n
+                if (depth > 3) return null
+                return (0 until n.childCount).firstNotNullOfOrNull { i ->
+                    n.getChild(i)?.takeIf { depth == 0 || !it.isClickable || it.isCheckable }?.let { toggle(it, depth + 1) }
+                }
+            }
             fun walk(n: AccessibilityNodeInfo, depth: Int) {
                 if (depth > 40 || out.size >= 150) return
                 if (n.isPassword) password = true
@@ -54,9 +66,10 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
                         else -> (n.text ?: n.contentDescription)?.toString().orEmpty()
                     }.replace('\n', ' ').take(120)
                     if (interactive || label.isNotBlank()) {
+                        val switch = if (n.isClickable || n.isCheckable) toggle(n, 0) else null
                         val kind = when {
                             n.isEditable -> "input"
-                            n.isCheckable -> if (n.isChecked) "switch(on)" else "switch(off)"
+                            switch != null -> if (switch.isChecked) "switch(on)" else "switch(off)"
                             n.isClickable -> "button"
                             n.isScrollable -> "list"
                             else -> "text"

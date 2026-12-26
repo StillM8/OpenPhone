@@ -33,7 +33,8 @@ Actions:
  point {id,caption}: only when the user asks to be shown how; ends the turn
  done {summary}: finished, impossible, or you need something from the user
 Plan ahead: put up to 5 steps in one reply when you can predict them. ids are only valid in the first step;
-later steps must use {label} with the text you expect on the next screen, for example
+later steps must use {label} with the text you expect on the next screen. Tapping by {label} scrolls down by itself
+to find the text, so never swipe to look for something you can name. For example
 {"steps":[{"action":"open_app","name":"Settings"},{"action":"tap","label":"Battery"},{"action":"done","summary":"Battery page is open"}]}
 End the plan with done whenever its last step should complete the task, so no extra turn is needed.
 If a step doesn't fit the real screen, the rest are dropped and you are asked again.

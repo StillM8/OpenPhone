@@ -78,9 +78,10 @@ class AgentService : AccessibilityService() {
                 val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } }
                 if (instant != null) {
                     Log.i("OpenPhone", "Handled on the phone, more to do: ${instant.rest}")
+                    val from = onMain { readScreen() }.pkg
                     val ok = perform(instant.action, null)
                     if (ok && !instant.rest) { main.post { if (id == run) overlay.showBubble() }; return@execute }
-                    if (ok) settle(leaving = null)
+                    if (ok) settle(leaving = from)
                     loop(id, task, instant.action.takeIf { ok })
                 } else {
                     loop(id, task, null)
@@ -166,12 +167,24 @@ class AgentService : AccessibilityService() {
                 when (act(id, step, now, i == 0, config, history)) {
                     Next.END -> return
                     Next.ASK_AGAIN -> break
-                    Next.CONTINUE -> now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                    Next.CONTINUE -> {
+                        val before = lastOutline
+                        now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                        // Never carry on to "done" after a tap that did nothing.
+                        if (step.action is Action.Tap && now.outline() == before) {
+                            Log.i("OpenPhone", "Tap changed nothing, asking again")
+                            history.add("That tap changed nothing visible. Check before saying it is done.")
+                            break
+                        }
+                    }
                 }
             }
         }
         finish(id, "Stopped after $MAX_TURNS turns.")
     }
+
+    /** The screen just before the last step, to tell whether the step had any effect. */
+    private var lastOutline = ""
 
     private enum class Next { CONTINUE, ASK_AGAIN, END }
 
@@ -197,9 +210,10 @@ class AgentService : AccessibilityService() {
             else -> null
         }
         var element = locate(now)
+        val byLabel = action is Action.Tap && action.label != null
         if (needsElement && element == null && !seen) {
             // A planned step can arrive before its screen has finished loading.
-            val deadline = System.currentTimeMillis() + 2000
+            val deadline = System.currentTimeMillis() + if (byLabel) 600 else 2000
             while (element == null && System.currentTimeMillis() < deadline && id == run) {
                 Thread.sleep(150)
                 now = onMain { readScreen() }
@@ -207,8 +221,21 @@ class AgentService : AccessibilityService() {
             }
             if (Policy.blockedApp(now.pkg)) { finish(id, BLOCKED); return Next.END }
         }
+        if (byLabel && element == null) {
+            // Looking further down a list needs no model.
+            var scrolls = 0
+            while (element == null && scrolls++ < 8 && id == run) {
+                val list = now.elements.filter { it.node.isScrollable }.maxByOrNull { it.bounds.width() * it.bounds.height() } ?: break
+                if (!onMain { list.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }) break
+                val pkg = now.pkg
+                now = settle()
+                if (now.pkg != pkg) break
+                element = locate(now)
+            }
+        }
         val text = describe(action, element)
         if (needsElement && element == null) {
+            Log.i("OpenPhone", "Step ${action.javaClass.simpleName} not found on screen")
             history.add("Not on screen: $text")
             return Next.ASK_AGAIN
         }
@@ -220,7 +247,7 @@ class AgentService : AccessibilityService() {
             finish(id, "Please enter the password yourself, then start the task again.")
             return Next.END
         }
-        val asked = Policy.needsApproval(step, element?.label, config.askEveryTime, now.pkg, element?.kind)
+        val asked = Policy.needsApproval(step, if (action == Action.Enter) element?.purpose else element?.label, config.askEveryTime, now.pkg, element?.kind)
         if (asked && !approve(id, "$text\n${step.reason}", element)) {
             finish(id, "Stopped. Nothing further was done.")
             return Next.END
@@ -239,7 +266,11 @@ class AgentService : AccessibilityService() {
         }
         if (id != run) return Next.END
         main.post { if (id == run) overlay.showStatus(text) }
+        lastOutline = now.outline()
+        val began = System.currentTimeMillis()
         val ok = perform(action, element)
+        // The kind of step only; what is on screen never goes to the log.
+        Log.i("OpenPhone", "Step ${action.javaClass.simpleName} ok=$ok in ${System.currentTimeMillis() - began} ms")
         history.add(text + if (ok) "" else " (failed)")
         return if (ok) Next.CONTINUE else Next.ASK_AGAIN
     }

@@ -10,6 +10,12 @@ object Policy {
         RegexOption.IGNORE_CASE,
     )
 
+    /** Where phone settings live, including Xiaomi's separate security and battery apps. */
+    private val SYSTEM_APPS = Regex("settings|^com\\.(android|miui|xiaomi)\\.")
+
+    /** Splits names like url_bar and searchInput into words. */
+    fun words(name: String) = name.replace('_', ' ').replace(Regex("([a-z])([A-Z])"), "$1 $2")
+
     private val SEARCH = Regex("\\b(search|find|url|web address)\\b", RegexOption.IGNORE_CASE)
 
     /** Password managers and authenticator apps are never operated or sent to the model. */
@@ -32,7 +38,7 @@ object Policy {
         if (a == Action.Enter) return label == null || !SEARCH.containsMatchIn(label)
         if (a !is Action.Tap) return false
         // Flipping a system setting is a change the user should see first.
-        if ("settings" in pkg && kind?.startsWith("switch") == true) return true
+        if (SYSTEM_APPS.containsMatchIn(pkg) && kind?.startsWith("switch") == true) return true
         if (kind == "input") return false
         // A tap with no readable label (coordinates, icon-only) cannot be judged, so ask.
         return label.isNullOrBlank() || RISKY.containsMatchIn(label)

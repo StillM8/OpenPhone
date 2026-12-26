@@ -94,6 +94,7 @@ class CoreTest {
         val tap = Step(Action.Tap(1, null, null, false), "", false)
         assertFalse(Policy.needsApproval(tap, "Battery", false, "com.android.settings", "button"))
         assertTrue(Policy.needsApproval(tap, "Wi-Fi", false, "com.android.settings", "switch(on)"))
+        assertTrue(Policy.needsApproval(tap, "Battery saver", false, "com.miui.securitycenter", "switch(off)"))
         assertTrue(Policy.needsApproval(tap, "History", false, "com.binance.dev", "button"))
         assertFalse(Policy.needsApproval(tap, "Play", false, "com.android.vending", "button"))
         assertTrue(Policy.blockedApp("com.x8bit.bitwarden"))
@@ -132,6 +133,8 @@ class CoreTest {
     @Test fun enterOnlySkipsApprovalForSearch() {
         val enter = Step(Action.Enter, "", false)
         assertFalse(Policy.needsApproval(enter, "Search settings", false))
+        assertFalse(Policy.needsApproval(enter, Policy.words("url_bar"), false))
+        assertFalse(Policy.needsApproval(enter, Policy.words("searchInput"), false))
         assertTrue(Policy.needsApproval(enter, "Message", false))
         assertTrue(Policy.needsApproval(enter, null, false))
     }
