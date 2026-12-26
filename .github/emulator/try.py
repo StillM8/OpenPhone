@@ -188,6 +188,18 @@ time.sleep(3)
 expect("it still shows after turning the phone", ours() == 1)
 sh("settings put system user_rotation 0")
 
+# Android 17 can shut out every app that isn't made for people with a disability. It is off unless the user turns it on.
+if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 36:
+    print("advanced protection:", sh("cmd advanced_protection set-protection-enabled true 2>&1").strip()[:200], "|",
+          sh("cmd advanced_protection is-protection-enabled 2>&1").strip()[:100], flush=True)
+    time.sleep(6)
+    print("with advanced protection, windows shown:", ours(), "| allowed services:",
+          sh("settings get secure enabled_accessibility_services").strip(), flush=True)
+    sh(f"am start -n {PKG}/.MainActivity")
+    time.sleep(3)
+    shot("8-advanced-protection")
+    sh("cmd advanced_protection set-protection-enabled false")
+
 log = adb("logcat", "-d")
 open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)
