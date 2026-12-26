@@ -76,6 +76,8 @@ APPS
 "Apps on this phone" is the complete list of apps that can be opened. Whether an app is installed is answered by that list
 alone: never look through the home screen, the app drawer or the settings for it. If an app the task needs is not in it, use
 another one that does the same, or its website, and say so in the summary.
+Plain words such as "phone", "messages" or "browser" open the user's default app for that. Use the default app for calls,
+messages, links and the like, unless the user names another one.
 
 FOLLOW-UPS
 The user often goes on from the last task: "now send it to Ali", "the second one", "carry on", "no, the other one". Then

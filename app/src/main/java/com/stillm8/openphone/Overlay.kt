@@ -170,11 +170,6 @@ class Overlay(private val context: Context, private val host: Host) {
         cornerRadii = floatArrayOf(t, t, t, t, r, r, r, r)
     }
 
-    /** What rests at the camera, kept there while a panel is open below it. It lets touches through. */
-    private var neck: View? = null
-
-    private fun dropNeck() { neck?.let { drop(it) }; neck = null }
-
     /** Shows a panel at the bottom, where the bubble was, or growing out of the notch with its content below the camera. */
     private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
         hung = view
@@ -184,18 +179,15 @@ class Overlay(private val context: Context, private val host: Host) {
             if (!config.low) slide(view, dp(if (side()?.right ?: config.anchorRight) 28 else -28).toFloat(), 0f)
             return
         }
-        val before = neck; neck = null
+        // From rest, what is at the camera turns into the panel. It stays until the drawing that takes its place is there.
+        val fresh = idle || panel == null
+        val rested = panel
         val p = hang(view, n, width)
-        // From rest, the very piece at the camera widens. It stays until the drawing that takes its place is there.
-        val rested = panel.takeIf { idle && config.notchStyle != NotchStyle.HIDDEN }
-        if (rested != null) panel = null
+        if (fresh) panel = null
         show(view, p)
-        neck = before
-        if (panel !== view) { rested?.let { drop(it) }; return dropNeck() }
+        if (panel !== view) { if (fresh) rested?.let { drop(it) }; return }
         atNotch = true
-        if (rested != null) return widen(view, rested, n)
-        joint(n)
-        unroll(view, p.y == n.top && n.top == 0, p.y > n.top && before == null)
+        if (fresh) mold(view, rested, n) else if (shape == null) unroll(view, p.y == n.top && n.top == 0, false)
     }
 
     /** Where a panel goes that isn't at the notch. */
@@ -235,25 +227,13 @@ class Overlay(private val context: Context, private val host: Host) {
         return anchored().apply { this.width = width; if (below > 0) y = below }
     }
 
-    /** Keeps what rests at the camera there above a panel that opens below the clock. */
-    private fun joint(n: Notch.Shape) {
-        val r = rest(n)
-        if (belowBar(n) == 0 || config.notchStyle == NotchStyle.HIDDEN) dropNeck()
-        else if (neck == null) neck = View(context).apply { background = look(r) }.also {
-            put(it, anchored().apply {
-                title = "OpenPhone notch"; width = r.width; y = r.top; height = r.height
-                flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-            })
-        }
-    }
-
     /** After dragging, a panel settles at the top or the bottom, and the next ones open there too. It stays the same window, so listening goes on. */
     private fun settle(view: View, low: Boolean) {
         config.low = low
         val width = (view.layoutParams as WindowManager.LayoutParams).width
         val n = notch().takeIf { !low }
-        if (n != null) { move(view, hang(view, n, width)); joint(n); atNotch = true } else {
-            dropNeck(); atNotch = false
+        if (n != null) { move(view, hang(view, n, width)); atNotch = true } else {
+            atNotch = false
             view.minimumWidth = 0; view.background = ui.surface(22); view.setPadding(dp(8), dp(4), dp(6), dp(4))
             move(view, resting(width))
         }
@@ -265,39 +245,35 @@ class Overlay(private val context: Context, private val host: Host) {
     private var morph: Morph? = null
     private fun dropMorph() { morph?.let { it.halt(); drop(it) }; morph = null }
 
-    /** The inside of what rests at the camera, so that its bright edge stays visible in front of the pill. */
-    private fun core(n: Notch.Shape) = rest(n).let { r -> val i = dp(2); Notch.Shape(r.left + i, if (r.top == 0) 0 else r.top + i, r.width - 2 * i, r.height - if (r.top == 0) i else 2 * i) }
+    /** Its drawing starts as what the eye sees at the camera. With nothing there, that is the camera itself. */
+    private fun morph(n: Notch.Shape): Morph {
+        val d = context.resources.displayMetrics.density
+        val hidden = config.notchStyle == NotchStyle.HIDDEN
+        val from = if (hidden) Notch.place(context).shape(config.fitting, d).of(NotchStyle.CIRCLE, d) else rest(n)
+        return Morph(context, config.notchStyle, Morph.seen(config.notchStyle, from, d)).also { morph = it; put(it, wholeScreen()) }
+    }
 
     private fun around(v: View) = IntArray(2).also { v.getLocationOnScreen(it) }.let { Notch.Shape(it[0], it[1], v.width, v.height) }
 
-    /** Turns what rested at the camera into [view]: one piece that grows, and then the words in it. */
-    private fun widen(view: View, rested: View, n: Notch.Shape) {
-        val m = Morph(context, core(n))
-        morph = m
-        put(m, wholeScreen())
-        // After the drawing, so that the pill comes out from behind it.
-        joint(n)
+    /** Turns what rested at the camera into [view], and then the words come in. */
+    private fun mold(view: View, rested: View?, n: Notch.Shape) {
+        val m = morph(n)
         view.alpha = 0f
-        leaving += rested
-        m.post { m.post { if (leaving.remove(rested)) drop(rested) } }
+        if (rested != null) {
+            leaving += rested
+            m.post { m.post { if (leaving.remove(rested)) drop(rested) } }
+        }
         val inside = (view as? ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty()
         inside.forEach { it.alpha = 0f }
         fun start() {
             lastSize = view.width to view.height
-            m.go(around(view), open = true, 420, ui.ease) {
+            m.go(around(view), open = true, 520, FLOW) {
                 view.alpha = 1f
                 inside.forEach { slide(it, 0f, -dp(6).toFloat()) }
                 m.post { if (morph === m) dropMorph() }
             }
         }
-        if (view.isLaidOut && view.width > 0) return start()
-        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
-            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
-                if (v.width == 0) return
-                v.removeOnLayoutChangeListener(this)
-                if (morph === m) start()
-            }
-        })
+        whenSized(view) { if (morph === m) start() }
     }
 
     /** Panels at the notch unroll out of the shape that was there before, and what is in them slides down after. */
@@ -355,35 +331,22 @@ class Overlay(private val context: Context, private val host: Host) {
     /** Takes the panel at the notch off the books so it can roll up while the next thing is already there. */
     private fun release(): () -> Unit {
         val view = panel?.takeIf { it.isLaidOut && atNotch } ?: return {}
-        val joint = neck
-        panel = null; neck = null
-        val n = notch()
-        if (n != null && config.notchStyle != NotchStyle.HIDDEN) {
-            val from = around(view)
-            return {
-                val m = Morph(context, core(n))
-                morph = m
-                put(m, wholeScreen())
-                m.go(from, open = false, 300, ui.ease) { m.post { if (morph === m) dropMorph() } }
-                // Gone as soon as the drawing covers it.
-                val old = listOfNotNull(view, joint)
-                leaving += old
-                m.post { m.post { old.forEach { if (leaving.remove(it)) drop(it) } } }
-            }
-        }
+        val n = notch() ?: return {}
+        panel = null
+        val from = around(view)
         return {
-            listOfNotNull(view, joint).forEach { v ->
-                leaving += v
-                move(v, (v.layoutParams as WindowManager.LayoutParams).apply {
-                    flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
-                })
-            }
-            (view as? ViewGroup)?.let { g -> (0 until g.childCount).forEach { g.getChildAt(it).animate().alpha(0f).translationY(-dp(10).toFloat()).setStartDelay(0).setDuration(120).start() } }
-            roll(view, joint == null && n?.top == 0, n?.width ?: 0, if (joint != null) 0 else n?.height ?: 0, open = false) {
-                view.post { listOfNotNull(view, joint).forEach { if (leaving.remove(it)) drop(it) } }
-            }
+            val m = morph(n)
+            // What rests there shows once the pill has flowed in.
+            val rests = panel
+            rests?.alpha = 0f
+            m.go(from, open = false, 420, FLOW) { rests?.alpha = 1f; m.post { if (morph === m) dropMorph() } }
+            leaving += view
+            m.post { m.post { if (leaving.remove(view)) drop(view) } }
         }
     }
+
+    /** Starts and ends softly, like something liquid. */
+    private val FLOW = android.view.animation.PathInterpolator(0.4f, 0f, 0.2f, 1f)
 
     /** True while the panel is one that hangs from the notch. */
     private var atNotch = false
@@ -428,11 +391,52 @@ class Overlay(private val context: Context, private val host: Host) {
         params(minOf(screenW - dp(24), dp(380)), gravity or Gravity.CENTER_HORIZONTAL, focusable).apply { y = dp(12) }
 
     private fun show(view: View, p: WindowManager.LayoutParams) {
-        val rested = idle || panel == null
+        // What was open stays until the next thing has been drawn, or there would be an empty moment in between.
+        val old = panel.takeIf { !idle }
+        fun low(q: WindowManager.LayoutParams) = q.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM
+        val stays = old != null && low(old.layoutParams as WindowManager.LayoutParams)
+        if (old != null) panel = null
         clear()
         if (put(view, p)) panel = view
-        if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.BOTTOM || panel !== view) return
-        if (rested) surface(view) else slide(view, 0f, dp(36).toFloat())
+        if (old != null && panel === view && stays == low(p) && old.width > 0 && old is ViewGroup && view is ViewGroup && ValueAnimator.areAnimatorsEnabled()) return reshape(old, view)
+        if (old != null) {
+            leaving += old
+            view.post { view.post { if (leaving.remove(old)) drop(old) } }
+        }
+        if (low(p) && panel === view) surface(view)
+    }
+
+    private var shape: Reshape? = null
+    private fun dropShape() { shape?.let { it.halt(); drop(it) }; shape = null }
+
+    /** The panel that is open becomes the next one: the same pill, with a new size and new words. */
+    private fun reshape(old: ViewGroup, view: ViewGroup) {
+        val s = Reshape(context, old, view)
+        shape = s
+        put(s, wholeScreen())
+        view.alpha = 0f
+        leaving += old
+        move(old, (old.layoutParams as WindowManager.LayoutParams).apply { flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE })
+        s.post { s.post { if (shape === s) old.alpha = 0f } }
+        whenSized(view) {
+            if (shape !== s) return@whenSized
+            lastSize = view.width to view.height
+            s.go {
+                view.alpha = 1f
+                s.post { if (shape === s) dropShape(); if (leaving.remove(old)) drop(old) }
+            }
+        }
+    }
+
+    private fun whenSized(view: View, run: () -> Unit) {
+        if (view.isLaidOut && view.width > 0) return run()
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (v.width == 0) return
+                v.removeOnLayoutChangeListener(this)
+                run()
+            }
+        })
     }
 
     private var swell: Swell? = null
@@ -489,10 +493,9 @@ class Overlay(private val context: Context, private val host: Host) {
         hideBin()
         mark?.let { drop(it) }; mark = null
         panel?.let { drop(it) }; panel = null
-        dropNeck()
         atNotch = false
         leaving.forEach { drop(it) }; leaving.clear()
-        dropMorph(); dropSwell()
+        dropMorph(); dropSwell(); dropShape()
     }
 
     fun removeAll() {
@@ -621,7 +624,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 MotionEvent.ACTION_MOVE -> if (!anchor || floats || !idle || !docks()) {
                     val dx = (e.rawX - downX).toInt()
                     val dy = (e.rawY - downY).toInt()
-                    if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold); if (docked) dropNeck() }
+                    if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold) }
                     if (moved) {
                         if (onHide != null) { showBin(); overBin(e.rawX, e.rawY) }
                         p.x = fromX + if (p.gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.RIGHT) -dx else dx

@@ -25,6 +25,13 @@ class CoreTest {
         assertEquals(none.width, none.height); assertTrue(none.top >= 0 && none.width > 20)
     }
 
+    @Test fun plainWordsMeanTheDefaultApp() {
+        assertEquals(AppNames.Job.PHONE, AppNames.job("phone app")); assertEquals(AppNames.Job.PHONE, AppNames.job("my default Phone app"))
+        assertEquals(AppNames.Job.BROWSER, AppNames.job("Browser"))
+        assertEquals(null, AppNames.job("Google Messages")); assertEquals(null, AppNames.job("Phone by Google"))
+        assertEquals(Instant.Match(Action.OpenApp("phone app"), false), Instant.match("open the phone app") { AppNames.job(it) != null })
+    }
+
     @Test fun aPieceWidens() {
         val a = Notch.Shape(500, 10, 80, 80); val b = Notch.Shape(200, 100, 680, 150)
         assertEquals(a, Notch.between(a, b, 0f)); assertEquals(b, Notch.between(a, b, 1f))

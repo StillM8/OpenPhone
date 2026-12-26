@@ -5,6 +5,18 @@ object AppNames {
     private fun squash(s: String) = s.lowercase().filter(Char::isLetterOrDigit)
     private fun words(s: String) = s.lowercase().split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 3 }.toSet()
 
+    /** Plain words that mean whichever app the user chose for that job, and not one that happens to have that name. */
+    enum class Job(vararg val words: String) {
+        PHONE("phone", "dialer", "dialler", "dial pad", "phone dialer"), MESSAGES("messages", "message", "messaging", "sms", "text messages"),
+        BROWSER("browser", "web browser", "internet browser", "internet"), CAMERA("camera"), EMAIL("email", "e-mail", "mail"),
+        CALENDAR("calendar"), CONTACTS("contacts"), GALLERY("gallery"),
+    }
+
+    fun job(name: String): Job? {
+        val plain = name.lowercase().trim().replace(Regex("^(?:the |my )?(?:default )?"), "").replace(Regex(" app(?:lication)?$"), "")
+        return Job.entries.firstOrNull { plain in it.words }
+    }
+
     /** Only a clear match, so a message never goes out from the wrong app. */
     fun find(name: String, installed: List<String>): String? {
         val want = squash(name).ifEmpty { return null }

@@ -363,7 +363,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     return@execute
                 }
                 config.addRecent(task)
-                val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } }
+                val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } || AppNames.job(name)?.let(::defaultFor) != null }
                 if (instant != null && !instant.rest) {
                     Log.i("OpenPhone", "Handled on the phone")
                     if (perform(instant.action, null)) {
@@ -552,7 +552,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (id != run) return
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
             val known = if (config.remembers) config.memories else emptyList()
-            val prompt = "Apps on this phone: ${launchable().map { it.first }.distinct().sortedBy(String::lowercase).take(250).joinToString(", ")}\n\n" + (if (config.name == Names.DEFAULT) "" else "The user calls you ${config.name}.\n") + (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + "\n\n") +
+            val prompt = "Apps on this phone: ${launchable().map { it.first }.distinct().sortedBy(String::lowercase).take(250).joinToString(", ")}\n" + defaults().let { if (it.isEmpty()) "" else "The user's default apps: $it\n" } + "\n" + (if (config.name == Names.DEFAULT) "" else "The user calls you ${config.name}.\n") + (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + "\n\n") +
                 (if (before.isEmpty()) "" else "What you did before, only for when the new task refers to it:\n" +
                 before.joinToString("\n") { "- ${Past.ago(it.at, System.currentTimeMillis())}: ${it.task} -> ${it.result.take(200)}" } + "\n" + before.last().let { last ->
                     (if (last.did.isEmpty()) "" else "Steps of the last one:\n" + last.did.joinToString("\n") { "  $it" } + "\n") +
@@ -1050,7 +1050,35 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     private fun launchable() = apps.ifEmpty { loadApps() }
 
+    /** The app the user chose for a job, or null when none was chosen and Android would ask. */
+    private fun defaultFor(job: AppNames.Job): Pair<String, String>? {
+        fun by(intent: Intent) = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
+        fun kind(category: String) = by(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category))
+        val chosen = runCatching {
+            when (job) {
+                AppNames.Job.PHONE -> getSystemService(android.telecom.TelecomManager::class.java).defaultDialerPackage
+                AppNames.Job.MESSAGES -> android.provider.Telephony.Sms.getDefaultSmsPackage(this)
+                AppNames.Job.BROWSER -> by(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
+                AppNames.Job.CAMERA -> by(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
+                AppNames.Job.EMAIL -> by(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))
+                AppNames.Job.CALENDAR -> kind(Intent.CATEGORY_APP_CALENDAR)
+                AppNames.Job.CONTACTS -> kind(Intent.CATEGORY_APP_CONTACTS)
+                AppNames.Job.GALLERY -> kind(Intent.CATEGORY_APP_GALLERY)
+            }
+        }.getOrNull() ?: return null
+        // Android's own chooser isn't among these.
+        return launchable().firstOrNull { it.second == chosen }
+    }
+
+    /** For the model, so it knows which app is meant. */
+    private fun defaults() = AppNames.Job.entries.mapNotNull { job -> defaultFor(job)?.let { "${job.words[0]} = ${it.first}" } }.joinToString(", ")
+
     private fun openApp(name: String): Boolean {
+        val chosen = AppNames.job(name)?.let(::defaultFor)
+        if (chosen != null) {
+            val intent = packageManager.getLaunchIntentForPackage(chosen.second)
+            if (intent != null) return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
+        }
         val label = AppNames.find(name, launchable().map { it.first }) ?: AppNames.find(name, loadApps().map { it.first }) ?: return false
         val match = apps.first { it.first == label }
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
