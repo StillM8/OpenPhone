@@ -240,4 +240,17 @@ class CoreTest {
         assertEquals(listOf("wake-1"), root.list()!!.toList())
         root.deleteRecursively()
     }
+
+    @Test fun notchShape() {
+        // A centred camera hole on a 1080 wide screen, with 90 px for a button on each side.
+        val a = Notch.shape(500, 580, 80, 1080, 90)
+        assertEquals(Notch.Shape(410, 0, 260, 90), a); assertEquals(540, a.center)
+        // A hole in the corner: the shape stays on the screen.
+        assertEquals(0, Notch.shape(30, 110, 80, 1080, 90).left)
+        assertEquals(1080 - 260, Notch.shape(980, 1060, 80, 1080, 90).left)
+        // The user's fitting, however extreme, keeps both buttons on the screen.
+        assertEquals(Notch.Shape(400, 30, 300, 130), Notch.shape(500, 580, 80, 1080, 90, wider = 40, taller = 50, across = 10, down = 30))
+        assertEquals(180, Notch.shape(500, 580, 80, 1080, 90, wider = -900).width)
+        assertEquals(Notch.Shape(0, 0, 1080, 90), Notch.shape(500, 580, 80, 1080, 90, wider = 5000, taller = -500, across = -999, down = -5))
+    }
 }

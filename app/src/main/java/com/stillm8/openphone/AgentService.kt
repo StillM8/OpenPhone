@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Path
 import android.hardware.camera2.CameraCharacteristics
@@ -53,6 +54,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         accessibilityButtonController.registerAccessibilityButtonCallback(button)
         applyWays()
         worker.execute { loadApps() }
+    }
+
+    /** Turning the phone moves the notch. */
+    override fun onConfigurationChanged(new: Configuration) {
+        super.onConfigurationChanged(new)
+        if (::overlay.isInitialized) overlay.refresh()
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit

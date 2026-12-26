@@ -11,6 +11,7 @@ import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
@@ -28,6 +29,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
@@ -111,10 +113,91 @@ class Overlay(private val context: Context, private val host: Host) {
     ).apply { this.gravity = gravity }
 
     /** Bubble and pill share one place at a screen edge, wherever the user last dropped them. */
-    private fun anchored() = params(
+    private fun anchored() = notch()?.let { n ->
+        params(WindowManager.LayoutParams.WRAP_CONTENT, Gravity.TOP or Gravity.CENTER_HORIZONTAL, false).apply {
+            x = n.center - screenW / 2; y = n.top; overStatusBar()
+        }
+    } ?: params(
         WindowManager.LayoutParams.WRAP_CONTENT,
         Gravity.TOP or if (config.anchorRight) Gravity.RIGHT else Gravity.LEFT, false,
     ).apply { y = (config.anchorY * screenH).toInt() }
+
+    private fun WindowManager.LayoutParams.overStatusBar() {
+        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+    }
+
+    // ---- around the notch
+
+    private val sideways get() = screenW > screenH
+
+    /** Where the phone's notch or camera hole is, or null when it has none at the top. */
+    private fun hole(): Rect? = runCatching { wm.maximumWindowMetrics.windowInsets.displayCutout?.boundingRectTop?.takeIf { !it.isEmpty } }.getOrNull()
+
+    /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top. */
+    private fun notch(): Notch.Shape? {
+        if (!config.notch || sideways) return null
+        val h = hole() ?: Rect(screenW / 2, 0, screenW / 2, runCatching {
+            wm.maximumWindowMetrics.windowInsets.getInsetsIgnoringVisibility(android.view.WindowInsets.Type.statusBars()).top
+        }.getOrDefault(0))
+        fun fit(f: Config.Fit) = dp(config.fit(f))
+        return Notch.shape(h.left, h.right, h.bottom, screenW, dp(30), fit(Config.Fit.WIDTH), fit(Config.Fit.HEIGHT), fit(Config.Fit.SIDE), fit(Config.Fit.DOWN))
+    }
+
+    /** Black next to the camera so the two look like one piece. Touching the top edge, only the lower corners are round. */
+    private fun island(n: Notch.Shape, radius: Int, open: Boolean) = GradientDrawable(
+        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, if (open) Tone.BOTTOM else Color.BLACK),
+    ).apply {
+        val r = dp(radius).toFloat(); val t = if (n.top == 0) 0f else r
+        cornerRadii = floatArrayOf(t, t, t, t, r, r, r, r)
+    }
+
+    /** Turns a panel into something that grows out of the notch: its content starts below the camera. */
+    private fun hang(view: View) {
+        val n = notch() ?: return
+        view.background = island(n, 24, true)
+        view.minimumWidth = n.width
+        view.setPadding(dp(10), n.height, dp(8), dp(6))
+    }
+
+    private var lastSize = 0 to 0
+
+    /** Panels at the notch open out of the shape that was there before. */
+    private fun grow(view: View) {
+        val (fromW, fromH) = lastSize
+        view.addOnLayoutChangeListener(object : View.OnLayoutChangeListener {
+            override fun onLayoutChange(v: View, l: Int, t: Int, r: Int, b: Int, ol: Int, ot: Int, or: Int, ob: Int) {
+                if (v.width == 0) return
+                v.removeOnLayoutChangeListener(this)
+                lastSize = v.width to v.height
+                if (fromW == 0 || fromW == v.width && fromH == v.height) return
+                v.pivotX = v.width / 2f; v.pivotY = 0f
+                v.scaleX = (fromW.toFloat() / v.width).coerceAtMost(1f); v.scaleY = (fromH.toFloat() / v.height).coerceAtMost(1f)
+                v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(ui.ease).start()
+            }
+        })
+    }
+
+    /** What rests around the notch: tap for controls on the left, talk on the right. */
+    private fun showIsland(n: Notch.Shape) {
+        val side = dp(30)
+        fun end(res: Int, name: String, size: Int) = ImageView(context).apply {
+            setImageResource(res); contentDescription = name
+            val p = (side - dp(size)) / 2; setPadding(p, p, p, p)
+            layoutParams = LinearLayout.LayoutParams(side, side)
+        }
+        val logo = end(R.drawable.logo, "OpenPhone. Tap for controls, hold to talk", 19)
+        val mic = end(R.drawable.ic_mic, "Talk", 17)
+        val view = ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
+        view.background = island(n, 16, false)
+        show(view, anchored().apply { width = n.width; height = n.height })
+        idle = true
+        grow(view)
+        val talk = { host.onOpen(); showListening(false) }
+        movable(view, anchor = true, onHold = talk) { showControls() }
+        movable(logo, anchor = true, onHold = talk) { showControls() }
+        mic.setOnClickListener { talk() }
+    }
 
     private fun card(gravity: Int, focusable: Boolean) =
         params(minOf(screenW - dp(24), dp(380)), gravity or Gravity.CENTER_HORIZONTAL, focusable).apply { y = dp(12) }
@@ -227,11 +310,8 @@ class Overlay(private val context: Context, private val host: Host) {
             if (view == null || held && e.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener true
             val p = view.layoutParams as WindowManager.LayoutParams
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    downX = e.rawX; downY = e.rawY; fromX = p.x; fromY = p.y; moved = false; held = false
-                    if (onHold != null) v.postDelayed(hold, 450)
-                }
-                MotionEvent.ACTION_MOVE -> {
+                // At the notch it stays put.
+                MotionEvent.ACTION_MOVE -> if (!anchor || notch() == null) {
                     val dx = (e.rawX - downX).toInt()
                     val dy = (e.rawY - downY).toInt()
                     if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold) }
@@ -242,6 +322,10 @@ class Overlay(private val context: Context, private val host: Host) {
                             .coerceIn(0, maxOf(0, screenH - view.height))
                         wm.updateViewLayout(view, p)
                     }
+                }
+                MotionEvent.ACTION_DOWN -> {
+                    downX = e.rawX; downY = e.rawY; fromX = p.x; fromY = p.y; moved = false; held = false
+                    if (onHold != null) v.postDelayed(hold, 450)
                 }
                 MotionEvent.ACTION_UP -> {
                     v.removeCallbacks(hold)
@@ -269,7 +353,8 @@ class Overlay(private val context: Context, private val host: Host) {
     fun showBubble() {
         adding = false
         popCursor()
-        if (config.hideBubble) { clear(); idle = true; return }
+        if (config.hideBubble || config.notch && sideways) { clear(); idle = true; return }
+        notch()?.let { return showIsland(it) }
         val bubble = ui.logo(44).apply {
             alpha = 0.94f; contentDescription = "OpenPhone. Tap for controls, hold to talk, drag down to hide"
         }
@@ -408,7 +493,9 @@ class Overlay(private val context: Context, private val host: Host) {
             addView(bar(wave, heard, ui.round(R.drawable.ic_type, "Type instead") { showType(add) },
                 ui.round(R.drawable.ic_stop, "Stop listening", Style.Kind.WHITE) { dismiss(add) }))
         }
+        hang(view)
         show(view, anchored())
+        if (notch() != null) grow(view)
         hearing = true
         movable(heard, anchor = true)
         return Triple(view, heard, wave)
@@ -482,7 +569,9 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
             ))
         }
+        hang(view)
         show(view, anchored())
+        if (notch() != null) grow(view)
         movable(status, anchor = true)
     }
 
@@ -505,7 +594,9 @@ class Overlay(private val context: Context, private val host: Host) {
             ))
             addView(result)
         }
-        show(view, anchored().apply { width = minOf(screenW - dp(24), dp(290)) })
+        hang(view)
+        show(view, anchored().apply { width = minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)) })
+        if (notch() != null) grow(view)
         movable(result, anchor = true)
         // Long enough to read and follow up, then back to the bubble.
         if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 5000L + text.length * 50L)

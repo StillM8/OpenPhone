@@ -24,7 +24,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -70,6 +70,7 @@ class MainActivity : Activity() {
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
         Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
+        Page.NOTCH -> Page.WAYS
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
     }
@@ -142,6 +143,7 @@ class MainActivity : Activity() {
             Page.MEMORY -> memory()
             Page.VOICE -> voice()
             Page.WAYS -> ways()
+            Page.NOTCH -> notch()
             Page.KEY -> key()
             Page.MORE -> more()
         }
@@ -363,7 +365,7 @@ class MainActivity : Activity() {
         val missing = when { !hasAi -> "Choose an AI to start"; !screenOn -> "Turn on See and tap to start"; else -> "" }
         addView(ui.row(
             ui.logo(44),
-            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
+            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else if (config.notch) "Ready. Tap the logo at the top in any app" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
                 .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14) },
         ).apply { setPadding(ui.dp(8), 0, ui.dp(8), 0); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
         addView(ui.column(
@@ -375,7 +377,7 @@ class MainActivity : Activity() {
             item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
             item("Access", when { !screenOn -> "See and tap is off"; !micOn -> "Microphone is off. You can still type"; else -> "Everything is on" }, !screenOn || !micOn, end = chevron()) { open(Page.PERMISSIONS) }, line(),
             item("Ways to open", listOfNotNull(
-                "Bubble".takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey OpenPhone”".takeIf { config.wake },
+                (if (config.notch) "Notch" else "Bubble").takeIf { !config.hideBubble }, "notification".takeIf { config.notification }, "“Hey OpenPhone”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
             ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
             switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
@@ -463,7 +465,8 @@ class MainActivity : Activity() {
     private fun askNotes() { if (!notesOn) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 3) }
 
     private fun ways() = sheet("Ways to open",
-        switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
+        switchRow(if (config.notch) "Show it at the notch" else "Bubble", if (config.notch) "Off: it only comes out while it works" else "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); if (!it) askNotes(); render() }, line(),
+        item("Fit around the notch", if (config.notch) "On. Change its size and place" else "Sit around the camera instead of at the edge", end = chevron()) { open(Page.NOTCH) }, line(),
         switchRow("Notification", "Stays quietly at the top, with Talk, Type and Controls", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
         switchRow("Say “Hey OpenPhone”", "Listens on this phone only, while the screen is on and unlocked. Uses more battery${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
             if (it) startWake() else { config.wake = false; changed() }
@@ -481,6 +484,27 @@ class MainActivity : Activity() {
         fun on() { config.wake = true; if (!micOn) askMic() else askNotes(); changed() }
         if (WakeModel.ready(this)) return on()
         background("Downloading what it needs to listen, 14 MB") { WakeModel.download(this); runOnUiThread { on() } }
+    }
+
+    private fun notch() = sheet("Fit around the notch",
+        switchRow("Sit around the notch", "It rests beside the camera and opens downwards while it works", config.notch) { config.notch = it; changed(); render() },
+    ).apply {
+        if (!config.notch) return@apply
+        val box = getChildAt(0) as LinearLayout
+        box.addView(line())
+        box.addView(hint("It starts from what your phone reports. Watch the top of the screen while you change these."))
+        fun row(title: String, fit: Config.Fit) {
+            val value = ui.text("", 14, Tone.TEXT2).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(ui.dp(44), WRAP, left = 6) }
+            fun show() { value.text = config.fit(fit).let { if (it > 0) "+$it" else "$it" } }
+            fun step(by: Int) { config.setFit(fit, config.fit(fit) + by); show(); changed() }
+            show()
+            box.addView(ui.row(
+                ui.text(title, 15, strong = true).apply { layoutParams = ui.lp(0, WRAP, 1f) },
+                ui.round(R.drawable.ic_minus, "$title, less", size = 44) { step(-2) }, value, ui.round(R.drawable.ic_plus, "$title, more", size = 44) { step(2) },
+            ).apply { setPadding(0, ui.dp(6), 0, ui.dp(6)) })
+        }
+        row("Width", Config.Fit.WIDTH); row("Height", Config.Fit.HEIGHT); row("Left or right", Config.Fit.SIDE); row("Down", Config.Fit.DOWN)
+        box.addView(ui.row(gap(), ui.button("Reset") { Config.Fit.values().forEach { config.setFit(it, 0) }; changed(); render() }).apply { setPadding(0, ui.dp(8), 0, ui.dp(6)) })
     }
 
     private fun addTile() {
