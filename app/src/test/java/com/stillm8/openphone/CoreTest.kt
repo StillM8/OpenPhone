@@ -32,9 +32,13 @@ class CoreTest {
         assertEquals(540, half.center); assertTrue(half.top > 70 && half.width < 260)
     }
 
-    @Test fun theSeaRisesAndRunsOut() {
-        assertEquals(0f, SeaView.level(0f)); assertEquals(0f, SeaView.level(1f)); assertEquals(1f, SeaView.level(0.32f), 0.01f)
-        assertTrue(SeaView.level(0.1f) < SeaView.level(0.2f) && SeaView.level(0.6f) > SeaView.level(0.8f))
+    @Test fun aPanelRisesLikeOnAWave() {
+        assertEquals(1f, Swell.rise(0f)); assertEquals(0f, Swell.rise(1f), 0.001f)
+        val all = (0..100).map { Swell.rise(it / 100f) }
+        assertTrue(all.min() in -0.12f..-0.02f)
+        // Most of the way is done early, so it doesn't feel slow.
+        assertTrue(Swell.rise(0.4f) < 0.15f)
+        assertEquals(0f, Swell.sink(0f), 0.001f); assertEquals(1f, Swell.sink(1f), 0.001f); assertEquals(0f, Swell.sway(1f), 0.001f)
     }
 
     @Test fun listeningTimesHaveNames() {

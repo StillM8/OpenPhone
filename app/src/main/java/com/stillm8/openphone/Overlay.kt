@@ -432,31 +432,29 @@ class Overlay(private val context: Context, private val host: Host) {
         clear()
         if (put(view, p)) panel = view
         if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.BOTTOM || panel !== view) return
-        if (rested) surface(view, typing = p.flags and WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE == 0) else slide(view, 0f, dp(36).toFloat())
+        if (rested) surface(view) else slide(view, 0f, dp(36).toFloat())
     }
 
-    private var sea: SeaView? = null
-    private fun dropSea() { sea?.let { it.halt(); drop(it) }; sea = null }
+    private var swell: Swell? = null
+    private fun dropSwell() { swell?.let { it.halt(); drop(it) }; swell = null }
 
-    /** Waves in front of the panel. They let touches through and are gone by themselves. */
-    private fun waves(high: Int, ms: Long) {
-        dropSea()
-        if (!ValueAnimator.areAnimatorsEnabled()) return
-        val s = SeaView(context)
-        sea = s
-        put(s, params(WindowManager.LayoutParams.MATCH_PARENT, Gravity.BOTTOM or Gravity.LEFT, false).apply {
-            height = dp(high); overStatusBar()
-            flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
-        })
-        s.swell(ms) { s.post { if (sea === s) dropSea() } }
+    private fun carry(view: View, up: Boolean, ms: Long, done: () -> Unit) {
+        dropSwell()
+        val s = Swell(context, view)
+        swell = s
+        put(s, wholeScreen())
+        s.go(up, ms) { done(); s.post { if (swell === s) dropSwell() } }
     }
 
-    /** A panel comes up out of the water at the bottom. It can be used right away. */
-    private fun surface(view: View, typing: Boolean) {
-        // The keyboard comes up there too, so the water runs out sooner.
-        waves(if (typing) 120 else 150, if (typing) 1200 else 1900)
-        view.alpha = 0f; view.translationY = dp(110).toFloat()
-        view.animate().alpha(1f).translationY(0f).setStartDelay(90).setDuration(620).setInterpolator(ui.ease).start()
+    /** A panel rises from the bottom like on a wave, and the wave runs on through what is in it, from left to right. It can be used right away. */
+    private fun surface(view: View) {
+        view.alpha = 0f
+        carry(view, up = true, 900) { view.alpha = 1f }
+        val line = (view as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return
+        for (i in 0 until line.childCount) line.getChildAt(i).apply {
+            translationY = dp(12).toFloat()
+            animate().translationY(0f).setStartDelay(120L + 70 * i).setDuration(520).setInterpolator(ui.ease).start()
+        }
     }
 
     /** Takes a panel at the bottom off the books, so that it can sink while what rests is already back. */
@@ -468,9 +466,8 @@ class Overlay(private val context: Context, private val host: Host) {
         return {
             leaving += view
             move(view, p.apply { flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE })
-            waves(90, 1000)
-            view.animate().alpha(0f).translationY(dp(90).toFloat()).setStartDelay(0).setDuration(380).setInterpolator(ui.ease)
-                .withEndAction { view.post { if (leaving.remove(view)) drop(view) } }.start()
+            view.alpha = 0f
+            carry(view, up = false, 460) { view.post { if (leaving.remove(view)) drop(view) } }
         }
     }
 
@@ -495,7 +492,7 @@ class Overlay(private val context: Context, private val host: Host) {
         dropNeck()
         atNotch = false
         leaving.forEach { drop(it) }; leaving.clear()
-        dropMorph(); dropSea()
+        dropMorph(); dropSwell()
     }
 
     fun removeAll() {
