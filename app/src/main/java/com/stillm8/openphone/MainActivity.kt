@@ -10,6 +10,7 @@ import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.UserManager
 import android.provider.Settings
 import android.text.InputType
 import android.util.Log
@@ -85,8 +86,16 @@ class MainActivity : Activity() {
     private val hasKey get() = config.model.isNotEmpty() && (config.apiKey.isNotEmpty() || config.baseUrl.startsWith("http://"))
     private val hasAi get() = chatGpt.signedIn || hasKey
     private val micOn get() = checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+    /**
+     * From Android 17, Advanced Protection can shut out every app that isn't an accessibility tool, whatever its switch says.
+     * This is the restriction Android sets when it does; the name is written out because the app is built against an older Android.
+     */
+    private val shutOut: Boolean
+        get() = AgentService.running == null &&
+            getSystemService(UserManager::class.java).hasUserRestriction("no_non_tool_accessibility_service")
+
     private val screenOn: Boolean
-        get() = Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        get() = !shutOut && Settings.Secure.getString(contentResolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
             .split(':').any { ComponentName.unflattenFromString(it) == ComponentName(this, AgentService::class.java) }
 
     private val isAssistant get() = getSystemService(RoleManager::class.java).isRoleHeld(RoleManager.ROLE_ASSISTANT)
@@ -257,7 +266,7 @@ class MainActivity : Activity() {
     }
 
     private fun accessRows() = arrayOf(
-        item("See and tap", if (screenOn) "On" else "To find and press buttons", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
+        item("See and tap", if (screenOn) "On" else if (shutOut) "Android’s Advanced Protection blocks apps like this one. OpenPhone can’t work while it is on" else "To find and press buttons", start = dot(if (screenOn) StatusDot.State.OK else StatusDot.State.EMPTY),
             end = if (screenOn) null else badge("Turn on")) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
         line(),
         item("Hear you", if (micOn) "On. Your phone’s speech service turns it into text" else "Only while you talk to it. You can type instead",
@@ -327,7 +336,7 @@ class MainActivity : Activity() {
     private fun access() = step("Let OpenPhone help on screen", "Android asks you to allow two things. Screen text, and sometimes a picture, goes to the AI you chose while a task runs.").apply {
         addView(ui.column(*accessRows()).apply {
             background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6))
-            if (!screenOn) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on." +
+            if (!screenOn && !shutOut) { addView(line()); addView(hint("For See and tap, choose Downloaded apps in the list that opens, then OpenPhone, and switch it on." +
                 // Android 13 and newer block this switch for apps installed from a file until allowed once.
                 if (Build.VERSION.SDK_INT >= 33) " If it’s greyed out, try it once, then open App info for OpenPhone, tap the three dots and choose Allow restricted settings." else "")) }
         })
@@ -367,7 +376,7 @@ class MainActivity : Activity() {
 
     private fun home() = ui.column().apply {
         setPadding(ui.dp(12), ui.dp(20), ui.dp(12), ui.dp(20))
-        val missing = when { !hasAi -> "Choose an AI to start"; !screenOn -> "Turn on See and tap to start"; else -> "" }
+        val missing = when { !hasAi -> "Choose an AI to start"; shutOut -> "Android’s Advanced Protection is blocking OpenPhone"; !screenOn -> "Turn on See and tap to start"; else -> "" }
         addView(ui.row(
             ui.logo(44),
             ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.hideBubble) "Ready. The bubble is hidden" else if (config.notch) "Ready. Tap the logo at the top in any app" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))

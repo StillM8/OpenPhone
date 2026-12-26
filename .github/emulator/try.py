@@ -188,21 +188,31 @@ time.sleep(3)
 expect("it still shows after turning the phone", ours() == 1)
 sh("settings put system user_rotation 0")
 
-# Android 17 can shut out every app that isn't made for people with a disability. It is off unless the user turns it on.
-if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 36:
-    print("advanced protection:", sh("cmd advanced_protection set-protection-enabled true 2>&1").strip()[:200], "|",
-          sh("cmd advanced_protection is-protection-enabled 2>&1").strip()[:100], flush=True)
-    time.sleep(6)
-    print("with advanced protection, windows shown:", ours(), "| allowed services:",
-          sh("settings get secure enabled_accessibility_services").strip(), flush=True)
-    sh(f"am start -n {PKG}/.MainActivity")
-    time.sleep(3)
-    shot("8-advanced-protection")
-    sh("cmd advanced_protection set-protection-enabled false")
-
 log = adb("logcat", "-d")
 open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)
+
+# Android 17 can shut out every app that isn't made for people with a disability. It is off unless the user turns it on.
+if int(sh("getprop ro.build.version.sdk").strip() or 0) >= 37:
+    def protection(when):
+        blocked = "no_non_tool_accessibility_service" in sh("dumpsys user; dumpsys device_policy")
+        bound = "AgentService" in sh("dumpsys activity services " + PKG)
+        print(f"advanced protection {when}: on={sh('cmd advanced_protection is-protection-enabled').strip()} blocks={blocked} running={bound} windows={ours()}", flush=True)
+        sh(f"am start -n {PKG}/.MainActivity")
+        time.sleep(4)
+        shot("8-protection-" + when)
+
+    sh("cmd advanced_protection set-protection-enabled true")
+    time.sleep(6)
+    protection("on")
+    adb("reboot")
+    time.sleep(20)
+    adb("wait-for-device")
+    until(lambda: sh("getprop sys.boot_completed").strip() == "1", 240)
+    time.sleep(30)
+    sh("input keyevent 82; wm dismiss-keyguard")
+    protection("restarted")
+
 if problems:
     raise SystemExit("Failed: " + "; ".join(problems))
 print("Everything worked")
