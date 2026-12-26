@@ -60,8 +60,7 @@ Try things like:
   <img src="docs/images/notch.png" alt="OpenPhone beside the camera hole: resting, working and showing an answer" width="100%">
 </p>
 
-**Made to fit your notch.** OpenPhone can rest beside the camera instead of floating, and open below the clock and icons while it works. Drag the shape to fit your camera.
-It starts from the shape your phone reports, and you can adjust the width, height and position yourself.
+**Made to fit your notch.** OpenPhone can rest around the camera, with or without the bubble, and open below the clock and icons while it works. Choose from five styles, then drag the shape until it fits your camera.
 
 OpenPhone can also remember things you tell it to.
 
@@ -72,14 +71,13 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | Way | How |
 | --- | --- |
 | **Bubble** | Tap for controls, hold to talk |
-| **Notch** | Turn it on under **Fit around the notch**. Tap the logo for controls, or the microphone to talk |
-| **Notification** | Talk, Type and Controls, always one swipe away |
-| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Listens on the phone only, while the screen is on and unlocked |
+| **Notch** | Turn it on under **Around the notch**. Tap for controls, hold to talk |
+| **Notification** | Talk, Type and Controls, always one swipe away. Off by default |
+| **"Hey OpenPhone"** | Tap the name to change it to any other, such as "Hey Jarvis". Off by default, and downloads 14 MB when you turn it on. Listens on the phone only, while the screen is on and unlocked |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |
 | **Default assistant** | Your phone's assistant button or gesture |
-| **Volume keys** | Hold both, once the shortcut is on in Accessibility |
 
 <p align="center">
   <img src="docs/images/screens.png" alt="Settings, ways to open, memory and voice screens" width="100%">
@@ -105,14 +103,7 @@ From Android 17 it can also [block apps like this one](https://www.androidauthor
 <summary><b>Xiaomi, POCO and Redmi phones</b></summary>
 
 - Allow **Display pop-up windows while running in the background**, so OpenPhone can open apps.
-- To keep it running, leave its **Notification** on, and switch on **Autostart** and **No restrictions** under **Access**.
-- If it gets stuck on "Thinking", MIUI may be pausing its internet connection for up to 30 seconds after each app switch.
-  Turn off network priority in the Wi-Fi assistant settings, or use a PC:
-
-  ```sh
-  adb shell settings get system user_network_priority_enabled   # note this value, to undo it later
-  adb shell settings put system user_network_priority_enabled 255
-  ```
+- If your phone still closes it, switch on **Autostart** and choose **No restrictions** under **Access**.
 </details>
 
 ## What it asks first

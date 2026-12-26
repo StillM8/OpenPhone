@@ -522,10 +522,7 @@ class MainActivity : Activity() {
         item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
         item("Home screen bar", "Type or talk from your home screen", end = chevron()) { addBar() }, line(),
         item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
-            end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() }, line(),
-        item("Volume keys", "Hold both for a few seconds. Turn on the OpenPhone shortcut in Accessibility first", end = chevron()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
-        *(if (AgentService.running?.extraButton != true) emptyArray() else arrayOf(line(),
-            item("See-through button at the edge", "This one comes from Android. To remove it, open OpenPhone in the list and turn off its shortcut", end = chevron()) { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })),
+            end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() },
         hint("You can also hold the OpenPhone app icon and choose Talk or Type, or drag one of them onto your home screen."),
     )
 
@@ -596,10 +593,10 @@ class MainActivity : Activity() {
                 NotchTile(this@MainActivity, style, on).apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(48)) },
                 ui.text(style.title, 12, if (on) Tone.TEXT else Tone.TEXT2, on, 1).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 5) },
             ).apply {
-                layoutParams = ui.lp(0, WRAP, 1f, 3, 12, 3, 0); isSelected = on; accessibilityDelegate = ui.asButton
+                layoutParams = ui.lp(0, WRAP, 1f, 3, 0, 3, 0); isSelected = on; accessibilityDelegate = ui.asButton
                 setOnClickListener { config.notchStyle = style; changed(); render() }
             }
-        }.toTypedArray()))
+        }.toTypedArray()).apply { setPadding(0, ui.dp(12), 0, 0) })
         box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(190), top = 12, bottom = 4) })
         box.addView(hint("Drag the dots to change the size. Drag the shape to move it. The real one at the top follows along." +
             if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))

@@ -1,6 +1,5 @@
 package com.stillm8.openphone
 
-import android.accessibilityservice.AccessibilityButtonController
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
@@ -56,7 +55,6 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Log.i("OpenPhone", "Service connected")
         onConnected?.invoke()
         overlay.showBubble()
-        accessibilityButtonController.registerAccessibilityButtonCallback(button)
         applyWays()
         worker.execute { loadApps() }
     }
@@ -69,14 +67,6 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
     override fun onInterrupt() { if (::overlay.isInitialized) stop() }
-
-    /** The accessibility shortcut, such as holding both volume keys. */
-    private val button = object : AccessibilityButtonController.AccessibilityButtonCallback() {
-        override fun onClicked(controller: AccessibilityButtonController) { if (!locked()) onAssist(null) }
-    }
-
-    /** Android's own see-through button at the edge, there when the user turned on the accessibility shortcut. */
-    val extraButton get() = runCatching { accessibilityButtonController.isAccessibilityButtonAvailable }.getOrDefault(false)
 
     private var wake: Wake? = null
     private var listening = ""
@@ -142,7 +132,6 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onDestroy() {
         Log.i("OpenPhone", "Service ended")
         wake?.stop(); wake = null
-        runCatching { accessibilityButtonController.unregisterAccessibilityButtonCallback(button) }
         Ways.clear(this)
         if (running === this) running = null
         run++
