@@ -491,15 +491,14 @@ class MainActivity : Activity() {
             val said = runCatching {
                 val model = PlanModel(chatGpt, config.chatModel.ifEmpty { chatGpt.models().first().slug }, config.effort, true) { refused = true }
                 model.ask("Task: Go back\nApp: test\nPast actions:\nElements:", null)
-                model.lane
             }
             runOnUiThread {
                 if (refused) { config.fast = false; if (!isDestroyed) render() }
                 toast(when {
                     refused -> "Fast mode isn’t available for this model"
                     said.isFailure -> "Couldn’t check Fast mode. Try a task and see"
-                    said.getOrNull() in setOf("fast", "priority") -> "Fast mode works"
-                    else -> "ChatGPT answered at normal speed. Fast may not work for this model"
+                    // The lane in the answer says "default" with a ChatGPT sign-in even when it was fast, so it proves nothing.
+                    else -> "Fast mode is on"
                 })
             }
         }.start()
