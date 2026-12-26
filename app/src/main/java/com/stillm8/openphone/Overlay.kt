@@ -54,6 +54,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onPause(paused: Boolean)
         fun onAdd(text: String, others: List<String> = emptyList())
         fun appNames(): List<String>
+        /** Android has cut the service off, so nothing can be shown any more. */
+        fun onLost() {}
         /** The user dropped the bubble on the ×. */
         fun onHide()
     }
@@ -198,21 +200,28 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun show(view: View, p: WindowManager.LayoutParams) {
         clear()
-        panel = view
-        wm.addView(view, p)
+        if (put(view, p)) panel = view
     }
+
+    /** Android can cut the service off at any moment while its windows are still there. A touch on one of them must not crash. */
+    private fun put(view: View, p: WindowManager.LayoutParams): Boolean = try { wm.addView(view, p); true } catch (e: WindowManager.BadTokenException) {
+        Log.w("OpenPhone", "Nothing can be shown: the service was cut off")
+        host.onLost(); false
+    }
+    private fun drop(view: View) { runCatching { wm.removeView(view) } }
+    private fun move(view: View, p: WindowManager.LayoutParams) { runCatching { wm.updateViewLayout(view, p) } }
 
     private fun clear() {
         recognizer?.destroy(); recognizer = null
         hearing = false; idle = false
         hideBin()
-        mark?.let { wm.removeView(it) }; mark = null
-        panel?.let { wm.removeView(it) }; panel = null
+        mark?.let { drop(it) }; mark = null
+        panel?.let { drop(it) }; panel = null
     }
 
     fun removeAll() {
         cancelApproval(); clear()
-        cursor?.let { runCatching { wm.removeView(it) } }; cursor = null
+        cursor?.let { drop(it) }; cursor = null
     }
 
     // ---- the cursor
@@ -233,7 +242,7 @@ class Overlay(private val context: Context, private val host: Host) {
             // It comes out of OpenPhone itself, or from the bottom of the screen when nothing is showing.
             val at = IntArray(2)
             panel?.takeIf { it.isLaidOut }?.getLocationOnScreen(at) ?: run { at[0] = screenW / 2; at[1] = screenH }
-            wm.addView(new, wholeScreen())
+            put(new, wholeScreen())
             cursor = new
             new.appear(at[0] + (panel?.height ?: 0) / 2f, at[1] + (panel?.height ?: 0) / 2f)
         }
@@ -249,7 +258,7 @@ class Overlay(private val context: Context, private val host: Host) {
     fun popCursor() {
         val view = cursor ?: return
         cursor = null
-        view.pop { view.post { runCatching { wm.removeView(view) } } }
+        view.pop { view.post { drop(view) } }
     }
 
     // ---- hiding the bubble
@@ -262,7 +271,7 @@ class Overlay(private val context: Context, private val host: Host) {
             ui.icon(R.drawable.ic_close, 22), ui.text("Hide", 12, Tone.TEXT2, lines = 1).apply { gravity = Gravity.CENTER; setPadding(0, dp(2), 0, 0) },
         ).apply { gravity = Gravity.CENTER; background = ui.surface(36); alpha = 0f; scaleX = 0.7f; scaleY = 0.7f }
         bin = view
-        wm.addView(view, params(dp(72), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply {
+        put(view, params(dp(72), Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply {
             height = dp(72); y = dp(36); flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         })
         view.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(160).setInterpolator(ui.ease).start()
@@ -280,7 +289,7 @@ class Overlay(private val context: Context, private val host: Host) {
         return over
     }
 
-    private fun hideBin() { bin?.let { wm.removeView(it) }; bin = null }
+    private fun hideBin() { bin?.let { drop(it) }; bin = null }
 
     /** True while nothing is going on, whether or not the bubble shows. */
     private var idle = false
@@ -298,7 +307,7 @@ class Overlay(private val context: Context, private val host: Host) {
         if (!idle || n == null || view == null) return refresh()
         view.background = island(n, 16, false)
         lastSize = n.width to n.height
-        wm.updateViewLayout(view, anchored().apply { width = n.width; height = n.height })
+        move(view, anchored().apply { width = n.width; height = n.height })
     }
 
     /** Opens and closes once, to see what working around the notch looks like. */
@@ -336,7 +345,7 @@ class Overlay(private val context: Context, private val host: Host) {
                         p.x = fromX + if (p.gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.RIGHT) -dx else dx
                         p.y = (fromY + if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM) -dy else dy)
                             .coerceIn(0, maxOf(0, screenH - view.height))
-                        wm.updateViewLayout(view, p)
+                        move(view, p)
                     }
                 }
                 MotionEvent.ACTION_DOWN -> {
@@ -354,7 +363,7 @@ class Overlay(private val context: Context, private val host: Host) {
                         config.anchorY = (p.y.toFloat() / screenH).coerceIn(0f, 0.85f)
                         p.gravity = Gravity.TOP or if (config.anchorRight) Gravity.RIGHT else Gravity.LEFT
                         p.x = 0
-                        wm.updateViewLayout(view, p)
+                        move(view, p)
                     }
                 }
                 MotionEvent.ACTION_CANCEL -> { v.removeCallbacks(hold); hideBin() }
@@ -601,7 +610,7 @@ class Overlay(private val context: Context, private val host: Host) {
         movable(status, anchor = true)
     }
 
-    private fun clearMark() { mark?.let { wm.removeView(it) }; mark = null }
+    private fun clearMark() { mark?.let { drop(it) }; mark = null }
 
     /** The task waits for the answer, which goes through the same field and microphone. */
     fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }
@@ -684,7 +693,7 @@ class Overlay(private val context: Context, private val host: Host) {
             }
         }
         mark = view
-        wm.addView(view, wholeScreen())
+        put(view, wholeScreen())
     }
 
     fun setVisible(visible: Boolean) {
@@ -699,6 +708,6 @@ class Overlay(private val context: Context, private val host: Host) {
         val p = view.layoutParams as WindowManager.LayoutParams
         p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
-        wm.updateViewLayout(view, p)
+        move(view, p)
     }
 }

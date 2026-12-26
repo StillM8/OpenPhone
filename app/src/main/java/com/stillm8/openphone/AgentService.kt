@@ -121,6 +121,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Toast.makeText(this, "Bubble hidden. Open OpenPhone from the notification, or bring the bubble back in the app.", Toast.LENGTH_LONG).show()
     }
 
+    /** Takes everything off the screen, so no dead bubble stays behind, and lets the app show that it isn't running. */
+    override fun onLost() {
+        if (running === this) running = null
+        wake?.stop(); wake = null
+        run++
+        cancelRequest()
+        if (::overlay.isInitialized) overlay.removeAll()
+    }
+
+    override fun onUnbind(intent: Intent?): Boolean { Log.i("OpenPhone", "Service disconnected"); onLost(); return super.onUnbind(intent) }
+
     override fun onDestroy() {
         Log.i("OpenPhone", "Service ended")
         wake?.stop(); wake = null
