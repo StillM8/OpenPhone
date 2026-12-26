@@ -52,6 +52,16 @@ class Config(context: Context) {
         get() = prefs.getString("effort", Thinking.DEFAULT)!!
         set(v) = prefs.edit().putString("effort", v).apply()
 
+    /** Open at the bottom of the screen, within reach of a thumb, instead of at the top or where the bubble is. */
+    var low: Boolean
+        get() = prefs.getBoolean("low", false)
+        set(v) = prefs.edit().putBoolean("low", v).apply()
+
+    /** Understand a task said in the same breath as the name. It needs a bigger download. */
+    var oneBreath: Boolean
+        get() = prefs.getBoolean("oneBreath", false)
+        set(v) = prefs.edit().putBoolean("oneBreath", v).apply()
+
     /** ChatGPT's faster lane. It uses up the plan at least twice as quickly, so it starts off. */
     var fast: Boolean
         get() = prefs.getBoolean("fast", false)

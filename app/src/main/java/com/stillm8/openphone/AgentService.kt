@@ -109,12 +109,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
                         Config.Listens.ALWAYS -> true
                     }
                 }
-            }) {
-                main.post {
-                    getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
-                    warmUp(); overlay.assist(Ways.TALK)
-                }
-            }
+            }, object : Wake.Events {
+                private fun buzz() = getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
+                override fun onName() { main.post { buzz(); warmUp(); overlay.assist(Ways.TALK) } }
+                override fun onBreath() { main.post { buzz(); warmUp(); overlay.breath() } }
+                override fun onLevel(level: Float) { main.post { overlay.breathLevel(level) } }
+                override fun onBreathText(text: String?) { main.post { overlay.breathText(text) } }
+            })
         } else if (!config.wake) { wake?.stop(); wake = null }
     }
 

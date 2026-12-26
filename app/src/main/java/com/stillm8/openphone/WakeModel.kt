@@ -72,7 +72,7 @@ object WakeModel {
     }
 
     /** Saves [url] and returns its SHA-256. */
-    private fun fetch(url: String, to: File): String {
+    private fun fetch(url: String, to: File, most: Long = MOST): String {
         Net.http.newBuilder().followRedirects(true).build().newCall(Request.Builder().url(url).build()).execute().use { answer ->
             if (!answer.isSuccessful) throw IOException("HTTP ${answer.code}")
             val digest = MessageDigest.getInstance("SHA-256")
@@ -83,7 +83,7 @@ object WakeModel {
                     val n = from.read(part)
                     if (n < 0) break
                     size += n
-                    if (size > MOST) throw IOException("Too large")
+                    if (size > most) throw IOException("Too large")
                     digest.update(part, 0, n); out.write(part, 0, n)
                 }
             } }
@@ -92,19 +92,42 @@ object WakeModel {
     }
 
     /** Moves everything into place last, so a half-finished download is never used. */
-    fun install(packed: InputStream, folder: File) {
+    fun install(packed: InputStream, folder: File, files: List<String> = FILES) {
         val temp = File(folder.path + ".new").apply { deleteRecursively(); mkdirs() }
         ZipInputStream(packed.buffered()).use { zip ->
             while (true) {
                 val entry = zip.nextEntry ?: break
                 // Only the names we know, so nothing can be written anywhere else.
-                if (entry.name in FILES) File(temp, entry.name).apply { outputStream().use { zip.copyTo(it) }; setReadOnly() }
+                if (entry.name in files) File(temp, entry.name).apply { outputStream().use { zip.copyTo(it) }; setReadOnly() }
             }
         }
-        if (FILES.any { !File(temp, it).isFile }) { temp.deleteRecursively(); throw IOException("The download was incomplete. Try again.") }
+        if (files.any { !File(temp, it).isFile }) { temp.deleteRecursively(); throw IOException("The download was incomplete. Try again.") }
         folder.deleteRecursively()
         if (!temp.renameTo(folder)) throw IOException("Couldn’t save it. Check your free storage.")
     }
+
+    /** Writes down what was said in the same breath as the name. English only, and only downloaded when someone turns that on. */
+    private const val SPEECH_SUM = "591072417567296ab91ef3075fc98c8c0317745f71488139559786a408c825c9"
+    const val SPEECH_MB = 107
+    private val SPEECH = listOf("encoder_model.ort", "decoder_model_merged.ort", "tokens.txt")
+    private fun speech(context: Context) = File(context.filesDir, "speech-1")
+    fun speechReady(context: Context) = speech(context).isDirectory
+    fun writes(context: Context) = Config(context).let { it.oneBreath && speechReady(context) && Speech.language(context, it).startsWith("en") }
+
+    @Synchronized
+    fun downloadSpeech(context: Context) {
+        if (speechReady(context)) return
+        val packed = File(context.cacheDir, "speech.zip")
+        try {
+            val found = try { fetch("$FROM/speech-1.zip", packed, 200_000_000L) } catch (e: IOException) {
+                throw IOException("Couldn’t download it. Check your connection and try again.", e)
+            }
+            if (found != SPEECH_SUM) throw IOException("The download was damaged. Try again.")
+            packed.inputStream().use { install(it, speech(context), SPEECH) }
+        } finally { packed.delete() }
+    }
+
+    fun write(context: Context, sound: FloatArray): String? { load(folder(context)); return Breath.task(Breath.write(speech(context), sound), Config(context).name) }
 
     private var loaded = false
 

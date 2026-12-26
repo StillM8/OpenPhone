@@ -420,6 +420,7 @@ class MainActivity : Activity() {
                 "bubble".takeIf { !config.hideBubble }, "notch".takeIf { config.notch }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
                 "assistant button".takeIf { isAssistant },
             ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
+            switchRow("Open at the bottom", "Buttons and answers near your thumb. You can also drag them up or down", config.low) { config.low = it; changed() }, line(),
             switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
             switchRow("Send pictures of the screen", "Only when the text on it isn’t enough", config.sendScreenshots) { config.sendScreenshots = it }, line(),
             item("More", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}", end = chevron()) { open(Page.MORE) },
@@ -545,6 +546,7 @@ class MainActivity : Activity() {
         }), line(),
         *(if (!config.wake) emptyArray() else arrayOf(
             item("When it listens", config.listens.title, end = chevron()) { open(Page.LISTENS) }, line(),
+            switchRow("Say it all in one go", "“Hey ${config.name}, open YouTube” without a pause. English only, and it makes more mistakes than Google${if (WakeModel.speechReady(this)) "" else ". Downloads ${WakeModel.SPEECH_MB} MB first"}", config.oneBreath) { startBreath(it) }, line(),
             item("Teach it your voice", if (config.taught) "Done. Do it again if it misses you" else "Say it three times, so it knows how you say it", end = chevron()) { open(Page.TEACH) }, line(),
         )),
         item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
@@ -599,6 +601,11 @@ class MainActivity : Activity() {
                 if (config.wake && micOn && page == Page.WAYS && WakeModel.ready(this)) open(Page.TEACH)
             }
         }.start()
+    }
+
+    private fun startBreath(on: Boolean) {
+        config.oneBreath = on && WakeModel.speechReady(this)
+        if (on && !config.oneBreath) background("Downloading what it needs to write down speech, ${WakeModel.SPEECH_MB} MB") { WakeModel.downloadSpeech(this); config.oneBreath = true }
     }
 
     private fun listens() = sheet("When it listens",

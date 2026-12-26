@@ -160,10 +160,33 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun dropNeck() { neck?.let { drop(it) }; neck = null }
 
-    /** Shows a panel where the bubble was, or growing out of the notch, with its content below the camera. */
+    /** Shows a panel at the bottom, where the bubble was, or growing out of the notch with its content below the camera. */
     private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
-        val n = notch() ?: return show(view, anchored().apply { this.width = width }).also { slide(view, dp(if (config.anchorRight) 28 else -28).toFloat(), 0f) }
-        val below = if (config.clearBar) Notch.place(context).below(n) else 0
+        val n = notch().takeIf { !config.low }
+        if (n == null) {
+            show(view, resting(width))
+            if (!config.low) slide(view, dp(if (config.anchorRight) 28 else -28).toFloat(), 0f)
+            return
+        }
+        val before = neck; neck = null
+        val p = hang(view, n, width)
+        show(view, p)
+        neck = before
+        if (panel !== view) return dropNeck()
+        joint(n)
+        atNotch = true
+        unroll(view, p.y == n.top && n.top == 0, p.y > n.top && before == null)
+    }
+
+    /** Where a panel goes that isn't at the notch. */
+    private fun resting(width: Int) = if (config.low) params(width, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply { y = dp(24) }
+        else atEdge().apply { this.width = width }
+
+    private fun belowBar(n: Notch.Shape) = if (config.clearBar) Notch.place(context).below(n) else 0
+
+    /** Dresses a panel for the notch and says where its window goes. */
+    private fun hang(view: View, n: Notch.Shape, width: Int): WindowManager.LayoutParams {
+        val below = belowBar(n)
         view.minimumWidth = n.width
         view.background = island(n, 24).apply {
             // Its upper corners are round, unless the piece above is just as wide.
@@ -171,17 +194,32 @@ class Overlay(private val context: Context, private val host: Host) {
             if (below > 0) cornerRadii = FloatArray(8) { r }
         }
         view.setPadding(dp(10), if (below > 0) dp(6) else n.height, dp(8), dp(6))
-        val before = neck; neck = null
-        show(view, anchored().apply { this.width = width; if (below > 0) y = below })
-        neck = before
-        if (below == 0 || panel !== view) dropNeck()
-        else if (before == null) neck = View(context).apply { background = GradientDrawable().apply { setColor(Color.BLACK) } }.also {
+        return anchored().apply { this.width = width; if (below > 0) y = below }
+    }
+
+    /** Puts the black piece between the camera and a panel below the clock, where it is needed. */
+    private fun joint(n: Notch.Shape) {
+        val below = belowBar(n)
+        if (below == 0) dropNeck()
+        else if (neck == null) neck = View(context).apply { background = GradientDrawable().apply { setColor(Color.BLACK) } }.also {
             put(it, anchored().apply {
-                title = "OpenPhone notch"; this.width = n.width; y = n.top; height = below - n.top
+                title = "OpenPhone notch"; width = n.width; y = n.top; height = below - n.top
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             })
         }
-        if (panel === view) { atNotch = true; unroll(view, below == 0 && n.top == 0, below > 0 && before == null) }
+    }
+
+    /** After dragging, a panel settles at the top or the bottom, and the next ones open there too. It stays the same window, so listening goes on. */
+    private fun settle(view: View, low: Boolean) {
+        config.low = low
+        val width = (view.layoutParams as WindowManager.LayoutParams).width
+        val n = notch().takeIf { !low }
+        if (n != null) { move(view, hang(view, n, width)); joint(n); atNotch = true } else {
+            dropNeck(); atNotch = false
+            view.minimumWidth = 0; view.background = ui.surface(22); view.setPadding(dp(8), dp(4), dp(6), dp(4))
+            move(view, resting(width))
+        }
+        slide(view, 0f, dp(if (low) -24 else 24).toFloat())
     }
 
     private var lastSize = 0 to 0
@@ -433,17 +471,19 @@ class Overlay(private val context: Context, private val host: Host) {
         val slop = ViewConfiguration.get(context).scaledTouchSlop
         var downX = 0f; var downY = 0f; var fromX = 0; var fromY = 0
         var moved = false; var held = false
+        // Panels, but not the bubble, live at the top or the bottom.
+        val docked = anchor && !floats
         val hold = Runnable { held = true; onHold?.invoke() }
         handle.setOnTouchListener { v, e ->
             val view = if (floats) bubble else panel
             if (view == null || held && e.actionMasked != MotionEvent.ACTION_DOWN) return@setOnTouchListener true
             val p = view.layoutParams as WindowManager.LayoutParams
             when (e.actionMasked) {
-                // At the notch it stays put.
-                MotionEvent.ACTION_MOVE -> if (!anchor || floats || notch() == null) {
+                // What rests around the notch stays put.
+                MotionEvent.ACTION_MOVE -> if (!anchor || floats || !idle || notch() == null) {
                     val dx = (e.rawX - downX).toInt()
                     val dy = (e.rawY - downY).toInt()
-                    if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold) }
+                    if (!moved && hypot(dx.toFloat(), dy.toFloat()) > slop) { moved = true; v.removeCallbacks(hold); if (docked) dropNeck() }
                     if (moved) {
                         if (onHide != null) { showBin(); overBin(e.rawX, e.rawY) }
                         p.x = fromX + if (p.gravity and Gravity.HORIZONTAL_GRAVITY_MASK == Gravity.RIGHT) -dx else dx
@@ -462,6 +502,7 @@ class Overlay(private val context: Context, private val host: Host) {
                     hideBin()
                     if (hide) onHide!!()
                     else if (!moved) onTap?.invoke()
+                    else if (docked && (config.low || notch() != null || e.rawY > screenH * 0.8f)) settle(view, e.rawY > screenH * if (config.low || notch() != null) 0.5f else 0.8f)
                     else if (anchor) {
                         config.anchorRight = e.rawX > screenW / 2
                         config.anchorY = (p.y.toFloat() / screenH).coerceIn(0f, 0.85f)
@@ -654,6 +695,29 @@ class Overlay(private val context: Context, private val host: Host) {
             Log.w("OpenPhone", "Voice: the phone blocked the voice screen")
             voiceText(emptyList(), "Your phone blocked the voice window. Allow pop-up windows from the background for OpenPhone, or type instead.")
         }, 2500)
+    }
+
+    private var breathing: Triple<View, TextView, WaveView>? = null
+    private var breathAdd = false
+
+    /** The task came in the same breath as the name: it is being recorded already, so this only shows it. */
+    fun breath() {
+        if (answer != null || adding) return
+        breathAdd = panel?.tag is TextView
+        config.lastVoice = true
+        if (breathAdd) { adding = true; host.onPause(true) }
+        breathing = listeningPanel(breathAdd, "Listening…")
+    }
+
+    fun breathLevel(level: Float) { breathing?.third?.target = level }
+
+    /** Nothing happens when the user closed it in the meantime. */
+    fun breathText(text: String?) {
+        val (view, _, _) = breathing ?: return
+        breathing = null
+        if (panel !== view) return
+        // The whole of it goes along too, marked as heard, because the small model makes more mistakes than Google.
+        if (text != null) send(text, breathAdd, listOf("$text (written down by a small model that often gets words wrong; it may start with a garbled “Hey ${config.name}”)")) else showListening(breathAdd, again = true)
     }
 
     /** Tries Google's online service first, twice if the connection fails, then the phone's own, then the phone's voice box. */

@@ -21,7 +21,7 @@ object AppNames {
         }.take(5)
     }
 
-    private fun distance(a: String, b: String): Int {
+    fun distance(a: String, b: String): Int {
         var row = IntArray(b.length + 1) { it }
         for (i in 1..a.length) {
             val next = IntArray(b.length + 1); next[0] = i

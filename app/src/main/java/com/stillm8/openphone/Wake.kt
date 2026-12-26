@@ -14,7 +14,16 @@ import com.k2fsa.sherpa.onnx.KeywordSpotter
  * Waits for "Hey OpenPhone" with a small model on the phone. Sound is checked in memory and thrown away:
  * nothing is saved or sent. [wanted] says whether it may listen right now; the microphone is let go as soon as it can't.
  */
-class Wake(private val context: Context, private val wanted: () -> Boolean, private val heard: () -> Unit) {
+class Wake(private val context: Context, private val wanted: () -> Boolean, private val events: Events) {
+    interface Events {
+        fun onName()
+        /** The user went on talking, so this keeps listening. */
+        fun onBreath()
+        fun onLevel(level: Float)
+        /** Null when it could not be understood. */
+        fun onBreathText(text: String?)
+    }
+
     @Volatile private var alive = true
     private val thread = Thread({ guard() }, "wake").apply { priority = Thread.MIN_PRIORITY + 1; start() }
 
@@ -38,12 +47,12 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
                 if (!wanted() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
                     Thread.sleep(400); continue
                 }
-                if (hear(spotter)) { heard(); Thread.sleep(1500) }
+                if (hear(spotter)) Thread.sleep(1500)
             }
         } finally { spotter.release() }
     }
 
-    /** True when the phrase was said; false when it had to stop listening. */
+    /** True when the phrase was said and passed on; false when it had to stop listening. */
     @SuppressLint("MissingPermission")
     private fun hear(spotter: KeywordSpotter): Boolean {
         val least = AudioRecord.getMinBufferSize(RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
@@ -55,6 +64,8 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
             Log.i("OpenPhone", "Wake phrase: listening")
             val chunk = ShortArray(RATE / 10)
             var count = 0
+            var fed = 0L
+            val breath = if (WakeModel.writes(context)) Breath() else null
             while (alive && wanted()) {
                 val n = mic.read(chunk, 0, chunk.size)
                 if (n <= 0) { Thread.sleep(1000); return false }
@@ -64,10 +75,18 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
                     if (now != muted) Log.w("OpenPhone", "Wake phrase: muted by the phone=$now")
                     muted = now
                 }
-                stream.acceptWaveform(FloatArray(n) { chunk[it] / 32768f }, RATE)
+                val sound = FloatArray(n) { chunk[it] / 32768f }
+                breath?.add(sound)
+                stream.acceptWaveform(sound, RATE)
+                fed += n
                 while (spotter.isReady(stream)) {
                     spotter.decode(stream)
-                    if (spotter.getResult(stream).keyword.isNotEmpty()) { Log.i("OpenPhone", "Wake phrase: heard"); return true }
+                    val found = spotter.getResult(stream)
+                    if (found.keyword.isNotEmpty()) {
+                        Log.i("OpenPhone", "Wake phrase: heard")
+                        if (breath == null || !goOn(mic, chunk, breath, fed.toFloat() / RATE - (found.timestamps.lastOrNull() ?: 0f))) { mic.stop(); events.onName() }
+                        return true
+                    }
                 }
             }
             return false
@@ -76,6 +95,30 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
             mic.release()
             stream.release()
         }
+    }
+
+    /** True when the task came in the same breath and was dealt with here. */
+    private fun goOn(mic: AudioRecord, chunk: ShortArray, breath: Breath, ago: Float): Boolean {
+        breath.named(ago)
+        var talking = false
+        while (alive) {
+            val n = mic.read(chunk, 0, chunk.size)
+            if (n <= 0) break
+            when (breath.add(FloatArray(n) { chunk[it] / 32768f })) {
+                Breath.State.PAUSED -> return false
+                Breath.State.TALKING -> { if (!talking) { talking = true; Log.i("OpenPhone", "Voice: same breath"); events.onBreath() }; events.onLevel(breath.level) }
+                Breath.State.DONE -> break
+                Breath.State.WAITING -> Unit
+            }
+        }
+        if (!talking) return false
+        mic.stop()
+        val began = System.currentTimeMillis()
+        val text = runCatching { WakeModel.write(context, breath.sound()) }
+            .onFailure { Log.w("OpenPhone", "Writing it down failed: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
+        Log.i("OpenPhone", "Voice: written on the phone in ${System.currentTimeMillis() - began} ms, words: ${text != null}")
+        events.onBreathText(text)
+        return true
     }
 
     companion object {

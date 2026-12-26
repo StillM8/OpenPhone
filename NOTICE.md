@@ -38,6 +38,9 @@ both under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 Names other than "OpenPhone" are looked up in a pronunciation list from the same model, which is based on the
 [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict), Copyright (c) 1993-2015 Carnegie Mellon University.
 
+The switch "Say it all in one go" downloads [Moonshine Base](https://github.com/moonshine-ai/moonshine), Copyright (c) 2025 Useful Sensors, Inc. (dba Moonshine AI), whose English
+models are under the MIT License. The license comes with the download. `OfflineRecognizer.kt` is shortened from sherpa-onnx as well.
+
 ## Connections
 
 [OkHttp](https://github.com/square/okhttp) and [Okio](https://github.com/square/okio), Copyright Square, Inc., under the
