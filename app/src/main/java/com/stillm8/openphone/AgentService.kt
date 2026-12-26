@@ -281,6 +281,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                         return@execute
                     }
                 }
+                follow(true)
                 val history = mutableListOf<String>()
                 val known = config.plan(task)
                 if (known != null) {
@@ -300,7 +301,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 }
             } catch (e: Exception) {
                 finish(id, "Stopped: ${e.message ?: e.javaClass.simpleName}")
-            }
+            } finally { runCatching { follow(false) } }
         }
     }
 
@@ -343,6 +344,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
         remember(current, message)
         main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message) } }
     }
+
+    /**
+     * Android keeps a copy of the screen for this service and only updates it when told about changes. Without these events
+     * some phones, such as Xiaomi's, go on handing out the page as it was before scrolling. They are only needed during a task.
+     */
+    private fun follow(on: Boolean) = onMain {
+        serviceInfo = serviceInfo?.apply { eventTypes = if (on) CHANGES else AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED } ?: return@onMain
+    }
+
+    /** Throws the copy away, so the next look is at the real screen. Before Android 13, setting the service up again does that. */
+    private fun forgetScreen() = onMain { if (Build.VERSION.SDK_INT >= 33) clearCache() else serviceInfo = serviceInfo ?: return@onMain }
 
     private fun readScreen(): Screen {
         val app = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }
@@ -510,6 +522,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** The screen just before the last step, to tell whether the step had any effect. */
     private var lastOutline = ""
 
+    /** Which way the last swipe went, to look on in the same direction. */
+    private var lastSwipe = ""
+
     private enum class Next { CONTINUE, ASK_AGAIN, END }
 
     /** Carries out one step on [screen]. [seen] is true when the model chose it looking at this very screen. */
@@ -536,6 +551,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val byLabel = action is Action.Tap && action.label != null
         if (needsElement && element == null && !seen) {
             // A planned step can arrive before its screen has finished loading.
+            forgetScreen()
             val deadline = System.currentTimeMillis() + if (byLabel) 600 else 2000
             while (element == null && System.currentTimeMillis() < deadline && id == run) {
                 Thread.sleep(150)
@@ -545,32 +561,34 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (Policy.blockedApp(now.pkg)) { finish(id, BLOCKED); return Next.END }
         }
         if (byLabel && element == null) {
-            // Looking further down a list needs no model.
-            var scrolls = 0
-            while (element == null && scrolls++ < 8 && id == run) {
-                // A page with a shrinking title has a list inside a list; when the outer one is at its end, the inner one still moves.
-                val lists = now.elements.filter { it.node.isScrollable }.sortedByDescending { it.bounds.width() * it.bounds.height() }
-                val b = (lists.firstOrNull() ?: break).bounds
-                val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * 0.7f) }
-                Thread.sleep(there)
-                if (id != run) return Next.END
-                if (!onMain { lists.any { it.node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) }.also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * 0.35f, 260) } }) {
-                    // The end. The last scroll may still have been moving when it was read.
-                    Thread.sleep(250)
-                    now = onMain { readScreen() }
+            // Looking through the rest of a list needs no model: first the way it was going, then the other way.
+            val pkg = now.pkg
+            for (down in if (lastSwipe == "down") listOf(false, true) else listOf(true, false)) {
+                var scrolls = 0
+                while (element == null && scrolls++ < 12 && id == run && now.pkg == pkg) {
+                    // A page with a shrinking title has a list inside a list; when the outer one is at its end, the inner one still moves.
+                    val lists = now.elements.filter { it.node.isScrollable }.sortedByDescending { it.bounds.width() * it.bounds.height() }
+                    val b = (lists.firstOrNull() ?: break).bounds
+                    val there = onMain { overlay.cursorTo(b.exactCenterX(), b.top + b.height() * if (down) 0.7f else 0.35f) }
+                    Thread.sleep(there)
+                    if (id != run) return Next.END
+                    val way = if (down) AccessibilityNodeInfo.ACTION_SCROLL_FORWARD else AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD
+                    val moved = onMain {
+                        lists.any { it.node.performAction(way) }.also { if (it) overlay.cursorDrag(b.exactCenterX(), b.top + b.height() * if (down) 0.35f else 0.7f, 260) }
+                    }
+                    // At the end, the last scroll may still have been moving when it was read.
+                    now = if (moved) settle() else { Thread.sleep(250); forgetScreen(); onMain { readScreen() } }
                     element = locate(now)
-                    break
+                    if (!moved) break
                 }
-                val pkg = now.pkg
-                now = settle()
-                if (now.pkg != pkg) break
-                element = locate(now)
+                if (element != null || id != run || now.pkg != pkg) break
             }
+            if (id != run) return Next.END
         }
         val text = describe(action, element)
         if (needsElement && element == null) {
             Log.i("OpenPhone", "Step ${action.javaClass.simpleName} not found on screen")
-            history.add("Not on screen: $text")
+            history.add(if (byLabel) "Not on this page, looked through the whole list: $text" else "Not on screen: $text")
             return Next.ASK_AGAIN
         }
         if (action is Action.Point) {
@@ -616,6 +634,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         note(action, element, now, asked)
         val began = System.currentTimeMillis()
         val ok = perform(action, element)
+        lastSwipe = (action as? Action.Swipe)?.direction.orEmpty()
         // The kind of step only; what is on screen never goes to the log.
         Log.i("OpenPhone", "Step ${action.javaClass.simpleName} ok=$ok in ${System.currentTimeMillis() - began} ms")
         if (ok && action is Action.Type && !Policy.isSearch(element?.purpose.orEmpty())) draft = action.text
@@ -888,6 +907,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
         /** Lets an open settings page show that access was just switched on. */
         var onConnected: (() -> Unit)? = null
+        private const val CHANGES = AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED or
+            AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
+            AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_CLICKED
         const val MAX_TURNS = 40
         /** Seconds to stop something the user asked to send. */
         const val COUNTDOWN = 4

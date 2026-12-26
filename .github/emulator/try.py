@@ -16,7 +16,9 @@ class FakeAI(BaseHTTPRequestHandler):
         asked.append(text)
         turn = len(asked)
         if turn == 1:
-            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "down"}, {"action": "swipe", "direction": "up"},
+            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "up"}, {"action": "swipe", "direction": "up"},
+                     # Above what is on screen now, so it has to look back up.
+                     {"action": "tap", "label": "Network & internet"}, {"action": "back"},
                      {"action": "tap", "label": "Display"}]
         else:
             steps = [{"action": "done", "summary": "Display settings are open"}]
@@ -131,12 +133,12 @@ def task(name):
     sh("input text 'show%sme%show%sbright%sthis%sis'")
     time.sleep(1)
     shot(f"{name}-1-typing")
-    rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "25", "/sdcard/task.mp4"])
+    rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "40", "/sdcard/task.mp4"])
     time.sleep(1.5)
     sh("input keyevent 66")
     expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 20))
     shot(f"{name}-2-working")
-    expect(f"{name}: the task finishes", until(lambda: len(asked) >= 2, 30))
+    expect(f"{name}: the task finishes", until(lambda: len(asked) >= 2, 45))
     time.sleep(0.8)
     shot(f"{name}-3-result")
     expect(f"{name}: it ended on the Display page", bool(asked) and "com.android.settings" in asked[-1] and "Brightness" in asked[-1])
