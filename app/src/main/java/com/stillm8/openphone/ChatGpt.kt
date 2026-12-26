@@ -2,10 +2,11 @@ package com.stillm8.openphone
 
 import android.content.Context
 import org.json.JSONObject
-import java.net.HttpURLConnection
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.net.URL
 import java.util.UUID
 
 /**
@@ -125,14 +126,9 @@ class ChatGpt(context: Context) {
         val account = account() ?: return true
         val revoked = runCatching {
             val url = get("https://auth.openai.com/.well-known/openid-configuration").getString("revocation_endpoint")
-            val c = open(url)
-            c.requestMethod = "POST"
-            c.doOutput = true
-            c.outputStream.use {
-                it.write(OAuth.form(mapOf("token" to account.getString("refresh_token"),
-                    "token_type_hint" to "refresh_token", "client_id" to account.getString("client_id"))).toByteArray())
-            }
-            c.responseCode == 200
+            val form = OAuth.form(mapOf("token" to account.getString("refresh_token"),
+                "token_type_hint" to "refresh_token", "client_id" to account.getString("client_id")))
+            Net.http.newCall(Request.Builder().url(url).post(form.toRequestBody(FORM)).build()).execute().use { it.code == 200 }
         }.getOrDefault(false)
         config.setSecret("chatgpt", "")
         save(JSONObject().put("client_id", account.getString("client_id")))
@@ -140,35 +136,20 @@ class ChatGpt(context: Context) {
         return revoked
     }
 
-    private fun open(url: String) = (URL(url).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        instanceFollowRedirects = false
+    private fun read(request: Request): JSONObject = Net.http.newCall(request).execute().use {
+        check(it.code == 200) { "ChatGPT sign-in error ${it.code}. Try signing in again." }
+        JSONObject(it.body.string())
     }
 
-    private fun read(c: HttpURLConnection): JSONObject {
-        val code = c.responseCode
-        check(code == 200) { "ChatGPT sign-in error $code. Try signing in again." }
-        return JSONObject(c.inputStream.bufferedReader().use { it.readText() })
-    }
+    private fun get(url: String, token: String? = null): JSONObject =
+        read(Request.Builder().url(url).apply { if (token != null) header("Authorization", "Bearer $token") }.build())
 
-    private fun get(url: String, token: String? = null): JSONObject {
-        val c = open(url)
-        if (token != null) c.setRequestProperty("Authorization", "Bearer $token")
-        return read(c)
-    }
-
-    private fun post(url: String, values: Map<String, String>): JSONObject {
-        val c = open(url)
-        c.requestMethod = "POST"
-        c.doOutput = true
-        c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
-        c.outputStream.use { it.write(OAuth.form(values).toByteArray()) }
-        return read(c)
-    }
+    private fun post(url: String, values: Map<String, String>): JSONObject =
+        read(Request.Builder().url(url).post(OAuth.form(values).toRequestBody(FORM)).build())
 
     private companion object {
         val lock = Any()
+        val FORM = "application/x-www-form-urlencoded".toMediaType()
         @Volatile var pending: ServerSocket? = null
     }
 }

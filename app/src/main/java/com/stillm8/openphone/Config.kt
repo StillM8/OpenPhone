@@ -69,11 +69,10 @@ class Config(context: Context) {
         set(v) = prefs.edit().putBoolean("hideBubble", v).apply()
 
     /**
-     * The quiet notification. On by itself while the bubble is hidden, so there is always a way back, and on Xiaomi phones,
-     * where it is also what keeps OpenPhone from being closed in the background.
+     * The quiet notification. On by itself only while the bubble is hidden, so there is always a way back.
      */
     var notification: Boolean
-        get() = prefs.getBoolean("notification", hideBubble || XIAOMI)
+        get() = prefs.getBoolean("notification", hideBubble)
         set(v) = prefs.edit().putBoolean("notification", v).apply()
 
     /** Sit around the camera at the top instead of at the edge. */

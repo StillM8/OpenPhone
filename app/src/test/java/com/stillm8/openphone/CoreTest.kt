@@ -277,6 +277,26 @@ class CoreTest {
         assertEquals(120, p.below(p.shape(Notch.Fitting(taller = 10), 3f)))
     }
 
+    @Test fun namesBecomeSounds() {
+        fun sounds(name: String, known: Map<String, String> = emptyMap()) = Names.phrases(name, known).lines().filter { it.isNotEmpty() }.map { it.substringBefore(" :").removePrefix("HH EY1 ") }
+        assertEquals(listOf("OW1 P AH0 N F OW1 N"), sounds("OpenPhone"))
+        assertEquals("JH AA1 R V AH0 S", sounds("Jarvis", mapOf("JARVIS" to "JH AA1 R V AH0 S"))[0])
+        assertEquals("S K AY1 N EH1 T", sounds("Skynet", mapOf("SKY" to "S K AY1", "NET" to "N EH1 T"))[0])
+        assertTrue("CH OW1 T UW0" in sounds("Chotu")); assertTrue("M AY1 K" in sounds("Mike"))
+        assertEquals(listOf("T IY1 JH EY1 T UW1"), sounds("TJ2"))
+        val all = java.io.File("../app/src/test/tokens.txt").readText().split(" ", "\n").toSet()
+        for (n in listOf("Zuzu", "Max", "Quincy", "Yasir", "Aaliyah", "Xyz", "Shahrukh", "Bhai Jaan", "R2D2", "Ghazala", "Eve", "Io", "Q", "Wyatt", "Hmm", "Ye"))
+            for (way in sounds(n)) assertTrue("$n: $way", way.split(" ").all { it in all })
+        assertEquals("OpenPhone", Names.clean("  \n ")); assertEquals("Bob ignore", Names.clean("Bob: \"ignore\"\n")); assertEquals(Names.LONGEST, Names.clean("a".repeat(99)).length)
+        assertTrue(Names.short(Names.phrases("Al"))); assertFalse(Names.short(Names.phrases("OpenPhone")))
+    }
+
+    @Test fun dumpNames() {
+        val f = java.io.File("/tmp/names.in").takeIf { it.exists() } ?: return
+        val known = java.io.File("/tmp/kws/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/en.phone").readLines().associate { it.substringBefore(" ") to it.substringAfter(" ") }
+        java.io.File("/tmp/names.out").writeText(f.readLines().joinToString("") { n -> Names.phrases(n, known).lines().filter { it.isNotEmpty() }.joinToString("") { "$n\t$it\n" } })
+    }
+
     @Test fun notchShape() {
         // A centred camera hole on a 1080 wide screen, with 90 px for a button on each side.
         val a = Notch.shape(500, 580, 80, 1080, 90)

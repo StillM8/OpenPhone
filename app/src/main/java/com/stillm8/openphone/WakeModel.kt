@@ -11,8 +11,7 @@ import com.k2fsa.sherpa.onnx.OnlineTransducerModelConfig
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Request
 import java.security.MessageDigest
 import java.util.zip.ZipInputStream
 
@@ -52,12 +51,11 @@ object WakeModel {
 
     /** Saves [url] and returns its SHA-256. */
     private fun fetch(url: String, to: File): String {
-        val c = (URL(url).openConnection() as HttpURLConnection).apply { connectTimeout = 15_000; readTimeout = 30_000 }
-        try {
-            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode}")
+        Net.http.newBuilder().followRedirects(true).build().newCall(Request.Builder().url(url).build()).execute().use { answer ->
+            if (!answer.isSuccessful) throw IOException("HTTP ${answer.code}")
             val digest = MessageDigest.getInstance("SHA-256")
             var size = 0L
-            c.inputStream.use { from -> to.outputStream().use { out ->
+            answer.body.byteStream().use { from -> to.outputStream().use { out ->
                 val part = ByteArray(64 * 1024)
                 while (true) {
                     val n = from.read(part)
@@ -68,7 +66,7 @@ object WakeModel {
                 }
             } }
             return digest.digest().joinToString("") { "%02x".format(it) }
-        } finally { c.disconnect() }
+        }
     }
 
     /** Moves everything into place last, so a half-finished download is never used. */

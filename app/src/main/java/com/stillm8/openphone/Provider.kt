@@ -3,12 +3,16 @@ package com.stillm8.openphone
 import android.util.Log
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
+import okhttp3.Call
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
 
 abstract class Model {
-    private val active: MutableSet<HttpURLConnection> = ConcurrentHashMap.newKeySet()
+    private val active: MutableSet<Call> = ConcurrentHashMap.newKeySet()
     @Volatile private var cancelled = false
 
     /** [onText] gets everything written so far, each time more arrives. */
@@ -20,44 +24,28 @@ abstract class Model {
     /** Drops the request in flight. Call off the main thread. */
     fun cancel() {
         cancelled = true
-        active.forEach { it.disconnect() }
+        active.forEach { it.cancel() }
     }
 
     /** Sends JSON and hands the open response to [read]. Logs timings only, never content. */
-    protected fun post(url: String, body: JSONObject, token: String, timeoutMs: Int, accept: String, read: (HttpURLConnection) -> String): String {
+    protected fun post(url: String, body: JSONObject, token: String, timeoutMs: Int, accept: String, read: (InputStream) -> String): String {
         val bytes = body.toString().toByteArray()
-        val c = URL(url).openConnection() as HttpURLConnection
-        active.add(c)
+        val request = Request.Builder().url(url).post(bytes.toRequestBody("application/json".toMediaType())).header("Accept", accept)
+            // Compressed event streams can be held back until a block fills up.
+            .header("Accept-Encoding", "identity")
+        if (token.isNotBlank()) request.header("Authorization", "Bearer $token")
+        val call = Net.http.newBuilder().readTimeout(timeoutMs.toLong(), TimeUnit.MILLISECONDS).build().newCall(request.build())
+        active.add(call)
         try {
             check(!cancelled) { "Cancelled" }
-            c.requestMethod = "POST"
-            c.connectTimeout = 15_000
-            c.readTimeout = timeoutMs
-            c.instanceFollowRedirects = false
-            c.doOutput = true
-            c.setFixedLengthStreamingMode(bytes.size)
-            c.setRequestProperty("Content-Type", "application/json")
-            c.setRequestProperty("Accept", accept)
-            // Compressed event streams can be held back until a block fills up.
-            c.setRequestProperty("Accept-Encoding", "identity")
-            if (token.isNotBlank()) c.setRequestProperty("Authorization", "Bearer $token")
             val start = System.currentTimeMillis()
-            c.outputStream.use { it.write(bytes) }
-            val sent = System.currentTimeMillis()
-            val code = c.responseCode
-            Log.i("OpenPhone", "HTTP $code: sent ${bytes.size / 1024} KB in ${sent - start} ms, answered after ${System.currentTimeMillis() - sent} ms")
-            if (code !in 200..299) {
-                val error = c.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                throw IllegalStateException("AI provider error $code: ${error.take(200)}")
+            // Closing the answer keeps the connection, so the next step skips the handshake.
+            return call.execute().use { answer ->
+                Log.i("OpenPhone", "HTTP ${answer.code}: sent ${bytes.size / 1024} KB, answered after ${System.currentTimeMillis() - start} ms")
+                check(answer.isSuccessful) { "AI provider error ${answer.code}: ${answer.body.string().take(200)}" }
+                read(answer.body.byteStream())
             }
-            // The stream is closed but the connection is kept, so the next step skips the handshake.
-            return read(c)
-        } catch (e: Exception) {
-            c.disconnect()
-            throw e
-        } finally {
-            active.remove(c)
-        }
+        } finally { active.remove(call) }
     }
 }
 
@@ -83,7 +71,7 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String, private
         return post("${OAuth.RESOURCE}/responses", body, chatGpt.accessToken(), Thinking.timeoutMs(effort), "text/event-stream") { c ->
             val opened = System.currentTimeMillis()
             var first = true
-            c.inputStream.bufferedReader().useLines { lines ->
+            c.bufferedReader().useLines { lines ->
                 OAuth.readStream(lines.onEach {
                     if (first && "output_text.delta" in it) {
                         first = false
@@ -120,7 +108,7 @@ class Provider(
         )
         if (effort != null) body.put("reasoning_effort", effort)
         return post("$baseUrl/chat/completions", body, apiKey, Thinking.timeoutMs(effort ?: "medium"), "application/json") { c ->
-            JSONObject(c.inputStream.bufferedReader().use { it.readText() })
+            JSONObject(c.bufferedReader().use { it.readText() })
                 .getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content")
         }
     }

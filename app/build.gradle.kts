@@ -21,6 +21,8 @@ android {
 }
 
 dependencies {
+    // Tries IPv4 and IPv6 at once. The one in Android waits on a broken IPv6 for 15 seconds an address.
+    implementation("com.squareup.okhttp3:okhttp:5.0.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

@@ -32,7 +32,7 @@ object Ways {
 
     /** The quiet notification, or null when the settings don't ask for one. */
     fun notification(context: Context, config: Config): Notification? {
-        if (!config.notification && !config.wake) return null
+        if (!config.notification) return null
         context.getSystemService(NotificationManager::class.java).createNotificationChannel(NotificationChannel(CHANNEL, "Open OpenPhone", NotificationManager.IMPORTANCE_LOW).apply { setShowBadge(false) })
         fun action(name: String, how: String) = Notification.Action.Builder(null as Icon?, name, pending(context, how)).build()
         return Notification.Builder(context, CHANNEL)
