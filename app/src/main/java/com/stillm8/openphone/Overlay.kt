@@ -122,8 +122,10 @@ class Overlay(private val context: Context, private val host: Host) {
         Gravity.TOP or if (config.anchorRight) Gravity.RIGHT else Gravity.LEFT, false,
     ).apply { y = (config.anchorY * screenH).toInt() }
 
+    /** Drawn over the status bar, but kept on the screen: beside a camera in the corner, a wide panel moves inwards. */
     private fun WindowManager.LayoutParams.overStatusBar() {
-        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS
+        flags = flags or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+        setFitInsetsTypes(0)
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 
@@ -171,7 +173,8 @@ class Overlay(private val context: Context, private val host: Host) {
                 v.removeOnLayoutChangeListener(this)
                 lastSize = v.width to v.height
                 if (fromW == 0 || fromW == v.width && fromH == v.height) return
-                v.pivotX = v.width / 2f; v.pivotY = 0f
+                val at = IntArray(2).also { v.getLocationOnScreen(it) }
+                v.pivotX = notch()?.let { (it.center - at[0]).toFloat().coerceIn(0f, v.width.toFloat()) } ?: (v.width / 2f); v.pivotY = 0f
                 v.scaleX = (fromW.toFloat() / v.width).coerceAtMost(1f); v.scaleY = (fromH.toFloat() / v.height).coerceAtMost(1f)
                 v.animate().scaleX(1f).scaleY(1f).setDuration(260).setInterpolator(ui.ease).start()
             }

@@ -16,7 +16,7 @@ class FakeAI(BaseHTTPRequestHandler):
         asked.append(text)
         turn = len(asked)
         if turn == 1:
-            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "up"}, {"action": "swipe", "direction": "down"},
+            steps = [{"action": "open_app", "name": "Settings"}, {"action": "swipe", "direction": "down"}, {"action": "swipe", "direction": "up"},
                      {"action": "tap", "label": "Display"}]
         else:
             steps = [{"action": "done", "summary": "Display settings are open"}]
@@ -118,18 +118,22 @@ shot("1-bubble")
 
 
 
+def typing():
+    return re.search(rf"mCurrentFocus=Window\{{\w+ u0 {re.escape(PKG)}\}}", windows()) is not None
+
+
 def task(name):
     """Types a task, records the screen and checks that the cursor comes, the steps happen and the cursor goes."""
     asked.clear()
     open_with("type")
-    expect(f"{name}: the text box opens", until(lambda: re.search(rf"mCurrentFocus=Window\{{\w+ u0 {re.escape(PKG)}\}}", windows()) is not None))
+    expect(f"{name}: the text box opens", until(typing))
     sh("input text 'show%sme%show%sbright%sthis%sis'")
     time.sleep(1)
     shot(f"{name}-1-typing")
     rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "25", "/sdcard/task.mp4"])
     time.sleep(1.5)
     sh("input keyevent 66")
-    expect(f"{name}: the cursor appears", until(lambda: ours() >= 2, 20))
+    expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 20))
     shot(f"{name}-2-working")
     expect(f"{name}: the task finishes", until(lambda: len(asked) >= 2, 30))
     time.sleep(0.8)

@@ -50,6 +50,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onServiceConnected() {
         overlay = Overlay(this, this)
         running = this
+        onConnected?.invoke()
         overlay.showBubble()
         accessibilityButtonController.registerAccessibilityButtonCallback(button)
         applyWays()
@@ -815,6 +816,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
         /** The running service, for the app's own screens. */
         @Volatile var running: AgentService? = null
             private set
+
+        /** Lets an open settings page show that access was just switched on. */
+        var onConnected: (() -> Unit)? = null
         const val MAX_TURNS = 40
         /** Seconds to stop something the user asked to send. */
         const val COUNTDOWN = 4

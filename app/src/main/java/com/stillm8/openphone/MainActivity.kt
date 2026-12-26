@@ -59,7 +59,12 @@ class MainActivity : Activity() {
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("page", page.name) }
 
     /** Permissions change outside the app, so show their real state on the way back. */
-    override fun onResume() { super.onResume(); if (page != Page.KEY) render() }
+    override fun onResume() {
+        super.onResume()
+        AgentService.onConnected = { if (page != Page.KEY) render() }
+        if (page != Page.KEY) render()
+    }
+    override fun onPause() { AgentService.onConnected = null; super.onPause() }
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
     @Deprecated("Deprecated in Java")
