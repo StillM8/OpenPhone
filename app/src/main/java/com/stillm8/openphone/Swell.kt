@@ -3,21 +3,18 @@ package com.stillm8.openphone
 import android.animation.Animator
 import android.animation.AnimatorListenerAdapter
 import android.animation.ValueAnimator
+import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.view.View
 import android.view.animation.LinearInterpolator
-import kotlin.math.PI
-import kotlin.math.cos
-import kotlin.math.exp
-import kotlin.math.pow
-import kotlin.math.sin
 
 /**
- * Carries a panel up from below the screen the way a wave lifts something that floats, or lets it sink again.
- * A window can't draw outside itself, so this draws the panel on its way and the real one shows once it has settled.
+ * Carries a panel in from the edge of the screen it belongs to, or out again, in the [motion] the user chose.
+ * A window can't draw outside itself, so this draws the panel on its way and the real one shows once it is there.
  */
-class Swell(context: Context, private val panel: View) : View(context) {
+@SuppressLint("ViewConstructor")
+class Swell(context: Context, private val panel: View, private val motion: Motion, private val fromTop: Boolean) : View(context) {
     private val at = IntArray(2)
     private val mine = IntArray(2)
     private var part = 0f
@@ -41,23 +38,16 @@ class Swell(context: Context, private val panel: View) : View(context) {
         // Asked every time, because the keyboard may move the panel meanwhile.
         panel.getLocationOnScreen(at); getLocationOnScreen(mine)
         val x = (at[0] - mine[0]).toFloat(); val y = (at[1] - mine[1]).toFloat()
-        val away = (height - y).coerceAtLeast(panel.height.toFloat())
-        c.translate(x, y + away * if (up) rise(part) else sink(part))
-        c.rotate(sway(part) * if (up) 1f else 0.5f, panel.width / 2f, panel.height / 2f)
+        val away = if (fromTop) -(y + panel.height) else (height - y).coerceAtLeast(panel.height.toFloat())
+        // Closing is opening backwards, but for how far it is.
+        val open = if (up) part else 1 - part
+        val w = panel.width.toFloat(); val h = panel.height.toFloat()
+        c.translate(x, y + away * if (up) motion.away(part) else motion.leaves(part))
+        c.rotate(motion.lean(part) * if (up) 1f else 0.5f, w / 2, h / 2)
+        motion.size(open).let { c.scale(it, it, w / 2, if (fromTop) 0f else h) }
+        val seen = (255 * motion.seen(open)).toInt()
+        val layer = if (seen < 255) c.saveLayerAlpha(0f, 0f, w, h, seen) else c.save()
         panel.draw(c)
-    }
-
-    companion object {
-        /** How far below its place it still is, 1 to 0. It goes a little past, like on the top of a wave, and settles. */
-        fun rise(part: Float): Float {
-            val t = part.toDouble().pow(1.25)
-            return (exp(-5 * t) * cos(5.2 * t) * (1 - t)).toFloat()
-        }
-
-        /** The other way: a small lift first, then down. */
-        fun sink(part: Float) = part * part * part - 0.05f * sin(PI * part).toFloat()
-
-        /** Degrees it leans while the wave passes under it. */
-        fun sway(part: Float) = (1.6 * sin(2 * PI * part) * (1 - part)).toFloat()
+        c.restoreToCount(layer)
     }
 }

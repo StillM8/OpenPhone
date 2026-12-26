@@ -26,6 +26,7 @@ import android.text.InputFilter
 import android.util.Log
 import android.view.Gravity
 import android.view.View
+import android.view.ViewGroup
 import android.view.WindowInsets
 import android.widget.EditText
 import android.widget.FrameLayout
@@ -35,7 +36,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, THINKING, PAST, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, LISTENS, TEACH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -63,8 +64,8 @@ class MainActivity : Activity() {
             v.setPadding(b.left, b.top, b.right, b.bottom)
             WindowInsets.CONSUMED
         }
-        val saved = savedInstanceState?.getString("page")?.let { Page.valueOf(it) }
-        open(saved ?: if (intent.hasExtra(FIX) && config.setupDone) Page.PERMISSIONS else if (config.setupDone) Page.HOME else Page.WELCOME, animate = false)
+        val saved = savedInstanceState?.getString("page")?.let { name -> Page.entries.firstOrNull { it.name == name } }
+        open(saved ?: asked(intent) ?: if (intent.hasExtra(FIX) && config.setupDone) Page.PERMISSIONS else if (config.setupDone) Page.HOME else Page.WELCOME, animate = false)
     }
 
     override fun onSaveInstanceState(out: Bundle) { super.onSaveInstanceState(out); out.putString("page", page.name) }
@@ -77,7 +78,9 @@ class MainActivity : Activity() {
         askUnlimitedOnce()
         if (screenOn && AgentService.running == null) holder.postDelayed({ if (stopped && page != Page.KEY && !isDestroyed) render() }, STARTING)
     }
-    override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) }
+    /** One page can be asked for by name, once the app is set up. */
+    private fun asked(i: Intent) = i.getStringExtra("page")?.takeIf { config.setupDone }?.let { name -> Page.entries.firstOrNull { it.name.equals(name, true) } }
+    override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) else asked(new)?.let { open(it) } }
     override fun onPause() { AgentService.onConnected = null; super.onPause() }
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
@@ -88,8 +91,9 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.THINKING, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.MORE -> Page.HOME
-        Page.NOTCH, Page.LISTENS, Page.TEACH -> Page.WAYS
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.MOTION, Page.MORE -> Page.HOME
+        Page.NOTCH -> Page.WAYS
+        Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
     }
@@ -150,24 +154,74 @@ class MainActivity : Activity() {
 
     // ---- moving between pages
 
+    /** Where the finger last went down, so that the next page can grow out of it. */
+    private var touchX = 0f
+    private var touchY = 0f
+    override fun dispatchTouchEvent(e: android.view.MotionEvent): Boolean {
+        if (e.actionMasked == android.view.MotionEvent.ACTION_DOWN) { touchX = e.x; touchY = e.y }
+        return super.dispatchTouchEvent(e)
+    }
+
+    /** Where each page came from, to go back into. */
+    private val origins = HashMap<Page, Pair<Float, Float>>()
+
     private fun open(to: Page, animate: Boolean = true) {
+        val from = page
+        val closing = back() == to && from != to
+        val old = shown()
         page = to
         problem = ""
-        sky.climb(when (to) { Page.WELCOME -> 0f; Page.CHOOSE, Page.KEY -> 0.35f; Page.ACCESS -> 0.65f; Page.READY -> 1f; else -> 0.5f }, animate)
-        render()
-        if (animate) holder.getChildAt(0)?.apply {
-            alpha = 0f; translationY = ui.dp(14).toFloat()
-            animate().alpha(1f).translationY(0f).setDuration(300).setInterpolator(ui.ease)
+        sky.climb(when (to) { Page.WELCOME -> 0f; Page.CHOOSE, Page.KEY -> 0.35f; Page.ACCESS -> 0.65f; Page.READY -> 1f; Page.HOME -> 0.5f; else -> 0.62f }, animate)
+        if (!animate || old == null || from == to) render() else {
+            if (!closing) origins[to] = touchX to touchY
+            pass(old, closing, origins[if (closing) from else to] ?: (holder.width / 2f to holder.height / 2f))
         }
-        if (to == Page.AI && chatGpt.signedIn && models == null) background("Loading models") { models = chatGpt.models() }
-        if (to == Page.THINKING && chatGpt.signedIn && models == null) background("Loading levels") {
-            models = chatGpt.models()
-            (models!!.firstOrNull { it.slug == config.chatModel } ?: models!!.firstOrNull())?.let { config.efforts = it.efforts }
+        if ((to == Page.AI || to == Page.HOME) && chatGpt.signedIn && models == null && !asked) {
+            asked = true
+            if (to == Page.AI) background("Loading models") { models = chatGpt.models() }
+            else Thread { runCatching { chatGpt.models() }.onSuccess { list -> runOnUiThread {
+                models = list
+                val now = (list.firstOrNull { it.slug == config.chatModel } ?: list.firstOrNull())?.efforts
+                if (now != null && now != config.efforts) { config.efforts = now; if (page == Page.HOME && !isDestroyed) render() }
+            } }.onFailure { asked = false } }.start()
+        } else if (to == Page.AI && chatGpt.signedIn && models == null) background("Loading models") { models = chatGpt.models() }
+    }
+    private var asked = false
+
+    /** One page turns into the other: it grows out of what was touched, and goes back into it. */
+    private fun pass(old: View, closing: Boolean, at: Pair<Float, Float>) {
+        render(keep = old)
+        val new = shown() ?: return
+        old.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+        fun pivot(v: View) { v.pivotX = at.first - holder.paddingLeft; v.pivotY = at.second - holder.paddingTop }
+        val (small, large) = if (closing) old to new else new to old
+        pivot(small); pivot(large)
+        new.alpha = 0f
+        if (closing) { new.scaleX = 1.07f; new.scaleY = 1.07f; old.bringToFront() } else { new.scaleX = 0.72f; new.scaleY = 0.72f }
+        new.animate().alpha(1f).scaleX(1f).scaleY(1f).setDuration(if (closing) 380 else 460).setInterpolator(FLUID).start()
+        val away = if (closing) 0.7f else 1.07f
+        old.animate().alpha(0f).scaleX(away).scaleY(away).setDuration(if (closing) 280 else 260).setInterpolator(FLUID).withEndAction { old.post { holder.removeView(old) } }.start()
+        // What is on it arrives one after another.
+        if (!closing) parts(new).take(9).forEachIndexed { i, v ->
+            v.translationY = ui.dp(22 + 5 * i).toFloat(); v.alpha = 0f
+            v.animate().translationY(0f).alpha(1f).setStartDelay(50L + 38 * i).setDuration(480).setInterpolator(FLUID).start()
         }
     }
 
-    private fun render() {
-        val at = (holder.getChildAt(0)?.takeIf { it.tag == page } as? ScrollView)?.scrollY ?: 0
+    /** The pieces of a page, looking through boxes that hold only one or two. */
+    private fun parts(page: View): List<View> {
+        var g = page as? ViewGroup ?: return emptyList()
+        while (g.childCount == 1 && g.getChildAt(0) is ViewGroup) g = g.getChildAt(0) as ViewGroup
+        return List(g.childCount) { g.getChildAt(it) }
+    }
+
+    /** Quick to start and long to settle, without a hard stop. */
+    private val FLUID = android.view.animation.PathInterpolator(0.22f, 1f, 0.3f, 1f)
+
+    private fun shown(): View? = (holder.childCount - 1 downTo 0).map { holder.getChildAt(it) }.firstOrNull { it.tag == page }
+
+    private fun render(keep: View? = null) {
+        val at = (shown() as? ScrollView)?.scrollY ?: 0
         val view = when (page) {
             Page.WELCOME -> welcome()
             Page.CHOOSE -> choose()
@@ -175,7 +229,6 @@ class MainActivity : Activity() {
             Page.READY -> ready()
             Page.HOME -> home()
             Page.AI -> ai()
-            Page.THINKING -> thinking()
             Page.ASK -> askBefore()
             Page.PERMISSIONS -> permissions()
             Page.MEMORY -> memory()
@@ -183,14 +236,14 @@ class MainActivity : Activity() {
             Page.VOICE -> voice()
             Page.WAYS -> ways()
             Page.NOTCH -> notch()
-            Page.LISTENS -> listens()
+            Page.MOTION -> motions()
             Page.TEACH -> teach()
             Page.KEY -> key()
             Page.MORE -> more()
         }
-        holder.removeAllViews()
+        for (i in holder.childCount - 1 downTo 0) holder.getChildAt(i).let { if (it !== keep) { it.animate().cancel(); holder.removeView(it) } }
         holder.addView(ScrollView(this).apply {
-            tag = page; isFillViewport = true; isVerticalScrollBarEnabled = false
+            tag = page; isFillViewport = true; clipChildren = false; isVerticalScrollBarEnabled = false
             addView(view)
             if (at > 0) post { scrollTo(0, at) }
         })
@@ -424,33 +477,132 @@ class MainActivity : Activity() {
             if (p.size > 2) p.take(2).joinToString("-") + " " + p.drop(2).joinToString(" ") { it.replaceFirstChar(Char::uppercase) } else p.joinToString("-")
         }
 
+    /** Something that gives a little under the finger. */
+    private fun View.springy(run: () -> Unit) = apply {
+        accessibilityDelegate = ui.asButton
+        stateListAnimator = android.animation.StateListAnimator().apply {
+            fun to(s: Float, ms: Long) = android.animation.ObjectAnimator.ofPropertyValuesHolder(this@springy,
+                android.animation.PropertyValuesHolder.ofFloat("scaleX", s), android.animation.PropertyValuesHolder.ofFloat("scaleY", s)).apply { duration = ms; interpolator = if (s < 1) ui.ease else android.view.animation.OvershootInterpolator(2.5f) }
+            addState(intArrayOf(android.R.attr.state_pressed), to(0.955f, 140)); addState(intArrayOf(), to(1f, 340))
+        }
+        setOnClickListener { run() }
+    }
+
+    private fun glass(radius: Int = 24) = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(android.graphics.Color.argb(150, 34, 60, 112), android.graphics.Color.argb(170, 14, 28, 64)))
+        .apply { cornerRadius = ui.dp(radius).toFloat(); setStroke(ui.dp(1), Tone.LINE) }
+
+    /** A tile says one thing with a picture and a few words. What is behind it opens from there. */
+    private fun tile(picture: View, title: String, now: String, run: () -> Unit) = ui.column(
+        picture.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(38)) },
+        ui.text(title, 16, strong = true, lines = 1).apply { layoutParams = ui.lp(WRAP, WRAP, top = 12) },
+        ui.text(now, 13, Tone.TEXT2, lines = 1).apply { layoutParams = ui.lp(WRAP, WRAP, top = 1) },
+    ).apply { background = ui.pressable(glass(), 24); setPadding(ui.dp(16), ui.dp(16), ui.dp(16), ui.dp(14)); layoutParams = ui.lp(0, WRAP, 1f, 5, 0, 5, 0); contentDescription = "$title, $now" }.springy(run)
+
+    /** A few words beside the small phone. They are the way to what they name. */
+    private fun label(title: String, now: String, run: () -> Unit) = ui.column(ui.text(title, 12, Tone.TEXT3), ui.text(now, 17, strong = true, lines = 1))
+        .apply { setPadding(ui.dp(4), ui.dp(9), ui.dp(4), ui.dp(9)); layoutParams = ui.lp(FILL_WIDTH, WRAP) }.springy(run)
+
     private fun home() = ui.column().apply {
-        setPadding(ui.dp(12), ui.dp(20), ui.dp(12), ui.dp(20))
-        val missing = when { !hasAi -> "Choose an AI to start"; shutOut -> "Android’s Advanced Protection is blocking OpenPhone"; !screenOn -> "Turn on See and tap to start"; stopped -> "Your phone stopped OpenPhone. Tap Access to fix it"; else -> "" }
+        setPadding(ui.dp(15), ui.dp(16), ui.dp(15), ui.dp(24)); clipChildren = false; clipToPadding = false
         addView(ui.row(
-            ui.logo(44),
-            ui.column(ui.text("OpenPhone", 26, strong = true), ui.text(missing.ifEmpty { if (config.notch && config.notchStyle != NotchStyle.HIDDEN) "Ready. Tap the camera at the top in any app" else if (config.hideBubble) "Ready. The bubble is hidden" else "Ready. Tap the mountain in any app" }, 14, if (missing.isEmpty()) Tone.TEXT2 else Tone.WARN))
-                .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14) },
-        ).apply { setPadding(ui.dp(8), 0, ui.dp(8), 0); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
+            ui.logo(38),
+            ui.text(config.name, 25, strong = true, lines = 1).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 12); letterSpacing = -0.026f },
+            ui.round(R.drawable.ic_gear, "More", size = 42) { open(Page.MORE) },
+        ).apply { setPadding(ui.dp(5), 0, ui.dp(5), 0) })
+        // Only when something is in the way.
+        val wrong: Pair<String, Page>? = when {
+            !hasAi -> "Choose an AI to start" to Page.AI
+            shutOut -> "Android’s Advanced Protection is blocking OpenPhone" to Page.PERMISSIONS
+            !screenOn -> "Let OpenPhone see and tap to start" to Page.PERMISSIONS
+            stopped -> "Your phone stopped OpenPhone. Tap to fix it" to Page.PERMISSIONS
+            !micOn -> "The microphone is off. You can still type" to Page.PERMISSIONS
+            !unlimited -> "Battery limits can stop it in the middle of a task" to Page.PERMISSIONS
+            else -> null
+        }
+        wrong?.let { (what, where) ->
+            addView(ui.row(dot(StatusDot.State.NEEDED), ui.text(what, 14, Tone.WARN).apply { layoutParams = ui.lp(0, WRAP, 1f) }, chevron()).apply {
+                background = ui.pressable(glass(18), 18); setPadding(ui.dp(14), ui.dp(12), ui.dp(12), ui.dp(12)); layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, 5, 14, 5, 0)
+            }.springy { open(where) })
+        }
+        // The phone in small, which is most of the settings.
+        val where = ui.column()
+        fun words() {
+            where.removeAllViews()
+            where.addView(label("Opens at the", if (config.low) "Bottom" else "Top") { config.low = !config.low; changed(); render() })
+            where.addView(label("Moves like", (if (config.low) config.motionBottom else config.motionTop).title) { open(Page.MOTION) })
+            where.addView(label("At the camera", if (config.notch) config.notchStyle.title else "Nothing") { open(Page.NOTCH) })
+            where.addView(label("Opens with", listOfNotNull("bubble".takeIf { !config.hideBubble }, "notch".takeIf { config.notch }, "voice".takeIf { config.wake }, "assistant".takeIf { isAssistant }, "notification".takeIf { config.notification })
+                .let { l -> if (l.isEmpty()) "Home screen" else l.first().replaceFirstChar(Char::uppercase) + if (l.size > 1) " + ${l.size - 1}" else "" }) { open(Page.WAYS) })
+        }
+        words()
+        addView(ui.row(
+            PhoneView(this@MainActivity, config, onMoved = { changed(); words() }, onNotch = { open(Page.NOTCH) }, onPill = { open(Page.MOTION) }).apply { layoutParams = ui.lp(0, ui.dp(286), 1.25f) },
+            where.apply { layoutParams = ui.lp(0, WRAP, 1f, left = 6) },
+        ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12); clipChildren = false })
+        // How long it thinks.
+        val levels = if (chatGpt.signedIn) config.efforts else Thinking.COMMON
+        val now = ui.text("", 13, Tone.TEXT2, lines = 1)
+        fun tell() { now.text = "${Thinking.name(config.effort).substringBefore(" (")}. " + when (config.effort) { "none", "minimal" -> "Answers at once"; "low" -> "Quick, enough for most things"; "medium" -> "For tasks with many steps"; "high" -> "Careful and slower"; else -> "Slowest, and uses the most" } }
+        tell()
         addView(ui.column(
-            item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
-            item("Thinking", Thinking.name(config.effort), end = chevron()) { open(Page.THINKING) }, line(),
-            *(if (chatGpt.signedIn) arrayOf(switchRow("Fast mode", "Quicker answers. Uses up your plan at least twice as quickly", config.fast) { config.fast = it; if (it) tryFast() }, line()) else emptyArray()),
-            item("Ask before", if (config.askEveryTime) "Every action" else "Paying, deleting, installing and giving access", end = chevron()) { open(Page.ASK) }, line(),
-            item("Memory", if (!config.remembers) "Off" else config.memories.size.let { if (it == 0) "Nothing yet. Say “remember that…”" else if (it == 1) "1 thing about you" else "$it things about you" },
-                end = chevron()) { open(Page.MEMORY) }, line(),
-            item("History", config.past.lastOrNull()?.let { "Last: ${it.task.take(60)}" } ?: "What it did for you will be here", end = chevron()) { open(Page.PAST) }, line(),
-            item("Voice", "${Speech.LANGUAGES.first { it.first == config.speechLanguage }.second}, ${if (config.speechOnPhone) "on this phone" else "Google online"}", end = chevron()) { open(Page.VOICE) }, line(),
-            item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
-            item("Ways to open", listOfNotNull(
-                "bubble".takeIf { !config.hideBubble }, "notch".takeIf { config.notch }, "notification".takeIf { config.notification }, "“Hey ${config.name}”".takeIf { config.wake },
-                "assistant button".takeIf { isAssistant },
-            ).joinToString().replaceFirstChar(Char::uppercase).ifEmpty { "Home screen, top panel and more" }, end = chevron()) { open(Page.WAYS) }, line(),
-            switchRow("Open at the bottom", "Buttons and answers near your thumb. You can also drag them up or down", config.low) { config.low = it; changed() }, line(),
-            switchRow("Show the cursor", "See where it is about to tap and scroll", config.showCursor) { config.showCursor = it }, line(),
-            switchRow("Send pictures of the screen", "Only when the text on it isn’t enough", config.sendScreenshots) { config.sendScreenshots = it }, line(),
-            item("More", "Version ${packageManager.getPackageInfo(packageName, 0).versionName}", end = chevron()) { open(Page.MORE) },
-        ).apply { background = ui.surface(); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
+            ui.row(
+                ui.column(ui.text("How hard it thinks", 16, strong = true), now).apply { layoutParams = ui.lp(0, WRAP, 1f) },
+                *(if (chatGpt.signedIn) arrayOf(option("Fast", config.fast) { config.fast = !config.fast; if (config.fast) tryFast(); render() }) else emptyArray()),
+            ),
+            ClimbView(this@MainActivity, levels, config.effort) { config.effort = it; tell() }.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(92), top = 6) },
+            ui.row(ui.text(when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Choose your AI" }, 13, Tone.TEXT2, lines = 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }, chevron())
+                .apply { setPadding(0, ui.dp(12), 0, ui.dp(2)) }.springy { open(Page.AI) },
+        ).apply { background = glass(); setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(12)); layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, 5, 12, 5, 0) })
+        val done = config.past
+        val known = config.memories.size
+        addView(ui.row(
+            tile(Glyph(context, Glyph.Kind.VOICE, on = config.wake), "Voice", if (config.wake) "“Hey ${config.name}”" else "Tap to talk") { open(Page.VOICE) },
+            tile(Glyph(context, Glyph.Kind.GUARD, if (config.askEveryTime) 1 else 0), "Safety", if (config.askEveryTime) "Asks every time" else "Asks when it matters") { open(Page.ASK) },
+        ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
+        addView(ui.row(
+            tile(Glyph(context, Glyph.Kind.MEMORY, known, config.remembers), "Memory", if (!config.remembers) "Off" else if (known == 0) "Nothing yet" else if (known == 1) "1 thing" else "$known things") { open(Page.MEMORY) },
+            tile(Glyph(context, Glyph.Kind.TRAIL, done.size), "History", done.lastOrNull()?.task ?: "Nothing yet") { open(Page.PAST) },
+        ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
+    }
+
+    /** One of several choices, or something that is on or off. Lit when chosen. */
+    private fun option(s: String, on: Boolean, run: () -> Unit) = ui.text(s, 14, if (on) Tone.INK else Tone.TEXT, true, 1).apply {
+        gravity = Gravity.CENTER; minHeight = ui.dp(40); setPadding(ui.dp(16), 0, ui.dp(16), 0); layoutParams = ui.lp(WRAP, WRAP)
+        background = ui.pressable(if (on) ui.flat(android.graphics.Color.WHITE, 20) else ui.flat(Tone.FILL, 20), 20, on); isSelected = on
+    }.springy(run)
+
+    private fun options(vararg views: View) = Flow(this, ui.dp(8)).apply { views.forEach { addView(it) } }
+
+    /** A page without boxes: the title, and what there is to say. */
+    private fun plain(title: String, vararg views: View) = ui.column().apply {
+        setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(28)); clipChildren = false; clipToPadding = false
+        addView(ui.row(ui.round(R.drawable.ic_back, "Back", size = 42) { open(back() ?: Page.HOME) }.apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = 0 },
+            ui.text(title, 25, strong = true).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14); letterSpacing = -0.026f }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
+        if (busy.isNotEmpty()) addView(note(busy, StatusDot.State.BUSY))
+        if (problem.isNotEmpty()) addView(note(problem, StatusDot.State.NEEDED))
+        views.forEach { addView(it) }
+    }
+
+    private fun motions() = plain("How it moves").apply {
+        fun group(low: Boolean) {
+            addView(ui.text(if (low) "From the bottom" else "From the notch", 16, strong = true).apply { layoutParams = ui.lp(WRAP, WRAP, top = if (low) 24 else 0, bottom = 10) })
+            val now = if (low) config.motionBottom else config.motionTop
+            Motion.at(low).chunked(3).forEach { some ->
+                addView(ui.row(*Array(3) { i ->
+                    val m = some.getOrNull(i) ?: return@Array View(this@MainActivity).apply { layoutParams = ui.lp(0, 1, 1f, 4, 0, 4, 0) }
+                    ui.column(MotionTile(this@MainActivity, m, low, m == now).apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(132)) },
+                        ui.text(m.title, 13, if (m == now) Tone.TEXT else Tone.TEXT2, m == now, 1).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) },
+                    ).apply { layoutParams = ui.lp(0, WRAP, 1f, 4, 0, 4, 0); isSelected = m == now; contentDescription = "${m.title}. ${m.about}" }.springy {
+                        if (low) config.motionBottom = m else config.motionTop = m
+                        render()
+                        AgentService.running?.onPreview(low) ?: toast("Turn on See and tap to try it")
+                    }
+                }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 12); clipChildren = false })
+            }
+        }
+        if (config.notch) group(false)
+        group(true)
+        addView(hint(if (config.notch) "Tap one to see it for real." else "Tap one to see it for real. For the top, turn on the notch first."))
     }
 
     private fun pick(m: ChatGpt.ModelInfo) {
@@ -530,20 +682,21 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun thinking() = sheet("Thinking").apply {
-        val box = getChildAt(0) as LinearLayout
-        (if (chatGpt.signedIn) config.efforts else Thinking.COMMON).forEach { level ->
-            val about = when (level) { "low" -> "Quick, and enough for most tasks"; "medium" -> "For tasks with many steps"; "high" -> "Careful, and noticeably slower"; else -> "" }
-            box.addView(choice(Thinking.name(level), about, level == config.effort, if (level == Thinking.DEFAULT) "Suggested" else null) { config.effort = level; render() })
-        }
-        box.addView(hint("More thinking is slower and uses more of your plan."))
-    }
-
-    private fun askBefore() = sheet("Ask before",
-        choice("Only when it matters", "Always asks before paying, ordering, deleting, installing and giving access. What you told it to send goes out after a 4 second countdown", !config.askEveryTime, "Suggested") { config.askEveryTime = false; render() },
-        choice("Every action", "Slower. You approve each step", config.askEveryTime) { config.askEveryTime = true; render() },
-        hint("In banking and payment apps it always asks. It never opens password apps or fills in passwords. You can press Stop at any time."),
+    private fun askBefore() = plain("Safety",
+        Sentence(this, ui) { listOf(
+            "Ask me ", Word(if (config.askEveryTime) "before every step" else "only when it matters") { config.askEveryTime = !config.askEveryTime },
+            ".\n\n", Word(if (config.showCursor) "Show me" else "Don’t show me") { config.showCursor = !config.showCursor }, " where it taps.\n\n",
+            "If the text on screen isn’t enough, it ", Word(if (config.sendScreenshots) "may look at a picture" else "may not look at a picture") { config.sendScreenshots = !config.sendScreenshots }, " of it.",
+        ) },
+        ui.column(
+            fact("It always asks first", "Before paying, ordering, deleting, installing and giving access, and for everything in banking apps"), line(),
+            fact("4 seconds to stop it", "What you told it to send goes out after a countdown"), line(),
+            fact("Never your passwords", "It doesn’t open password apps or fill in passwords"),
+        ).apply { background = glass(); setPadding(ui.dp(18), ui.dp(8), ui.dp(18), ui.dp(8)); layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 30) },
     )
+
+    /** A word that flips when tapped. */
+    private fun Word(text: String, flip: () -> Unit) = Word(text, null, flip)
 
     /** Settings that change what is on screen take effect at once. */
     /** Puts a change into effect, or says why it can't. */
@@ -562,48 +715,45 @@ class MainActivity : Activity() {
         openFirst(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName))
     }
 
-    private fun ways() = sheet("Ways to open",
-        switchRow("Bubble", "Drag it onto the × at the bottom to hide it", !config.hideBubble) { config.hideBubble = !it; changed(); render() }, line(),
-        item("Around the notch", if (config.notch) "On, ${config.notchStyle.title.lowercase()}. Choose a style and fit it to your camera" else "Sit around the camera, with or without the bubble", end = chevron()) { open(Page.NOTCH) }, line(),
-        switchRow("Notification", "Talk, Type and Open in the panel at the top", config.notification) { config.notification = it; if (it) askNotes(); changed() }, line(),
-        named(switchRow("Say “Hey ${config.name}”", "${if (config.wake && Wake.muted) "Your phone is giving it silence instead of sound right now. " else ""}Tap the name to change it. What it hears stays on this phone${if (WakeModel.ready(this)) "" else ". Downloads 14 MB first"}", config.wake) {
-            if (it) startWake() else { config.wake = false; changed(); render() }
-        }), line(),
-        *(if (!config.wake) emptyArray() else arrayOf(
-            item("When it listens", config.listens.name(config.listenSeconds), end = chevron()) { open(Page.LISTENS) }, line(),
-            switchRow("Say it all in one go", "“Hey ${config.name}, open YouTube” without a pause. English only, and it makes more mistakes than Google${if (WakeModel.speechReady(this)) "" else ". Downloads ${WakeModel.SPEECH_MB} MB first"}", config.oneBreath) { startBreath(it) }, line(),
-            item("Teach it your voice", if (config.taught) "Done. Do it again if it misses you" else "Say it three times, so it knows how you say it", end = chevron()) { open(Page.TEACH) }, line(),
-        )),
-        item("Top panel button", if (Build.VERSION.SDK_INT >= 33) "Adds OpenPhone next to Wi-Fi and Bluetooth" else "Swipe down from the top, tap edit, then drag OpenPhone up", end = if (Build.VERSION.SDK_INT >= 33) chevron() else null) { addTile() }, line(),
-        item("Home screen bar", "Type or talk from your home screen", end = chevron()) { addBar() }, line(),
-        item("Default assistant", if (isAssistant) "OpenPhone. Use your phone’s assistant button or gesture" else "Use your phone’s assistant button or gesture",
-            end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() },
-        hint("You can also hold the OpenPhone app icon and choose Talk or Type, or drag one of them onto your home screen."),
-    )
+    /** One way to open it: a small phone with that place lit when it is on. */
+    private fun door(kind: DoorView.Door, title: String, second: String, on: Boolean, run: (DoorView) -> Unit): View {
+        val picture = DoorView(this, kind, on).apply { layoutParams = ui.lp(ui.dp(38), ui.dp(62)) }
+        return ui.row(picture, ui.column(ui.text(title, 15, strong = true), ui.text(second, 13, Tone.TEXT2, lines = 3)).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 10) }).apply {
+            background = ui.pressable(glass(), 24); setPadding(ui.dp(14), ui.dp(12), ui.dp(10), ui.dp(12)); minimumHeight = ui.dp(94)
+            layoutParams = ui.lp(0, FILL_WIDTH, 1f, 5, 0, 5, 0); stateDescription = if (on) "On" else "Off"
+        }.springy { run(picture) }
+    }
 
-    /** Turns the name in a row's title into a field: grey over a dotted line until someone types their own. */
-    private fun named(row: View): View {
-        val column = (row as LinearLayout).getChildAt(0) as LinearLayout
-        val name = EditText(this).apply {
-            setText(config.name.takeIf { it != Names.DEFAULT }.orEmpty())
-            // The field is as wide as the longer of the two, so the hint is only there while it shows.
-            fun fit() { hint = if (text.isEmpty()) Names.DEFAULT else null }
-            fit(); doAfterChange { fit() }
-            textSize = 15f; typeface = ui.bold; letterSpacing = -0.015f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
-            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(32); minHeight = 0; minimumHeight = 0
-            isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(Names.LONGEST))
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-            imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = "Name to call it by"
-            setOnEditorActionListener { v, _, _ ->
-                v.clearFocus(); getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0); true
-            }
-            setOnFocusChangeListener { _, on -> if (!on) rename(text.toString()) }
-        }
-        column.removeViewAt(0)
-        column.addView(ui.row(ui.text("Say “Hey ", 15, strong = true), name, ui.text("”", 15, strong = true)).apply { gravity = Gravity.TOP; isBaselineAligned = true }, 0)
-        // Otherwise the field would take the focus as soon as the page opens.
-        column.isFocusableInTouchMode = true
-        return row
+    private fun ways() = plain("Ways to open").apply {
+        fun pair(a: View, b: View) = addView(ui.row(a, b).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, -5, 0, -5, 10); clipChildren = false })
+        fun soon() { holder.postDelayed({ if (!isDestroyed && page == Page.WAYS) render() }, 340) }
+        pair(
+            door(DoorView.Door.BUBBLE, "Bubble", if (config.hideBubble) "Off" else "At the edge", !config.hideBubble) { config.hideBubble = !config.hideBubble; it.light(!config.hideBubble); changed(); soon() },
+            door(DoorView.Door.NOTCH, "Notch", if (config.notch) config.notchStyle.title else "Off", config.notch) { open(Page.NOTCH) },
+        )
+        pair(
+            door(DoorView.Door.NOTE, "Notification", if (config.notification) "On" else "Off", config.notification) { config.notification = !config.notification; it.light(config.notification); if (config.notification) askNotes(); changed(); soon() },
+            door(DoorView.Door.ASSISTANT, "Assistant gesture", if (isAssistant) "On" else "Off", isAssistant) { chooseAssistant() },
+        )
+        pair(
+            door(DoorView.Door.PANEL, "Top panel", if (Build.VERSION.SDK_INT >= 33) "Tap to add" else "Swipe down, edit, drag it up", false) { addTile() },
+            door(DoorView.Door.BAR, "Home screen", "Tap to add a bar", false) { addBar() },
+        )
+        addView(tile(Glyph(context, Glyph.Kind.VOICE, on = config.wake), "Your voice", if (config.wake) "“Hey ${config.name}”" else "Off") { open(Page.VOICE) }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP) })
+        addView(hint("You can also hold the app icon and choose Talk or Type."))
+    }
+
+    /** A field for a word in a sentence. */
+    private fun blank(now: String, usual: String, name: String, number: Boolean, max: Int, done: (String) -> Unit) = EditText(this).apply {
+        setText(now); hint = usual; textSize = 20f; typeface = ui.bold; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
+        background = ui.dotted(Tone.ICE); setPadding(0, ui.dp(2), 0, ui.dp(6)); minWidth = ui.dp(if (number) 44 else 120); minHeight = 0; minimumHeight = 0
+        isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(max)); imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = name
+        inputType = if (number) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_WORDS or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        var sent = false
+        fun send() { if (!sent) { sent = true; done(text.toString()) } }
+        setOnEditorActionListener { v, _, _ -> getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0); v.clearFocus(); send(); true }
+        setOnFocusChangeListener { _, on -> if (on) sent = false else send() }
+        layoutParams = ui.lp(WRAP, WRAP)
     }
 
     private fun EditText.doAfterChange(run: () -> Unit) = addTextChangedListener(object : TextWatcher {
@@ -623,7 +773,7 @@ class MainActivity : Activity() {
                 config.phrases = sounds; config.taught = false
                 changed()
                 // Spelling says little about how someone says a name, so ask to hear it.
-                if (config.wake && micOn && page == Page.WAYS && WakeModel.ready(this)) open(Page.TEACH)
+                if (config.wake && micOn && page == Page.VOICE && WakeModel.ready(this)) open(Page.TEACH)
             }
         }.start()
     }
@@ -632,37 +782,6 @@ class MainActivity : Activity() {
         config.oneBreath = on && WakeModel.speechReady(this)
         if (on && !config.oneBreath) background("Downloading what it needs to write down speech, ${WakeModel.SPEECH_MB} MB") { WakeModel.downloadSpeech(this); config.oneBreath = true }
     }
-
-    /** Turns the seconds in a row's title into a field, like the name in [named]. */
-    private fun timed(row: LinearLayout, kind: Config.Listens): View {
-        val column = row.getChildAt(1) as LinearLayout
-        val field = EditText(this).apply {
-            hint = Config.LISTEN_SECONDS.toString()
-            setText(config.listenSeconds.takeIf { it != Config.LISTEN_SECONDS }?.toString().orEmpty())
-            textSize = 15f; typeface = ui.bold; letterSpacing = -0.015f; setTextColor(Tone.TEXT); setHintTextColor(Tone.TEXT3)
-            background = ui.dotted(Tone.TEXT2); setPadding(0, ui.dp(2), 0, ui.dp(4)); minWidth = ui.dp(22); minHeight = 0; minimumHeight = 0
-            gravity = Gravity.CENTER; isSingleLine = true; filters = arrayOf(InputFilter.LengthFilter(3))
-            inputType = InputType.TYPE_CLASS_NUMBER; imeOptions = EditorInfo.IME_ACTION_DONE; contentDescription = "Seconds after you unlock"
-            doAfterChange { config.listenSeconds = text.toString().toIntOrNull()?.takeIf { it > 0 } ?: Config.LISTEN_SECONDS }
-            setOnEditorActionListener { v, _, _ ->
-                v.clearFocus(); getSystemService(InputMethodManager::class.java).hideSoftInputFromWindow(v.windowToken, 0)
-                // Whoever types a time wants that choice.
-                config.listens = kind; changed(); render(); true
-            }
-        }
-        column.removeViewAt(0)
-        column.addView(ui.row(ui.text(kind.title, 15, strong = true), field, ui.text(kind.after.orEmpty(), 15, strong = true)).apply { gravity = Gravity.TOP; isBaselineAligned = true }, 0)
-        column.isFocusableInTouchMode = true
-        return row
-    }
-
-    private fun listens() = sheet("When it listens",
-        *Config.Listens.entries.map {
-            val row = choice(it.name(config.listenSeconds), it.about, it == config.listens, if (it == Config.Listens.HOME) "Suggested" else null) { config.listens = it; changed(); render() }
-            if (it.after == null) row else timed(row, it)
-        }.toTypedArray(),
-        hint("Android shows a green microphone at the top whenever any app listens, and no app can hide it. The bubble, the notch and the other ways to open it work without it."),
-    )
 
     private fun teach(): View {
         val phrase = ui.text("“Hey ${config.name}”", 24, strong = true).apply { gravity = Gravity.CENTER; layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22) }
@@ -812,16 +931,41 @@ class MainActivity : Activity() {
         box.addView(hint("The last ${Past.MAX} tasks, kept encrypted on this phone. The last 8 go to your AI with each task, so you can ask about them or go on from there."))
     }
 
-    private fun voice() = sheet("Voice").apply {
-        val box = getChildAt(0) as LinearLayout
-        box.addView(section("Who listens"))
-        box.addView(choice("Google online", "Understands best. Your voice goes to Google", !config.speechOnPhone, "Suggested") { config.speechOnPhone = false; render() })
-        box.addView(choice("Your phone’s own service", "Usually stays on the phone. Makes more mistakes", config.speechOnPhone) { config.speechOnPhone = true; render() })
-        box.addView(section("Language and accent"))
-        Speech.LANGUAGES.forEach { (tag, name) ->
-            box.addView(choice(name, if (tag.isEmpty()) "Now ${java.util.Locale.forLanguageTag(Speech.language(context, Config(context))).displayName}".takeIf { config.speechLanguage.isEmpty() }.orEmpty() else "",
-                config.speechLanguage == tag) { config.speechLanguage = tag; render() })
+    private fun voice() = plain("Voice").apply {
+        lateinit var line: Sentence
+        fun pick(s: String, on: Boolean, run: () -> Unit) = option(s, on) { run(); line.refresh() }
+        val names = { ui.column(
+            blank(config.name.takeIf { it != Names.DEFAULT }.orEmpty(), Names.DEFAULT, "Name to call it by", false, Names.LONGEST) { rename(it); line.refresh() },
+            options(option(if (config.taught) "Teach it your voice again" else "Teach it your voice", false) { open(Page.TEACH) }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 14) },
+        ) }
+        val when_ = { options(*Config.Listens.entries.map { l -> pick(if (l == Config.Listens.BOTH) "Home screen, and after I unlock" else place(l), l == config.listens) { config.listens = l; changed() } }.toTypedArray()) }
+        val seconds = { ui.row(blank(config.listenSeconds.toString(), Config.LISTEN_SECONDS.toString(), "Seconds after you unlock", true, 3) { config.listenSeconds = it.toIntOrNull()?.takeIf { n -> n > 0 } ?: Config.LISTEN_SECONDS; line.refresh() }, ui.text("seconds", 15, Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, left = 10) }) }
+        val speaks = { options(*Speech.LANGUAGES.map { (tag, name) -> pick(name, tag == config.speechLanguage) { config.speechLanguage = tag } }.toTypedArray()) }
+        line = Sentence(this@MainActivity, ui) {
+            var all = listOf<Any>()
+            if (config.wake) {
+                all += listOf("When I say “", Word("Hey ${config.name}", names), "”, ", Word("listen") { config.wake = false; changed() }, " ", Word(place(config.listens).replaceFirstChar(Char::lowercase), when_))
+                if (config.listens == Config.Listens.BOTH || config.listens == Config.Listens.UNLOCK) all += listOf(if (config.listens == Config.Listens.BOTH) ", and " else ", ", Word("${config.listenSeconds} seconds", seconds), " after I unlock")
+                all += listOf(".\n\nI’ll ", Word(if (config.oneBreath) "say it all in one go" else "pause after the name") { startBreath(!config.oneBreath) }, ".\n\n")
+            } else all += listOf("It listens only when I tap. ", Word("Let me call it by name") { startWake() }, ".\n\n")
+            all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { config.speechOnPhone = !config.speechOnPhone }, " writes it down.")
+            all
         }
+        addView(WaveView(context).apply { target = if (config.wake) 0.35f else 0.05f; layoutParams = ui.lp(FILL_WIDTH, ui.dp(64), bottom = 14) })
+        addView(line)
+        addView(hint(listOfNotNull(
+            "Your phone is giving it silence instead of sound right now.".takeIf { config.wake && Wake.muted },
+            "The name is heard on this phone only. Android shows a green microphone while it listens.".takeIf { config.wake },
+            "“All in one go” is English only and makes more mistakes.".takeIf { config.wake },
+            if (config.speechOnPhone) "Your phone’s own service usually keeps your voice here, but makes more mistakes." else "Google understands best. What you say to it goes to Google.",
+        ).joinToString(" ")).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22) })
+    }
+
+    private fun place(l: Config.Listens) = when (l) {
+        Config.Listens.HOME -> "On my home screen"
+        Config.Listens.BOTH -> "On my home screen"
+        Config.Listens.UNLOCK -> "Only for a moment"
+        Config.Listens.ALWAYS -> "In every app"
     }
 
     private fun permissions() = sheet("Access", *accessRows(), *keepRows())
@@ -902,6 +1046,8 @@ class MainActivity : Activity() {
     }
 
     private fun more() = sheet("More",
+        item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
+        item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
         item("Copy a problem report", "Recent errors and settings, without what you said or had on screen", end = chevron()) {
             background("Collecting it") { val text = report(); runOnUiThread {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OpenPhone report", text)); toast("Copied. Paste it wherever you report the problem")
@@ -909,7 +1055,8 @@ class MainActivity : Activity() {
         }, line(),
         careful("Forget recent and learned tasks", "Removes the shortcuts OpenPhone made from what you asked", "Tap again to forget them") { config.forget(); toast("Forgotten"); render() }, line(),
         item("Set up again", "Your AI and settings stay", end = chevron()) { config.setupDone = false; open(Page.WELCOME) }, line(),
-        item("Design based on Opensky", "By Saad Kamal and contributors, MIT license", end = chevron()) { browse("https://github.com/saadkamal/opensky") },
+        item("Design based on Opensky", "By Saad Kamal and contributors, MIT license", end = chevron()) { browse("https://github.com/saadkamal/opensky") }, line(),
+        item("Version ${packageManager.getPackageInfo(packageName, 0).versionName}", "See what is new", end = chevron()) { browse("https://github.com/StillM8/OpenPhone/releases") },
     )
 
     companion object {

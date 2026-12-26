@@ -39,13 +39,14 @@ class CoreTest {
         assertEquals(540, half.center); assertTrue(half.top > 70 && half.width < 260)
     }
 
-    @Test fun aPanelRisesLikeOnAWave() {
-        assertEquals(1f, Swell.rise(0f)); assertEquals(0f, Swell.rise(1f), 0.001f)
-        val all = (0..100).map { Swell.rise(it / 100f) }
-        assertTrue(all.min() in -0.12f..-0.02f)
-        // Most of the way is done early, so it doesn't feel slow.
-        assertTrue(Swell.rise(0.4f) < 0.15f)
-        assertEquals(0f, Swell.sink(0f), 0.001f); assertEquals(1f, Swell.sink(1f), 0.001f); assertEquals(0f, Swell.sway(1f), 0.001f)
+    @Test fun everyMotionEndsInPlace() {
+        for (m in Motion.entries) {
+            assertEquals(0f, m.away(1f), 0.001f); assertEquals(0f, m.leaves(0f), 0.001f); assertEquals(0f, m.lean(1f), 0.001f)
+            assertEquals(1f, m.size(1f), 0.001f); assertEquals(1f, m.seen(1f), 0.001f)
+        }
+        for (m in listOf(Motion.WAVE, Motion.SPRING, Motion.SLIDE)) { assertEquals(1f, m.away(0f), 0.001f); assertEquals(1f, m.leaves(1f), 0.001f) }
+        assertTrue((0..100).minOf { Motion.WAVE.away(it / 100f) } in -0.12f..-0.02f && Motion.WAVE.away(0.4f) < 0.15f)
+        assertTrue(Motion.LIQUID !in Motion.at(bottom = true) && Motion.WAVE !in Motion.at(bottom = false))
     }
 
     @Test fun listeningTimesHaveNames() {

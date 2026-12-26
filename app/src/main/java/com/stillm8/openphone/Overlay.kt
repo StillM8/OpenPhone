@@ -146,6 +146,10 @@ class Overlay(private val context: Context, private val host: Host) {
 
     // ---- around the notch
 
+    /** Where a preview opens, whatever the setting is. */
+    private var trial: Boolean? = null
+    private val bottom get() = trial ?: config.low
+
     private val sideways get() = screenW > screenH
 
     /** The shape around the notch, or null while OpenPhone sits at the edge. Sideways there is no notch at the top, see [side]. */
@@ -173,10 +177,10 @@ class Overlay(private val context: Context, private val host: Host) {
     /** Shows a panel at the bottom, where the bubble was, or growing out of the notch with its content below the camera. */
     private fun open(view: View, width: Int = WindowManager.LayoutParams.WRAP_CONTENT) {
         hung = view
-        val n = notch().takeIf { !config.low }
+        val n = notch().takeIf { !bottom }
         if (n == null) {
             show(view, resting(width))
-            if (!config.low) slide(view, dp(if (side()?.right ?: config.anchorRight) 28 else -28).toFloat(), 0f)
+            if (!bottom) slide(view, dp(if (side()?.right ?: config.anchorRight) 28 else -28).toFloat(), 0f)
             return
         }
         // From rest, what is at the camera turns into the panel. It stays until the drawing that takes its place is there.
@@ -191,7 +195,7 @@ class Overlay(private val context: Context, private val host: Host) {
     }
 
     /** Where a panel goes that isn't at the notch. */
-    private fun resting(width: Int) = if (config.low) params(width, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply { y = dp(24) }
+    private fun resting(width: Int) = if (bottom) params(width, Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL, false).apply { y = dp(24) }
         else side()?.let { s ->
             // Beside the camera, level with it.
             params(width, Gravity.TOP or if (s.right) Gravity.RIGHT else Gravity.LEFT, false).apply {
@@ -209,7 +213,7 @@ class Overlay(private val context: Context, private val host: Host) {
         wasSideways = sideways
         val view = panel
         if (idle || view == null && bubble == null) showBubble()
-        else if (changed && view != null && view === hung) { folded = config.foldSteps || sideways; fill(); settle(view, config.low) }
+        else if (changed && view != null && view === hung) { folded = config.foldSteps || sideways; fill(); settle(view, bottom) }
     }
 
     /** Where a panel starts that leaves the clock and icons free, a little apart from what rests at the camera. */
@@ -246,35 +250,47 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun dropMorph() { morph?.let { it.halt(); drop(it) }; morph = null }
 
     /** Its drawing starts as what the eye sees at the camera. With nothing there, that is the camera itself. */
-    private fun morph(n: Notch.Shape): Morph {
+    private fun morph(n: Notch.Shape, view: View): Morph {
         val d = context.resources.displayMetrics.density
         val hidden = config.notchStyle == NotchStyle.HIDDEN
         val from = if (hidden) Notch.place(context).shape(config.fitting, d).of(NotchStyle.CIRCLE, d) else rest(n)
-        return Morph(context, config.notchStyle, Morph.seen(config.notchStyle, from, d)).also { morph = it; put(it, wholeScreen()) }
+        return Morph(context, config.notchStyle, Morph.seen(config.notchStyle, from, d), view).also { morph = it; put(it, wholeScreen()) }
     }
 
     private fun around(v: View) = IntArray(2).also { v.getLocationOnScreen(it) }.let { Notch.Shape(it[0], it[1], v.width, v.height) }
 
-    /** Turns what rested at the camera into [view], and then the words come in. */
+    /** Turns what rested at the camera into [view], or brings it in another way if the user chose one. */
     private fun mold(view: View, rested: View?, n: Notch.Shape) {
-        val m = morph(n)
+        val motion = config.motionTop
+        if (motion == Motion.NONE || !ValueAnimator.areAnimatorsEnabled()) {
+            rested?.let { drop(it) }
+            whenSized(view) { lastSize = view.width to view.height }
+            return
+        }
+        if (motion != Motion.LIQUID) {
+            rested?.let { drop(it) }
+            view.alpha = 0f
+            whenSized(view) { lastSize = view.width to view.height; if (panel === view) carry(view, motion, up = true, fromTop = true) { view.alpha = 1f } }
+            return
+        }
+        val m = morph(n, view)
         view.alpha = 0f
         if (rested != null) {
             leaving += rested
             m.post { m.post { if (leaving.remove(rested)) drop(rested) } }
         }
-        val inside = (view as? ViewGroup)?.let { g -> List(g.childCount) { g.getChildAt(it) } }.orEmpty()
-        inside.forEach { it.alpha = 0f }
-        fun start() {
+        whenSized(view) {
+            if (morph !== m) return@whenSized
             lastSize = view.width to view.height
-            m.go(around(view), open = true, 520, FLOW) {
+            m.go(around(view), open = true, motion.opens, FLOW) {
                 view.alpha = 1f
-                inside.forEach { slide(it, 0f, -dp(6).toFloat()) }
-                m.post { if (morph === m) dropMorph() }
+                m.postDelayed({ if (morph === m) dropMorph() }, COVER)
             }
         }
-        whenSized(view) { if (morph === m) start() }
     }
+
+    /** How long a drawing stays after the real thing shows, as that takes a moment to reach the screen. */
+    private val COVER = 60L
 
     /** Panels at the notch unroll out of the shape that was there before, and what is in them slides down after. */
     private fun unroll(view: View, square: Boolean, fromTop: Boolean) {
@@ -335,13 +351,20 @@ class Overlay(private val context: Context, private val host: Host) {
         panel = null
         val from = around(view)
         return {
-            val m = morph(n)
-            // What rests there shows once the pill has flowed in.
-            val rests = panel
-            rests?.alpha = 0f
-            m.go(from, open = false, 420, FLOW) { rests?.alpha = 1f; m.post { if (morph === m) dropMorph() } }
-            leaving += view
-            m.post { m.post { if (leaving.remove(view)) drop(view) } }
+            if (config.motionTop != Motion.LIQUID || !ValueAnimator.areAnimatorsEnabled()) leave(view, config.motionTop.takeIf { it != Motion.LIQUID } ?: Motion.NONE, fromTop = true)
+            else {
+                val m = morph(n, view)
+                // What rests there shows once the pill has flowed in.
+                val rests = panel
+                rests?.alpha = 0f
+                leaving += view
+                untouchable(view)
+                m.go(from, open = false, Motion.LIQUID.closes, FLOW) {
+                    rests?.alpha = 1f
+                    m.postDelayed({ if (leaving.remove(view)) drop(view); if (morph === m) dropMorph() }, COVER)
+                }
+                m.post { m.post { if (morph === m) view.alpha = 0f } }
+            }
         }
     }
 
@@ -398,7 +421,7 @@ class Overlay(private val context: Context, private val host: Host) {
         if (old != null) panel = null
         clear()
         if (put(view, p)) panel = view
-        if (old != null && panel === view && stays == low(p) && old.width > 0 && old is ViewGroup && view is ViewGroup && ValueAnimator.areAnimatorsEnabled()) return reshape(old, view)
+        if (old != null && panel === view && stays == low(p) && old.width > 0 && old is ViewGroup && view is ViewGroup && ValueAnimator.areAnimatorsEnabled() && (if (stays) config.motionBottom else config.motionTop) != Motion.NONE) return reshape(old, view)
         if (old != null) {
             leaving += old
             view.post { view.post { if (leaving.remove(old)) drop(old) } }
@@ -416,14 +439,14 @@ class Overlay(private val context: Context, private val host: Host) {
         put(s, wholeScreen())
         view.alpha = 0f
         leaving += old
-        move(old, (old.layoutParams as WindowManager.LayoutParams).apply { flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE })
+        untouchable(old)
         s.post { s.post { if (shape === s) old.alpha = 0f } }
         whenSized(view) {
             if (shape !== s) return@whenSized
             lastSize = view.width to view.height
             s.go {
                 view.alpha = 1f
-                s.post { if (shape === s) dropShape(); if (leaving.remove(old)) drop(old) }
+                s.postDelayed({ if (shape === s) dropShape(); if (leaving.remove(old)) drop(old) }, COVER)
             }
         }
     }
@@ -442,24 +465,40 @@ class Overlay(private val context: Context, private val host: Host) {
     private var swell: Swell? = null
     private fun dropSwell() { swell?.let { it.halt(); drop(it) }; swell = null }
 
-    private fun carry(view: View, up: Boolean, ms: Long, done: () -> Unit) {
+    private fun carry(view: View, motion: Motion, up: Boolean, fromTop: Boolean, done: () -> Unit) {
         dropSwell()
-        val s = Swell(context, view)
+        val s = Swell(context, view, motion, fromTop)
         swell = s
         put(s, wholeScreen())
-        s.go(up, ms) { done(); s.post { if (swell === s) dropSwell() } }
+        s.go(up, if (up) motion.opens else motion.closes) { done(); s.postDelayed({ if (swell === s) dropSwell() }, if (up) COVER else 0) }
     }
 
-    /** A panel rises from the bottom like on a wave, and the wave runs on through what is in it, from left to right. It can be used right away. */
+    /** A panel comes in from the bottom. It can be used right away. */
     private fun surface(view: View) {
+        val motion = config.motionBottom
+        if (motion == Motion.NONE || !ValueAnimator.areAnimatorsEnabled()) return
         view.alpha = 0f
-        carry(view, up = true, 900) { view.alpha = 1f }
-        val line = (view as? ViewGroup)?.getChildAt(0) as? ViewGroup ?: return
+        carry(view, motion, up = true, fromTop = false) { view.alpha = 1f }
+        // The wave runs on through what is in it, from left to right.
+        val line = ((view as? ViewGroup)?.getChildAt(0) as? ViewGroup)?.takeIf { motion == Motion.WAVE } ?: return
         for (i in 0 until line.childCount) line.getChildAt(i).apply {
             translationY = dp(12).toFloat()
             animate().translationY(0f).setStartDelay(120L + 70 * i).setDuration(520).setInterpolator(ui.ease).start()
         }
     }
+
+    /** Lets [view], already off the books, go out the way it came. */
+    private fun leave(view: View, motion: Motion, fromTop: Boolean) {
+        if (motion == Motion.NONE || !ValueAnimator.areAnimatorsEnabled()) return drop(view)
+        leaving += view
+        untouchable(view)
+        carry(view, motion, up = false, fromTop) { view.post { if (leaving.remove(view)) drop(view) } }
+        swell?.let { s -> s.post { s.post { if (swell === s) view.alpha = 0f } } }
+    }
+
+    private fun untouchable(view: View) = move(view, (view.layoutParams as WindowManager.LayoutParams).apply {
+        flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+    })
 
     /** Takes a panel at the bottom off the books, so that it can sink while what rests is already back. */
     private fun sink(): () -> Unit {
@@ -467,12 +506,7 @@ class Overlay(private val context: Context, private val host: Host) {
         val p = view.layoutParams as WindowManager.LayoutParams
         if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK != Gravity.BOTTOM) return {}
         panel = null
-        return {
-            leaving += view
-            move(view, p.apply { flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE })
-            view.alpha = 0f
-            carry(view, up = false, 460) { view.post { if (leaving.remove(view)) drop(view) } }
-        }
+        return { leave(view, config.motionBottom, fromTop = false) }
     }
 
     /** Android can cut the service off at any moment while its windows are still there. A touch on one of them must not crash. */
@@ -593,6 +627,15 @@ class Overlay(private val context: Context, private val host: Host) {
         move(view, anchored().apply { width = n.width; height = n.height; y = n.top })
     }
 
+    /** Shows how a panel comes and goes at the top or the bottom. */
+    fun preview(low: Boolean) {
+        if (!idle) { if (trial == null) return; trial = null; showBubble() }
+        trial = low
+        showResult("This is how it opens and closes.", stay = true)
+        val view = panel ?: run { trial = null; return }
+        view.postDelayed({ if (panel === view) showBubble(); trial = null }, 1900)
+    }
+
     /** Opens and closes once, to see what working around the notch looks like. */
     fun demo() {
         if (!idle) return
@@ -643,7 +686,7 @@ class Overlay(private val context: Context, private val host: Host) {
                     hideBin()
                     if (hide) onHide!!()
                     else if (!moved) onTap?.invoke()
-                    else if (docked && (config.low || docks() || e.rawY > screenH * 0.8f)) settle(view, e.rawY > screenH * if (config.low || docks()) 0.5f else 0.8f)
+                    else if (docked && (bottom || docks() || e.rawY > screenH * 0.8f)) settle(view, e.rawY > screenH * if (bottom || docks()) 0.5f else 0.8f)
                     else if (anchor) {
                         config.anchorRight = e.rawX > screenW / 2
                         config.anchorY = (p.y.toFloat() / screenH).coerceIn(0f, 0.85f)

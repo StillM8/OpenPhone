@@ -57,6 +57,15 @@ class Config(context: Context) {
         get() = prefs.getBoolean("low", false)
         set(v) = prefs.edit().putBoolean("low", v).apply()
 
+    /** How panels come and go, at the notch and at the bottom. */
+    private fun motion(key: String, bottom: Boolean, usual: Motion) = Motion.at(bottom).firstOrNull { it.name == prefs.getString(key, null) } ?: usual
+    var motionTop: Motion
+        get() = motion("motionTop", false, Motion.LIQUID)
+        set(v) = prefs.edit().putString("motionTop", v.name).apply()
+    var motionBottom: Motion
+        get() = motion("motionBottom", true, Motion.WAVE)
+        set(v) = prefs.edit().putString("motionBottom", v.name).apply()
+
     /** Understand a task said in the same breath as the name. It needs a bigger download. */
     var oneBreath: Boolean
         get() = prefs.getBoolean("oneBreath", false)

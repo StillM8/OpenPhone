@@ -51,21 +51,22 @@ class Reshape(context: Context, private val old: ViewGroup, private val new: Vie
         back?.draw(c)
         clip.rewind(); clip.addRoundRect(now, radius, radius, Path.Direction.CW)
         c.clipPath(clip)
-        words(c, old, 1 - (part - 0.2f) / 0.4f)
-        if (new.width > 0) words(c, new, part / 0.6f)
+        // Held to the left edge, so that the logo stays where it is.
+        words(c, old, now.left, now.top, 1 - (part - 0.2f) / 0.4f)
+        words(c, new, now.left, now.top, part / 0.6f)
     }
+}
 
-    /** What is in a panel, held to the left edge, so that the logo stays where it is. */
-    private fun words(c: Canvas, v: ViewGroup, seen: Float) {
-        if (seen <= 0f) return
-        val all = c.saveLayerAlpha(now, (255 * seen.coerceAtMost(1f)).toInt())
-        c.translate(now.left, now.top)
-        for (i in 0 until v.childCount) v.getChildAt(i).takeIf { it.visibility == VISIBLE }?.let { child ->
-            val one = c.save()
-            c.translate(child.left.toFloat(), child.top.toFloat())
-            child.draw(c)
-            c.restoreToCount(one)
-        }
-        c.restoreToCount(all)
+/** Draws what is in [v], without its background, with its corner at [x],[y] and as clear as [seen], 0 to 1. */
+fun words(c: Canvas, v: ViewGroup, x: Float, y: Float, seen: Float) {
+    if (seen <= 0f || v.width == 0) return
+    val all = c.saveLayerAlpha(x, y, x + v.width, y + v.height, (255 * seen.coerceAtMost(1f)).toInt())
+    c.translate(x, y)
+    for (i in 0 until v.childCount) v.getChildAt(i).takeIf { it.visibility == View.VISIBLE }?.let { child ->
+        val one = c.save()
+        c.translate(child.left.toFloat(), child.top.toFloat())
+        child.draw(c)
+        c.restoreToCount(one)
     }
+    c.restoreToCount(all)
 }

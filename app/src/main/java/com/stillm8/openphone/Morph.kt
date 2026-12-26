@@ -13,6 +13,7 @@ import android.graphics.Path
 import android.graphics.RectF
 import android.graphics.Shader
 import android.view.View
+import android.view.ViewGroup
 import android.view.animation.Interpolator
 
 /**
@@ -20,7 +21,7 @@ import android.view.animation.Interpolator
  * and spreads into a pill. Backwards, the pill flows in again. It only draws; the panel itself appears at the end.
  */
 @SuppressLint("ViewConstructor")
-class Morph(context: Context, private val style: NotchStyle, private val small: Notch.Shape) : View(context) {
+class Morph(context: Context, private val style: NotchStyle, private val small: Notch.Shape, private val panel: View) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
     private val now = RectF()
@@ -96,6 +97,11 @@ class Morph(context: Context, private val style: NotchStyle, private val small: 
             else -> Unit
         }
         paint.shader = null; paint.alpha = 255
+        // The words come in while the pill is still opening.
+        if (part > 0.55f && panel is ViewGroup) {
+            c.clipPath(whole)
+            words(c, panel, b.left.toFloat(), b.top - (1 - part) * 14 * d, (part - 0.55f) / 0.4f)
+        }
     }
 
     companion object {

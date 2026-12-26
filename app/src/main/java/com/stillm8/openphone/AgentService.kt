@@ -287,6 +287,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** For the page where the user fits the shape around the notch. */
     fun onFit() = overlay.refit()
     fun onDemo() = overlay.demo()
+    fun onPreview(low: Boolean) = overlay.preview(low)
 
     fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
     fun onVoiceText(heard: List<String>, problem: String?) { main.postDelayed({ overlay.voiceText(heard, problem) }, 150) }
@@ -363,7 +364,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     return@execute
                 }
                 config.addRecent(task)
-                val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } || AppNames.job(name)?.let(::defaultFor) != null }
+                val instant = Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } || AppNames.job(name)?.let { defaultFor(it) ?: able(it).firstOrNull() } != null }
                 if (instant != null && !instant.rest) {
                     Log.i("OpenPhone", "Handled on the phone")
                     if (perform(instant.action, null)) {
@@ -1050,37 +1051,64 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     private fun launchable() = apps.ifEmpty { loadApps() }
 
-    /** The app the user chose for a job, or null when none was chosen and Android would ask. */
+    /** What Android looks for when something is to be done with a kind of app. */
+    private fun asks(job: AppNames.Job): Intent {
+        fun kind(category: String) = Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category)
+        return when (job) {
+            AppNames.Job.PHONE -> Intent(Intent.ACTION_DIAL)
+            AppNames.Job.MESSAGES -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:"))
+            AppNames.Job.BROWSER -> Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE)
+            AppNames.Job.CAMERA -> Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA)
+            AppNames.Job.GALLERY -> kind(Intent.CATEGORY_APP_GALLERY)
+            AppNames.Job.EMAIL -> Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:"))
+            AppNames.Job.CALENDAR -> kind(Intent.CATEGORY_APP_CALENDAR)
+            AppNames.Job.CONTACTS -> kind(Intent.CATEGORY_APP_CONTACTS)
+            AppNames.Job.MUSIC -> kind(Intent.CATEGORY_APP_MUSIC)
+            AppNames.Job.MAPS -> Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0"))
+            AppNames.Job.CLOCK -> Intent(AlarmClock.ACTION_SHOW_ALARMS)
+            AppNames.Job.CALCULATOR -> kind(Intent.CATEGORY_APP_CALCULATOR)
+            AppNames.Job.FILES -> kind(Intent.CATEGORY_APP_FILES)
+            AppNames.Job.STORE -> kind(Intent.CATEGORY_APP_MARKET)
+        }
+    }
+
+    /** The app the user chose for a job, or the only one that can do it. Null when Android would ask. */
     private fun defaultFor(job: AppNames.Job): Pair<String, String>? {
-        fun by(intent: Intent) = packageManager.resolveActivity(intent, PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
-        fun kind(category: String) = by(Intent.makeMainSelectorActivity(Intent.ACTION_MAIN, category))
         val chosen = runCatching {
             when (job) {
                 AppNames.Job.PHONE -> getSystemService(android.telecom.TelecomManager::class.java).defaultDialerPackage
                 AppNames.Job.MESSAGES -> android.provider.Telephony.Sms.getDefaultSmsPackage(this)
-                AppNames.Job.BROWSER -> by(Intent(Intent.ACTION_VIEW, Uri.parse("https://example.com")).addCategory(Intent.CATEGORY_BROWSABLE))
-                AppNames.Job.CAMERA -> by(Intent(android.provider.MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA))
-                AppNames.Job.EMAIL -> by(Intent(Intent.ACTION_SENDTO, Uri.parse("mailto:")))
-                AppNames.Job.CALENDAR -> kind(Intent.CATEGORY_APP_CALENDAR)
-                AppNames.Job.CONTACTS -> kind(Intent.CATEGORY_APP_CONTACTS)
-                AppNames.Job.GALLERY -> kind(Intent.CATEGORY_APP_GALLERY)
+                else -> packageManager.resolveActivity(asks(job), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.packageName
             }
-        }.getOrNull() ?: return null
+        }.getOrNull()
         // Android's own chooser isn't among these.
-        return launchable().firstOrNull { it.second == chosen }
+        return launchable().firstOrNull { it.second == chosen } ?: able(job).singleOrNull()
+    }
+
+    /** Every app here that can do a job. */
+    private fun able(job: AppNames.Job): List<Pair<String, String>> {
+        val all = runCatching { packageManager.queryIntentActivities(asks(job), PackageManager.MATCH_DEFAULT_ONLY).map { it.activityInfo.packageName }.toSet() }.getOrDefault(emptySet())
+        return launchable().filter { it.second in all }
+    }
+
+    /** Which app a name means: the user's own choice for plain words, then the one called that, then any that can do it. */
+    private fun appFor(name: String): Pair<String, String>? {
+        val job = AppNames.job(name)
+        job?.let(::defaultFor)?.let { return it }
+        // Google's own are only called "Photos" or "Phone", so the full name is how to ask for them.
+        if (name.startsWith("google ", true)) launchable().firstOrNull { it.first.equals(name.drop(7).trim(), true) && it.second.startsWith("com.google.") }?.let { return it }
+        for (fresh in listOf(false, true)) {
+            val all = if (fresh) loadApps() else launchable()
+            AppNames.find(name, all.map { it.first })?.let { label -> return all.first { it.first == label } }
+        }
+        return job?.let(::able)?.firstOrNull()
     }
 
     /** For the model, so it knows which app is meant. */
     private fun defaults() = AppNames.Job.entries.mapNotNull { job -> defaultFor(job)?.let { "${job.words[0]} = ${it.first}" } }.joinToString(", ")
 
     private fun openApp(name: String): Boolean {
-        val chosen = AppNames.job(name)?.let(::defaultFor)
-        if (chosen != null) {
-            val intent = packageManager.getLaunchIntentForPackage(chosen.second)
-            if (intent != null) return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
-        }
-        val label = AppNames.find(name, launchable().map { it.first }) ?: AppNames.find(name, loadApps().map { it.first }) ?: return false
-        val match = apps.first { it.first == label }
+        val match = appFor(name) ?: return false
         val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
         return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
     }

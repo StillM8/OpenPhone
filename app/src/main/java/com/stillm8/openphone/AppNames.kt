@@ -7,13 +7,26 @@ object AppNames {
 
     /** Plain words that mean whichever app the user chose for that job, and not one that happens to have that name. */
     enum class Job(vararg val words: String) {
-        PHONE("phone", "dialer", "dialler", "dial pad", "phone dialer"), MESSAGES("messages", "message", "messaging", "sms", "text messages"),
-        BROWSER("browser", "web browser", "internet browser", "internet"), CAMERA("camera"), EMAIL("email", "e-mail", "mail"),
-        CALENDAR("calendar"), CONTACTS("contacts"), GALLERY("gallery"),
+        PHONE("phone", "dialer", "dialler", "dial pad", "phone dialer", "calls"),
+        MESSAGES("messages", "message", "messaging", "sms", "texts", "text messages"),
+        BROWSER("browser", "web browser", "internet browser", "internet", "web"),
+        CAMERA("camera", "cam"),
+        GALLERY("gallery", "photos", "photo", "album", "albums", "pictures", "pics", "photo gallery", "photo album", "images"),
+        EMAIL("email", "e-mail", "mail", "emails", "inbox"),
+        CALENDAR("calendar", "agenda", "schedule"),
+        CONTACTS("contacts", "contact", "address book", "people", "phone book", "phonebook"),
+        MUSIC("music", "music player", "songs"),
+        MAPS("maps", "map", "navigation"),
+        CLOCK("clock", "alarm", "alarms", "alarm clock"),
+        CALCULATOR("calculator", "calc"),
+        FILES("files", "file manager", "my files", "file explorer", "file browser", "downloads"),
+        STORE("app store", "store", "play store", "appstore"),
     }
 
+    private val WHOLE = setOf("my files")
+
     fun job(name: String): Job? {
-        val plain = name.lowercase().trim().replace(Regex("^(?:the |my )?(?:default )?"), "").replace(Regex(" app(?:lication)?$"), "")
+        val plain = name.lowercase().trim().let { if (it in WHOLE) it else it.replace(Regex("^(?:the |my )?(?:default )?"), "") }.replace(Regex(" app(?:lication)?$"), "")
         return Job.entries.firstOrNull { plain in it.words }
     }
 
