@@ -141,7 +141,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Black next to the camera so the two look like one piece. Touching the top edge, only the lower corners are round. */
     private fun island(n: Notch.Shape, radius: Int, open: Boolean) = GradientDrawable(
-        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, if (open) Tone.BOTTOM else Color.BLACK),
+        GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(Color.BLACK, if (open) Color.rgb(16, 28, 58) else Color.BLACK),
     ).apply {
         val r = dp(radius).toFloat(); val t = if (n.top == 0) 0f else r
         cornerRadii = floatArrayOf(t, t, t, t, r, r, r, r)
@@ -169,7 +169,7 @@ class Overlay(private val context: Context, private val host: Host) {
         if (below == 0 || panel !== view) dropNeck()
         else if (before == null) neck = View(context).apply { background = GradientDrawable().apply { setColor(Color.BLACK) } }.also {
             put(it, anchored().apply {
-                title = "OpenPhone notch"; this.width = n.width; y = n.top; height = below - n.top + dp(12)
+                title = "OpenPhone notch"; this.width = n.width; y = n.top; height = below - n.top
                 flags = flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
             })
         }

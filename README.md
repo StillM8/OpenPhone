@@ -15,7 +15,7 @@ taps, types and scrolls until the task is finished. It works with your ChatGPT a
 
 > [!NOTE]
 > This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
-> Version 0.9.0 was also tested on emulated phones with Android 12 to 17. Its cursor, notch mode and wake phrase haven't been tried on a real phone yet.
+> The cursor, notch mode and wake phrase were tried on that phone too. Each release is also tested on emulated phones with Android 12 to 17.
 
 ## What it can do
 
