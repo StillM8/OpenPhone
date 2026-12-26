@@ -48,7 +48,7 @@ class NotchFitView(context: Context, private val config: Config, private val pla
 
     private fun wantedZoom(): Float {
         val s = shape()
-        return minOf(1.8f, width * 0.78f / s.width, height * 0.72f / (s.top + s.height)).coerceAtLeast(width.toFloat() / place.screen)
+        return minOf(2.6f, width * 0.8f / s.width, height * 0.7f / (s.top + s.height)).coerceAtLeast(width.toFloat() / place.screen)
     }
 
     /** The screen pixel at the left edge of this view. It keeps the camera in the middle until the edge of the phone is reached. */
@@ -130,8 +130,9 @@ class NotchFitView(context: Context, private val config: Config, private val pla
     }
 
     private fun dot(b: RectF, p: Notch.Part) = when (p) {
-        Notch.Part.LEFT -> b.left to b.centerY()
-        Notch.Part.RIGHT -> b.right to b.centerY()
+        // At the edge of the phone the dot stays far enough inside to be held.
+        Notch.Part.LEFT -> maxOf(b.left, 14 * d) to b.centerY()
+        Notch.Part.RIGHT -> minOf(b.right, width - 14 * d) to b.centerY()
         else -> b.centerX() to b.bottom
     }
 

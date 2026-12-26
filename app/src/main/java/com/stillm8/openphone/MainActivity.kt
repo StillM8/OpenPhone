@@ -537,7 +537,7 @@ class MainActivity : Activity() {
         box.addView(line())
         val place = Notch.place(this@MainActivity)
         val fit = NotchFitView(this@MainActivity, config, place) { AgentService.running?.onFit() }
-        box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(210), top = 12, bottom = 4) })
+        box.addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(190), top = 12, bottom = 4) })
         box.addView(hint("Drag the dots to change the size. Drag the shape to move it. The real one at the top follows along." +
             if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
         box.addView(ui.row(
