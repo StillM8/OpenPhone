@@ -15,7 +15,8 @@ taps, types and scrolls until the task is finished. It works with your ChatGPT a
 
 > [!NOTE]
 > This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
-> The newest version, 0.8.0, has passed automated and simulated tests but has not been tried on a real phone yet.
+> In 0.8.0, typed tasks and memory were tried briefly on that phone. The new voice recognition and send countdown have only been
+> checked in simulation.
 
 ## What it can do
 
