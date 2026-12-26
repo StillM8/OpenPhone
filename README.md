@@ -15,7 +15,7 @@ taps, types and scrolls until the task is finished. It works with your ChatGPT a
 
 > [!NOTE]
 > This is an early preview for Android 11 and newer. It has been used on one phone so far, a POCO X3 Pro with Android 12.
-> Version 0.9.0 was also tested on emulated phones with Android 12 to 15. Its cursor, notch mode and wake phrase haven't been tried on a real phone yet.
+> Version 0.9.0 was also tested on emulated phones with Android 12 to 17. Its cursor, notch mode and wake phrase haven't been tried on a real phone yet.
 
 ## What it can do
 
@@ -98,6 +98,9 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 
 **Android 13 or newer:** if the switch is greyed out, open App info for OpenPhone, tap the menu, and choose **Allow restricted settings**.
 
+**Android 17:** Google says [Advanced Protection](https://developer.android.com/privacy-and-security/advanced-protection-mode) can block apps that use accessibility
+access without being accessibility tools, and OpenPhone is one of those. It is off unless you turn it on. OpenPhone kept working with it on in our emulator tests, but a real phone may differ.
+
 <details>
 <summary><b>Xiaomi, POCO and Redmi phones</b></summary>
 
@@ -154,7 +157,7 @@ ChatGPT sign-in uses OpenAI's [Sign in with ChatGPT for open-source apps](https:
 
 - Live screen video and continuous conversation
 - Drawing on the screen beyond a single highlight
-- Testing on more phones and newer Android versions. [Reports are welcome](https://github.com/StillM8/OpenPhone/issues).
+- Testing on more real phones. [Reports are welcome](https://github.com/StillM8/OpenPhone/issues).
 
 ## Thank you, Opensky
 
