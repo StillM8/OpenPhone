@@ -73,7 +73,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | **Bubble** | Tap for controls, hold to talk |
 | **Notch** | Turn it on under **Around the notch**. Tap for controls, hold to talk |
 | **Notification** | Talk, Type and Controls, always one swipe away. Off by default |
-| **"Hey OpenPhone"** | Tap the name to change it to any other, such as "Hey Jarvis". Off by default, and downloads 14 MB when you turn it on. Listens on the phone only, while the screen is on and unlocked |
+| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on. Tap the name to change it to any other, then say it three times so it knows your voice. It listens on the phone only, and only on your home screen unless you choose otherwise, because Android shows a green microphone while any app listens |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |

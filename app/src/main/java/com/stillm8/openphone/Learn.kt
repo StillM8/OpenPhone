@@ -108,11 +108,15 @@ object Learn {
                 val next = hits.entries.maxByOrNull { (it.value - covered).size }?.takeIf { (it.value - covered).isNotEmpty() } ?: break
                 good += next.key; covered += next.value
             }
-            if (covered.size == takes) return good.joinToString("") { "$it$level\n" }
+            // What was only heard can sound like everyday speech, so it has to match more closely wherever the takes allow it.
+            if (covered.size == takes) return good.joinToString("") { v ->
+                "$v${if (v !in likely && hits.getValue(v).all { fits(v, it, STRICT) }) STRICT else level}\n"
+            }
         }
         return null
     }
 
+    private const val STRICT = " :2 #0.15 @HEY"
     private val LEVELS = listOf(" :3 #0.05 @HEY", " :4 #0.03 @HEY")
 
     /** With quiet around it, as in real use. */

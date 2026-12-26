@@ -308,12 +308,6 @@ class CoreTest {
         assertTrue(silent.done); assertEquals(null, silent.result())
     }
 
-    @Test fun dumpNames() {
-        val f = java.io.File("/tmp/names.in").takeIf { it.exists() } ?: return
-        val known = java.io.File("/tmp/kws/sherpa-onnx-kws-zipformer-zh-en-3M-2025-12-20/en.phone").readLines().associate { it.substringBefore(" ") to it.substringAfter(" ") }
-        java.io.File("/tmp/names.out").writeText(f.readLines().joinToString("") { n -> Names.phrases(n, known).lines().filter { it.isNotEmpty() }.joinToString("") { "$n\t$it\n" } })
-    }
-
     @Test fun notchShape() {
         // A centred camera hole on a 1080 wide screen, with 90 px for a button on each side.
         val a = Notch.shape(500, 580, 80, 1080, 90)
