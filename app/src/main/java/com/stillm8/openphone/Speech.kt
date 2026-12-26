@@ -31,6 +31,9 @@ object Speech {
             .firstOrNull { it.serviceInfo.packageName == "com.google.android.googlequicksearchbox" }
             ?.let { ComponentName(it.serviceInfo.packageName, it.serviceInfo.name) }
 
+    /** What was understood so far: Google splits it into words it is sure of and words that may still change. */
+    fun soFar(sure: String?, unsure: String?) = listOf(sure, unsure).mapNotNull { it?.trim()?.ifEmpty { null } }.joinToString(" ")
+
     fun request(language: String?, hints: List<String>): Intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)

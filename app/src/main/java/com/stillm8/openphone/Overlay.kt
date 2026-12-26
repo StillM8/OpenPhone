@@ -558,6 +558,8 @@ class Overlay(private val context: Context, private val host: Host) {
         return Triple(view, heard, wave)
     }
 
+    private val NETWORK = setOf("error ${SpeechRecognizer.ERROR_NETWORK}", "error ${SpeechRecognizer.ERROR_NETWORK_TIMEOUT}")
+
     private fun voiceHelp(add: Boolean, ask: Boolean) {
         voiceAdd = add
         val (view, _, _) = listeningPanel(add, if (ask) "Allow the microphone" else "Opening voice…")
@@ -571,19 +573,30 @@ class Overlay(private val context: Context, private val host: Host) {
         }, 2500)
     }
 
-    /** Tries Google's online service first, then the phone's own, then the phone's voice box. */
-    private fun showListening(add: Boolean, online: Boolean = !config.speechOnPhone) {
+    /** Tries Google's online service first, twice if the connection fails, then the phone's own, then the phone's voice box. */
+    private fun showListening(add: Boolean, online: Boolean = !config.speechOnPhone, again: Boolean = false) {
         config.lastVoice = true
         if (add) { adding = true; host.onPause(true) }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)
         val service = if (online) Speech.online(context) else null
         if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
-        val (view, heard, wave) = listeningPanel(add, "Listening…")
+        val (view, heard, wave) = listeningPanel(add, if (again) "Say that again" else "Listening…")
         var ready = false
+        var last = ""
         fun fallBack(why: String) {
             if (panel !== view) return
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
-            if (service != null) showListening(add, online = false) else voiceHelp(add, ask = false)
+            // The first try can get stuck on a broken route to Google. The next one usually takes another.
+            if (service != null && !again && why in NETWORK) showListening(add, online = true, again = true)
+            else if (service != null) showListening(add, online = false, again = true) else voiceHelp(add, ask = false)
+        }
+        /** Closing without a word would look as if nothing works. */
+        fun nothing() {
+            Log.i("OpenPhone", "Voice: heard nothing")
+            if (add) {
+                heard.text = "Didn’t hear you"
+                heard.postDelayed({ if (panel === view) dismiss(true) }, 1500)
+            } else showResult("Didn’t catch that. Tap the microphone to try again.")
         }
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         // A speech service that starts and then goes quiet would otherwise hold the microphone for good.
@@ -591,19 +604,24 @@ class Overlay(private val context: Context, private val host: Host) {
         recognizer = (if (service != null) SpeechRecognizer.createSpeechRecognizer(context, service) else SpeechRecognizer.createSpeechRecognizer(context)).apply {
             setRecognitionListener(object : RecognitionListener {
                 fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
-                override fun onPartialResults(partial: Bundle?) { words(partial).firstOrNull()?.let { heard.text = it } }
+                override fun onPartialResults(partial: Bundle?) { Speech.soFar(words(partial).firstOrNull(), partial?.getString("android.speech.extra.UNSTABLE_TEXT")).let { if (it.isNotEmpty()) { last = it; heard.text = it } } }
                 override fun onResults(results: Bundle?) {
-                    if (panel === view) words(results).let { Log.i("OpenPhone", "Voice: understood=${it.isNotEmpty()}"); if (it.isEmpty()) dismiss(add) else send(it.first(), add, it.drop(1)) }
+                    if (panel !== view) return
+                    ready = true
+                    val final = words(results)
+                    Log.i("OpenPhone", "Voice: final=${final.isNotEmpty()}, on screen=${last.isNotEmpty()}")
+                    // Google sometimes ends with an empty answer after showing the words, so those count then.
+                    when {
+                        final.isNotEmpty() -> send(final.first(), add, final.drop(1))
+                        last.isNotEmpty() -> send(last, add, emptyList())
+                        else -> nothing()
+                    }
                 }
                 override fun onError(error: Int) {
                     if (panel !== view) return
                     if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return fallBack("error $error")
                     ready = true
-                    Log.i("OpenPhone", "Voice: heard nothing")
-                    if (add) {
-                        heard.text = "Didn’t hear you"
-                        heard.postDelayed({ if (panel === view) dismiss(true) }, 1500)
-                    } else showResult("Didn’t hear anything. Tap the microphone to try again.")
+                    if (last.isNotEmpty()) send(last, add, emptyList()) else nothing()
                 }
                 override fun onReadyForSpeech(params: Bundle?) { ready = true }
                 override fun onBeginningOfSpeech() { ready = true }

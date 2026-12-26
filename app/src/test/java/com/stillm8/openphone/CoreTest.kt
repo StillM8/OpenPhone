@@ -320,4 +320,10 @@ class CoreTest {
         assertEquals(180, Notch.shape(500, 580, 80, 1080, 90, wider = -900).width)
         assertEquals(Notch.Shape(0, 0, 1080, 90), Notch.shape(500, 580, 80, 1080, 90, wider = 5000, taller = -500, across = -999, down = -5))
     }
+
+    @Test fun wordsSoFar() {
+        assertEquals("open gmail", Speech.soFar("open", " gmail"))
+        assertEquals("open", Speech.soFar("", "open"))
+        assertEquals("", Speech.soFar(null, " "))
+    }
 }
