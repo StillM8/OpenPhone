@@ -9,11 +9,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.util.Base64
+import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import java.io.ByteArrayOutputStream
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.FutureTask
@@ -102,7 +104,17 @@ class AgentService : AccessibilityService() {
             val size = resources.displayMetrics.let { "${it.widthPixels}x${it.heightPixels}" }
             val prompt = "Task: $task\nApp: ${screen.pkg}\nScreen: $size\nPast actions:\n" +
                 history.takeLast(10).joinToString("\n") + "\nElements:\n" + screen.describe()
-            val reply = provider.ask(prompt, shot)
+            main.post { if (id == run) overlay.showStatus("Thinking…") }
+            val started = System.currentTimeMillis()
+            val reply = try {
+                provider.ask(prompt, shot)
+            } catch (e: SocketTimeoutException) {
+                if (id != run) return
+                Log.w("OpenPhone", "Model timed out, retrying once")
+                main.post { if (id == run) overlay.showStatus("Still waiting, trying again…") }
+                provider.ask(prompt, shot)
+            }
+            Log.i("OpenPhone", "Model replied in ${System.currentTimeMillis() - started} ms")
             if (id != run) return
 
             val step = try {
@@ -140,7 +152,7 @@ class AgentService : AccessibilityService() {
                 // The screen may have changed while the question was open.
                 val now = onMain { readScreen() }
                 val same = now.pkg == screen.pkg && (elementId == null || now.elements.getOrNull(elementId)
-                    ?.let { it.label == element!!.label && it.bounds == element.bounds } == true)
+                    ?.let { Policy.sameLabel(element!!.label, it.label, step.risky) && it.bounds == element.bounds } == true)
                 if (!same) {
                     history.add("Screen changed, skipped: $text")
                     return@repeat

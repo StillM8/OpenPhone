@@ -19,6 +19,8 @@ class PlanModel(private val chatGpt: ChatGpt, private val model: String) : Model
         val body = JSONObject().put("model", model).put("instructions", Protocol.SYSTEM)
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false).put("stream", true)
+            // Screen steps are small decisions; less thinking keeps each step responsive.
+            .put("reasoning", JSONObject().put("effort", "low"))
         val c = URL("${OAuth.RESOURCE}/responses").openConnection() as HttpURLConnection
         try {
             c.requestMethod = "POST"

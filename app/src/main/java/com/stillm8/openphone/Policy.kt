@@ -22,6 +22,17 @@ object Policy {
         }
     }
 
+    /**
+     * Is this still the element the user approved? Counters and clocks may tick while the question is
+     * open, but anything risky must match exactly so an amount or number can never change unnoticed.
+     */
+    fun sameLabel(before: String, now: String, risky: Boolean): Boolean {
+        if (before == now) return true
+        if (risky || RISKY.containsMatchIn(before) || RISKY.containsMatchIn(now)) return false
+        val digits = Regex("[0-9]+")
+        return before.replace(digits, "#") == now.replace(digits, "#")
+    }
+
     /** HTTPS anywhere; plain HTTP only for this phone or a private network (local models). */
     fun endpointAllowed(url: String): Boolean {
         val u = runCatching { URI(url.trim()) }.getOrNull() ?: return false

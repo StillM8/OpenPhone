@@ -82,4 +82,11 @@ class CoreTest {
             OAuth.readStream(sequenceOf("data: {\"type\":\"response.failed\"}"))
         }
     }
+
+    @Test fun tickingLabelsStillMatchButRiskyOnesMustBeExact() {
+        assertTrue(Policy.sameLabel("current time 8 1", "current time 8 2", false))
+        assertFalse(Policy.sameLabel("Pay 5", "Pay 50", false))
+        assertFalse(Policy.sameLabel("Item 1", "Item 2", true))
+        assertFalse(Policy.sameLabel("Inbox", "Trash", false))
+    }
 }
