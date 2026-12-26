@@ -98,8 +98,8 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 
 **Android 13 or newer:** if the switch is greyed out, open App info for OpenPhone, tap the menu, and choose **Allow restricted settings**.
 
-**Android 17:** Google says [Advanced Protection](https://developer.android.com/privacy-and-security/advanced-protection-mode) can block apps that use accessibility
-access without being accessibility tools, and OpenPhone is one of those. It is off unless you turn it on. OpenPhone kept working with it on in our emulator tests, but a real phone may differ.
+**Advanced Protection:** this optional Android mode [blocks installing apps from a file](https://developer.android.com/privacy-and-security/advanced-protection-mode), so install OpenPhone before turning it on.
+From Android 17 it can also [block apps like this one](https://www.androidauthority.com/android-17-beta-2-advanced-protection-mode-accessibility-apps-3648860/) from reading the screen. OpenPhone kept working with it on in our emulator tests, but a real phone may differ.
 
 <details>
 <summary><b>Xiaomi, POCO and Redmi phones</b></summary>
