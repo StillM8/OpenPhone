@@ -1013,7 +1013,6 @@ class MainActivity : Activity() {
         addView(line)
         addView(hint(listOfNotNull(
             "Your phone is giving it silence instead of sound right now.".takeIf { config.wake && Wake.muted },
-            "Battery saver is on, so it isn’t listening until you turn that off.".takeIf { config.wake && Net.saving(context) },
             "The name is heard on this phone only. Android shows a green microphone while it listens.".takeIf { config.wake },
             "“All in one go” is English only and makes more mistakes.".takeIf { config.wake },
             if (config.speechOnPhone) "Your phone’s own service usually keeps your voice here, but makes more mistakes." else "Google understands best. What you say to it goes to Google.",

@@ -167,7 +167,7 @@ The quickest way is **More > Tell us how it runs** in the app. It fills in your 
 
 ## Battery
 
-Without a wake phrase, OpenPhone does nothing until you open it. With one, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked, or with battery saver on.
+Without a wake phrase, OpenPhone does nothing until you open it. With one, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked.
 The shorter the time it listens under **Voice**, the less it uses.
 
 ## Build it

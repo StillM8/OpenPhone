@@ -133,7 +133,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     may = if (!usable()) { unlocked = 0; false } else {
                         if (unlocked == 0L) unlocked = now
                         val fresh = now - unlocked < Config(this).listenSeconds * 1000L
-                        audio.mode == AudioManager.MODE_NORMAL && !Net.saving(this) && when (Config(this).listens) {
+                        audio.mode == AudioManager.MODE_NORMAL && when (Config(this).listens) {
                             Config.Listens.HOME -> atHome
                             Config.Listens.UNLOCK -> fresh
                             Config.Listens.BOTH -> atHome || fresh
