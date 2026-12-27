@@ -64,6 +64,14 @@ Try things like:
 
 OpenPhone can also remember things you tell it to.
 
+## It learns
+
+- **From what worked.** After a task that took many steps or several tries, it keeps the way that worked and goes there directly next time.
+- **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
+- **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
+
+Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
+
 ## Ways to open it
 
 Choose any of these under **Ways to open**. The bubble is optional: drag it onto the × to hide it.
@@ -126,7 +134,8 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
-- **Sign-in, keys and memory** are encrypted on the phone with the Android Keystore.
+- **Skills:** made from the steps of your tasks, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
+- **Sign-in, keys, memory and skills** are encrypted on the phone with the Android Keystore.
 
 ## Why it feels quick
 

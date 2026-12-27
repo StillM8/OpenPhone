@@ -8,6 +8,7 @@ import android.os.Bundle
 import android.util.Log
 import android.view.MotionEvent
 import android.view.View
+import android.view.WindowManager
 
 /**
  * A board of 3 rows with 5 places, all drawn, so there is nothing on it that can be read. The button puts a die on the next free place.
@@ -15,7 +16,13 @@ import android.view.View
  * finger rests on it for a moment. The log says what happened.
  */
 class Game : Activity() {
-    override fun onCreate(state: Bundle?) { super.onCreate(state); setContentView(Board()) }
+    override fun onCreate(state: Bundle?) { 
+        super.onCreate(state)
+        // Over the whole screen, camera hole included, so a place on it is the same share of the screen.
+        window.setDecorFitsSystemWindows(false)
+        window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS }
+        setContentView(Board())
+    }
 
     inner class Board : View(this) {
         private val dice = IntArray(15)

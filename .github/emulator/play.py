@@ -114,10 +114,13 @@ def press_done():
     """Done is at the right end of the small bar."""
     frames = []
     for part in windows().split("Window #")[1:]:
-        f = re.search(r" frame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", part)
+        f = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", part)
         if f"u0 {PKG}}}" in part.split("\n")[0] and f:
             frames.append(tuple(map(int, f.groups())))
     print("bar:", frames, flush=True)
+    if not frames:
+        open("out/windows.txt", "w").write(windows())
+        return expect("the bar is found", False)
     a, b, c, d = min(frames, key=lambda f: (f[2] - f[0]) * (f[3] - f[1]))
     sh(f"input tap {c - 90} {(b + d) // 2}")
 
