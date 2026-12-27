@@ -27,34 +27,43 @@ class Game : Activity() {
     inner class Board : View(this) {
         private val dice = IntArray(15)
         private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
-        private var held = -1; private var x = 0f; private var y = 0f; private var fromX = 0f; private var fromY = 0f; private var since = 0L
+        private inner class Finger(val fromX: Float, val fromY: Float, val since: Long) { var x = fromX; var y = fromY; var held = -1; var moved = false }
+        private val fingers = android.util.SparseArray<Finger>()
 
         private fun cx(i: Int) = width * (0.18f + 0.16f * (i % 5))
         private fun cy(i: Int) = height * (0.5f + 0.09f * (i / 5))
         private fun at(px: Float, py: Float) = dice.indices.firstOrNull { Math.abs(cx(it) - px) < width * 0.075f && Math.abs(cy(it) - py) < width * 0.075f } ?: -1
 
         override fun onTouchEvent(e: MotionEvent): Boolean {
-            x = e.x; y = e.y
+            val i = e.actionIndex; val id = e.getPointerId(i)
             when (e.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    fromX = x; fromY = y; since = e.eventTime
-                    if (Math.abs(x - width / 2f) < width * 0.15f && Math.abs(y - height * 0.85f) < height * 0.04f) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                    val f = Finger(e.getX(i), e.getY(i), e.eventTime)
+                    if (e.actionMasked == MotionEvent.ACTION_DOWN) fingers.clear()
+                    fingers.put(id, f)
+                    if (fingers.size() > 1) Log.i("DiceTest", "fingers ${fingers.size()}")
+                    if (Math.abs(f.x - width / 2f) < width * 0.15f && Math.abs(f.y - height * 0.85f) < height * 0.04f) {
                         val free = dice.indexOf(0)
                         if (free >= 0) { dice[free] = 1; Log.i("DiceTest", "summon $free") }
                     }
                 }
-                MotionEvent.ACTION_MOVE -> if (held < 0 && since > 0 && Math.hypot((x - fromX).toDouble(), (y - fromY).toDouble()) > 20) {
-                    if (e.eventTime - since >= 40) held = at(fromX, fromY).takeIf { it >= 0 && dice[it] > 0 } ?: -1
-                    else Log.i("DiceTest", "too quick")
-                    since = 0
-                }
-                MotionEvent.ACTION_UP -> {
-                    val to = at(x, y)
-                    if (held >= 0) {
-                        if (to >= 0 && to != held && dice[to] == dice[held]) { dice[to]++; dice[held] = 0; Log.i("DiceTest", "merge $held $to") } else Log.i("DiceTest", "back $held")
+                MotionEvent.ACTION_MOVE -> for (p in 0 until e.pointerCount) {
+                    val f = fingers[e.getPointerId(p)] ?: continue
+                    f.x = e.getX(p); f.y = e.getY(p)
+                    if (!f.moved && Math.hypot((f.x - f.fromX).toDouble(), (f.y - f.fromY).toDouble()) > 20) {
+                        f.moved = true
+                        if (e.eventTime - f.since >= 40) f.held = at(f.fromX, f.fromY).takeIf { it >= 0 && dice[it] > 0 } ?: -1
+                        else Log.i("DiceTest", "too quick")
                     }
-                    held = -1; since = 0
                 }
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> fingers[id]?.let { f ->
+                    val to = at(e.getX(i), e.getY(i))
+                    if (f.held >= 0) {
+                        if (to >= 0 && to != f.held && dice[to] == dice[f.held]) { dice[to]++; dice[f.held] = 0; Log.i("DiceTest", "merge ${f.held} $to") } else Log.i("DiceTest", "back ${f.held}")
+                    }
+                    fingers.remove(id)
+                }
+                MotionEvent.ACTION_CANCEL -> fingers.clear()
             }
             invalidate()
             return true
@@ -65,7 +74,8 @@ class Game : Activity() {
             val r = width * 0.07f
             for (i in dice.indices) { paint.color = Color.rgb(44, 60, 104); c.drawRoundRect(cx(i) - r, cy(i) - r, cx(i) + r, cy(i) + r, 20f, 20f, paint) }
             for (i in dice.indices) if (dice[i] > 0) {
-                val px = if (i == held) x else cx(i); val py = if (i == held) y else cy(i)
+                val f = (0 until fingers.size()).map { fingers.valueAt(it) }.find { it.held == i }
+                val px = f?.x ?: cx(i); val py = f?.y ?: cy(i)
                 paint.color = Color.rgb(255, 196, 60); c.drawRoundRect(px - r, py - r, px + r, py + r, 20f, 20f, paint)
                 paint.color = Color.rgb(60, 30, 10)
                 for (n in 0 until dice[i]) c.drawCircle(px + (n - (dice[i] - 1) / 2f) * r * 0.5f, py, r * 0.18f, paint)

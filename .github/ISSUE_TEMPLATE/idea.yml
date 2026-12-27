@@ -1,0 +1,17 @@
+name: An idea
+description: Something it should be able to do.
+labels: [idea]
+body:
+  - type: textarea
+    id: idea
+    attributes: { label: "What should it do?", placeholder: "When I say ..., it should ..." }
+    validations: { required: true }
+  - type: input
+    id: phone
+    attributes: { label: Phone }
+  - type: input
+    id: android
+    attributes: { label: Android version }
+  - type: input
+    id: version
+    attributes: { label: OpenPhone version }

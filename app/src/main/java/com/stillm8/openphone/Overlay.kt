@@ -73,6 +73,8 @@ class Overlay(private val context: Context, private val host: Host) {
         /** The user wants to show how something is done, and has finished or given that up. */
         fun onShow(goal: String = "")
         fun onWatched(done: Boolean)
+        /** The user wants to tell the makers that something went wrong. */
+        fun onReport()
         /** Android has cut the service off, so nothing can be shown any more. */
         fun onLost() {}
         /** The user dropped the bubble on the ×. */
@@ -556,10 +558,24 @@ class Overlay(private val context: Context, private val host: Host) {
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
     }
 
+    /** Only while a task runs. A step that was already on its way when the user pressed stop must not bring the cursor back. */
+    private var pointing = false
+    fun usesCursor() { pointing = true }
+
     /** Sends the cursor to a place and returns how many milliseconds it needs to get there. */
     fun cursorTo(x: Float, y: Float): Long {
-        if (!config.showCursor) return 0
-        val view = cursor ?: CursorView(context).also { new ->
+        val view = pointer() ?: return 0
+        val ms = view.glideTime(x, y)
+        view.glide(x, y)
+        return if (ValueAnimator.areAnimatorsEnabled()) ms else 0
+    }
+
+    /** Several fingers at once, each with a cursor of its own. */
+    fun fingers(all: List<CursorView.Finger>) { pointer()?.show(all) }
+
+    private fun pointer(): CursorView? {
+        if (!config.showCursor || !pointing) return null
+        return cursor ?: CursorView(context).also { new ->
             // It comes out of OpenPhone itself, or from the bottom of the screen when nothing is showing.
             val at = IntArray(2)
             panel?.takeIf { it.isLaidOut }?.getLocationOnScreen(at) ?: run { at[0] = screenW / 2; at[1] = screenH }
@@ -567,9 +583,6 @@ class Overlay(private val context: Context, private val host: Host) {
             cursor = new
             new.appear(at[0] + (panel?.height ?: 0) / 2f, at[1] + (panel?.height ?: 0) / 2f)
         }
-        val ms = view.glideTime(x, y)
-        view.glide(x, y)
-        return if (ValueAnimator.areAnimatorsEnabled()) ms else 0
     }
 
     fun cursorClick() { cursor?.click() }
@@ -577,9 +590,13 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** The task is over: the cursor bursts and is gone. */
     fun popCursor() {
+        pointing = false
         val view = cursor ?: return
         cursor = null
+        view.visibility = View.VISIBLE
         view.pop { view.post { drop(view) } }
+        // In case the phone never finishes the movement.
+        clock.postDelayed({ drop(view) }, 1000)
     }
 
     // ---- hiding the bubble
@@ -1098,7 +1115,7 @@ class Overlay(private val context: Context, private val host: Host) {
     /** The task waits for the answer, which goes through the same field and microphone. */
     fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }.also { alert() }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, onClose: () -> Unit = { showBubble() }) {
         adding = false
         val result = label(text, 6).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
@@ -1112,6 +1129,7 @@ class Overlay(private val context: Context, private val host: Host) {
             ))
             addView(result)
             if (lines.isNotEmpty()) addView(ui.column(*lines.map { row(it) }.toTypedArray()).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
+            if (failed) addView(ui.row(chip("Report this") { showBubble(); host.onReport() }).apply { setPadding(dp(4), 0, 0, dp(6)) })
         }
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
         movable(result, anchor = true)

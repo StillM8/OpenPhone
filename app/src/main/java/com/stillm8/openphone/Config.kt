@@ -230,7 +230,12 @@ class Config(context: Context) {
         get() = Skill.decode(secret("skills"))
         set(v) = setSecret("skills", if (v.isEmpty()) "" else Skill.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").apply()
+    /** What the AI wrote down for itself. Stored encrypted. */
+    var notebook: List<Note>
+        get() = Notebook.decode(secret("notebook"))
+        set(v) = setSecret("notebook", if (v.isEmpty()) "" else Notebook.encode(v))
+
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("notebook").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

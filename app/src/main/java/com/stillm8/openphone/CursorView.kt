@@ -43,6 +43,49 @@ class CursorView(context: Context) : View(context) {
     private var tap: ValueAnimator? = null
     private var end: ValueAnimator? = null
 
+    /** One of several fingers at work at once: it comes down at [x],[y], goes along when it drags, and fades. */
+    class Finger(val x: Float, val y: Float, val toX: Float, val toY: Float, val ms: Long) { var from = 0L; var hue = 0 }
+    private val fingers = ArrayList<Finger>()
+    private var hue = 0
+
+    /** Shows [more] fingers at once, each its own cursor. The usual one keeps out of it until it is needed again. */
+    fun show(more: List<Finger>) {
+        val now = android.os.SystemClock.uptimeMillis()
+        more.forEach { it.from = now; it.hue = hue++ % HUES.size; fingers += it }
+        while (fingers.size > 24) fingers.removeAt(0)
+        move?.cancel(); size = 0f
+        invalidate()
+    }
+
+    private fun drawFingers(c: Canvas) {
+        val now = android.os.SystemClock.uptimeMillis()
+        fingers.removeAll { now - it.from > it.ms + LINGER }
+        for (f in fingers) {
+            val t = (now - f.from).toFloat()
+            // A drag rests at both ends, as the finger itself does.
+            val p = ((t / f.ms - 0.17f) / 0.66f).coerceIn(0f, 1f)
+            val x = f.x + (f.toX - f.x) * p; val y = f.y + (f.toY - f.y) * p
+            val left = 1 - ((t - f.ms) / LINGER).coerceIn(0f, 1f)
+            val hue = HUES[f.hue]
+            if (f.toX != f.x || f.toY != f.y) {
+                paint.style = Paint.Style.STROKE; paint.strokeCap = Paint.Cap.ROUND; paint.strokeWidth = 4 * d; paint.color = hue; paint.alpha = (150 * left).toInt()
+                c.drawLine(f.x, f.y, x, y, paint)
+            }
+            val ring = (t / 380f).coerceIn(0f, 1f)
+            c.save(); c.translate(f.x, f.y); c.scale(d, d)
+            paint.style = Paint.Style.STROKE; paint.strokeWidth = 3f * (1 - ring) + 0.4f; paint.color = hue; paint.alpha = (230 * (1 - ring)).toInt()
+            c.drawCircle(0f, 0f, 5 + 22 * ring, paint)
+            c.restore()
+            c.save(); c.translate(x, y); c.scale(d, d)
+            tint.color = hue; tint.alpha = (255 * left).toInt(); edge.alpha = (255 * left).toInt()
+            val s = (0.7f + 0.3f * (t / 90f).coerceAtMost(1f)) * (0.75f + 0.25f * left); c.scale(s, s)
+            c.drawPath(shape, edge); c.drawPath(shape, tint)
+            edge.alpha = 255
+            c.restore()
+        }
+        if (fingers.isNotEmpty()) postInvalidateOnAnimation()
+    }
+
     private val shape = Path().apply {
         moveTo(0f, 0f); lineTo(21f, 8.4f); lineTo(11.6f, 12.1f); lineTo(8f, 21.4f); close()
     }
@@ -51,6 +94,7 @@ class CursorView(context: Context) : View(context) {
         pathEffect = round
         shader = LinearGradient(0f, 0f, 16f, 19f, intArrayOf(Tone.ICE, Tone.SKY, Tone.ACCENT), floatArrayOf(0f, 0.38f, 1f), Shader.TileMode.CLAMP)
     }
+    private val tint = Paint(Paint.ANTI_ALIAS_FLAG).apply { pathEffect = round }
     private val edge = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         pathEffect = round; style = Paint.Style.STROKE; strokeWidth = 3.4f; strokeJoin = Paint.Join.ROUND; color = Color.WHITE
         setShadowLayer(5f, 0f, 2f, Color.argb(110, 4, 16, 44))
@@ -83,6 +127,7 @@ class CursorView(context: Context) : View(context) {
 
     fun glide(x: Float, y: Float) {
         move?.cancel()
+        if (size == 0f && grow?.isRunning != true) size = 1f
         val fromX = tipX; val fromY = tipY
         val far = hypot(x - fromX, y - fromY)
         if (far < d) { tipX = x; tipY = y; invalidate(); return }
@@ -140,6 +185,7 @@ class CursorView(context: Context) : View(context) {
     /** Draws in, swells and bursts. Calls [done] when nothing is left to see. */
     fun pop(done: () -> Unit) {
         if (end != null) return
+        fingers.clear()
         move?.cancel(); grow?.cancel(); tap?.cancel()
         press = 0f; ripple = -1f; lean = 0f
         end = run(620, null, { burst = it }, done)
@@ -158,6 +204,7 @@ class CursorView(context: Context) : View(context) {
 
     override fun onDraw(c: Canvas) {
         getLocationOnScreen(at)
+        c.save(); c.translate(-at[0].toFloat(), -at[1].toFloat()); drawFingers(c); c.restore()
         c.save()
         c.translate(tipX - at[0], tipY - at[1]); c.scale(d, d)
         if (burst >= 0) drawBurst(c) else {
@@ -217,6 +264,9 @@ class CursorView(context: Context) : View(context) {
     companion object {
         private const val POP = 0.36f
         private const val DROPS = 10
+        /** How long a finger stays to be seen after it has let go. */
+        private const val LINGER = 420f
+        private val HUES = intArrayOf(Tone.SKY, Color.rgb(150, 110, 255), Color.rgb(40, 214, 190), Color.rgb(255, 122, 190), Color.rgb(255, 190, 80))
         private val COLORS = intArrayOf(Tone.SKY, Tone.ICE, Tone.ACCENT, Tone.ICE, Tone.INDIGO)
 
         fun time(dp: Float): Long = (150 + dp * 0.3f).toLong().coerceIn(150, 340)

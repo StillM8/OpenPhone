@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 PKG, GAME = "com.stillm8.openphone", "com.stillm8.dicetest"
 os.makedirs("out", exist_ok=True)
 asked, notes, problems = [], [], []
+plan = []  # answers for the next turns, when a test wants its own
 
 
 def pieces(prompt):
@@ -29,7 +30,7 @@ class FakeAI(BaseHTTPRequestHandler):
                                "steps": ["Open \"Dice Test\"", "Tap the green button at 360,1300 until there are two dice", "Drag one onto the other"], "tips": ["Tapping the sky does nothing"]}}
         else:
             asked.append((text, pictures))
-            reply = self.play(text, len(pictures))
+            reply = plan.pop(0) if plan else self.play(text, len(pictures))
         body = json.dumps({"choices": [{"message": {"role": "assistant", "content": json.dumps(reply)}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
@@ -182,6 +183,89 @@ say("no not like that play it again")
 until(lambda: len(asked) >= 5, 60)
 expect("a correction improves the notes it had", until(lambda: notes, 20) and "This set right the task before" in notes[0][1] and "Notes that already exist" in notes[0][1])
 time.sleep(4)
+
+# A script: it fills the board, sees which dice are equal and moves two pairs at the same moment.
+def script(code, **more):
+    return {"steps": [{"action": "run", "what": "Merge the dice", "code": code, **more}]}
+
+
+def restart():
+    sh(f"am force-stop {GAME}; input keyevent 3")
+    time.sleep(2)
+    sh(f"am start -W -n {GAME}/.Game")
+    time.sleep(3)
+    asked.clear()
+    adb("logcat", "-c")
+
+
+MERGE = """const at = []; for (let i = 0; i < 15; i++) at.push([W * (0.18 + 0.16 * (i % 5)), H * (0.5 + 0.09 * Math.floor(i / 5))]);
+for (let i = 0; i < 4; i++) tap([W / 2, H * 0.85]);
+wait(300);
+const p = look(), g = p.groups(at).find(x => x.includes(0));
+together(() => { drag(at[g[0]], at[g[1]]); drag(at[g[2]], at[g[3]]) });
+wait(400);
+const q = look();
+return {equal: g, changed: q.changed(p, at[0]) > 0.1, same: q.changed(p, at[9]) < 0.05, args};"""
+restart()
+plan[:] = [script(MERGE, save="Merge pairs"), {"steps": [{"action": "note", "about": "gestures", "title": "Dice", "text": "Two at once works"}, {"action": "search", "query": "two at once"}]},
+           {"steps": [{"action": "done", "summary": "Merged"}]}]
+say("merge the dice quickly")
+expect("the script came back", until(lambda: len(asked) >= 2, 60))
+print("\n".join(game()), flush=True)
+print(asked[1][0][-700:] if len(asked) > 1 else "", flush=True)
+expect("it saw which dice are equal", len(asked) > 1 and '"equal":[0,1,2,3]' in asked[1][0])
+expect("it saw what changed and what didn't", len(asked) > 1 and '"changed":true,"same":true' in asked[1][0])
+expect("two fingers moved at once", "fingers 2" in game() and "merge 0 1" in game() and "merge 2 3" in game())
+expect("it finds its own note", until(lambda: len(asked) >= 3, 30) and "Two at once works" in asked[2][0].split("merge the dice quickly", 1)[-1])
+time.sleep(6)
+restart()
+plan[:] = [{"steps": [{"action": "run", "saved": "Merge pairs", "args": {"n": 3}}]}, {"steps": [{"action": "done", "summary": "Merged again"}]}]
+say("merge those dice again quickly")
+expect("a saved script runs again", until(lambda: len(asked) >= 2, 60) and '"n":3' in asked[1][0] and "merge 2 3" in game())
+expect("it only gets titles until it asks", bool(asked) and "Merge pairs" in asked[0][0] and "Math.floor" not in asked[0][0])
+time.sleep(6)
+
+# Scripts that go wrong.
+restart()
+plan[:] = [script("log('before'); tap('Nowhere at all')"), script("phone.nothing(); fetch('http://10.0.2.2:8099')"), script("return await fetch('http://10.0.2.2:8099/v1').then(r => 'online', () => 'offline')"),
+           script("while (true) {}"), {"steps": [{"action": "done", "summary": "Enough"}]}]
+say("try something that goes wrong")
+expect("mistakes come back as text", until(lambda: len(asked) >= 3, 60) and "stopped with" in asked[1][0] and "before" in asked[1][0])
+expect("a script has no internet", until(lambda: len(asked) >= 4, 40) and "offline" in asked[3][0])
+expect("an endless loop is ended", until(lambda: len(asked) >= 5, 90) and "The time is up" in asked[4][0])
+time.sleep(6)
+
+
+def covers():
+    """Windows of ours as large as the screen, which is what the cursor is drawn on."""
+    n = 0
+    for part in windows().split("Window #")[1:]:
+        f = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", part)
+        if f"u0 {PKG}}}" in part.split("\n")[0] and f:
+            a, b, c, d = map(int, f.groups())
+            n += c - a >= w * 0.95 and d - b >= h * 0.8
+    return n
+
+
+# Stopped in the middle, at different moments: nothing may stay on the screen and no finger may move after it.
+w, h = [int(n) for n in sh("wm size").split()[-1].split("x")]
+for i, pause in enumerate((2.5, 3.1, 3.8)):
+    restart()
+    plan[:] = [script("for (;;) { together(() => { drag([W * 0.18, H * 0.5], [W * 0.5, H * 0.5]); drag([W * 0.18, H * 0.68], [W * 0.5, H * 0.68]) }); tap([W / 2, H * 0.85]); }")]
+    say("keep going until i stop you")
+    expect(f"it is at it, round {i + 1}", until(lambda: len(game()) > 3, 40))
+    time.sleep(pause)
+    shot(f"cursors-{i}")
+    expect("the cursors show", covers() > 0)
+    press_done()
+    expect(f"no cursor stays after Stop, round {i + 1}", until(lambda: covers() == 0, 6))
+    time.sleep(1)
+    before = len(game())
+    time.sleep(3)
+    expect("and no finger moves", len(game()) == before and covers() == 0)
+    plan.clear()
+    sh("input keyevent 4")
+    time.sleep(3)
 
 # Showing it something, in the game and in an app with text.
 notes.clear()

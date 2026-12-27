@@ -27,6 +27,20 @@ class Scene(private val image: Bitmap, val scale: Float) {
 
     fun changed(before: Scene) = if (before.tall != tall) 1f else change(before.grey, grey, WIDE, WIDE / 2, tall / 2, tall)
 
+    private fun around(x: Int, y: Int, r: Int): IntArray {
+        // Eight by eight points are enough to tell one piece from another, and quick.
+        val step = maxOf(1f, r * 2 / 8f)
+        return IntArray(64) { image.getPixel((x - r + it % 8 * step + step / 2).toInt().coerceIn(0, width - 1), (y - r + it / 8 * step + step / 2).toInt().coerceIn(0, height - 1)) }
+    }
+
+    fun color(x: Int, y: Int) = around(x, y, 3).let { l -> intArrayOf(l.sumOf(Color::red) / 64, l.sumOf(Color::green) / 64, l.sumOf(Color::blue) / 64) }
+
+    /** How different the piece at [x],[y] looks from the one at [u],[v] in [other], 0 to 1. */
+    fun differs(x: Int, y: Int, other: Scene, u: Int, v: Int, r: Int): Float {
+        val a = around(x, y, r.coerceIn(2, 200)); val b = other.around(u, v, r.coerceIn(2, 200))
+        return a.indices.sumOf { abs(Color.red(a[it]) - Color.red(b[it])) + abs(Color.green(a[it]) - Color.green(b[it])) + abs(Color.blue(a[it]) - Color.blue(b[it])) } / (64f * 765)
+    }
+
     fun jpeg(quality: Int): String = encode(image, quality)
 
     /** The picture with every one of [moves] drawn on it, so the AI can see where it really touched. */
@@ -78,6 +92,13 @@ class Scene(private val image: Bitmap, val scale: Float) {
                 all++; if (abs(a[v * wide + u] - b[v * wide + u]) > 22) other++
             }
             return if (all == 0) 0f else other.toFloat() / all
+        }
+
+        /** Puts what is [alike] together. Every number from 0 to [n] is in exactly one group, and has to be like the first of it. */
+        fun groups(n: Int, alike: (Int, Int) -> Boolean): List<List<Int>> {
+            val out = ArrayList<MutableList<Int>>()
+            for (i in 0 until n) (out.firstOrNull { alike(it[0], i) } ?: ArrayList<Int>().also { out += it }).add(i)
+            return out
         }
 
         fun say(change: Float) = if (change <= STILL) "nothing changed there" else if (change < CLEAR) "hardly anything changed there" else "it changed there"

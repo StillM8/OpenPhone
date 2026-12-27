@@ -12,6 +12,9 @@ object Memory {
 
     fun allowed(fact: String) = fact.isNotBlank() && fact.length <= 200 && !SECRET.containsMatchIn(fact) && !LONG_NUMBER.containsMatchIn(fact)
 
+    /** The same for longer texts. */
+    fun clean(text: String) = !SECRET.containsMatchIn(text) && !LONG_NUMBER.containsMatchIn(text)
+
     /** The user has to have said it. Otherwise a web page or a message could plant something here. */
     fun saidByUser(fact: String, said: String): Boolean {
         val f = words(fact); val s = words(said)

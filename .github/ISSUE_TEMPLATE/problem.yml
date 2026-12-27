@@ -1,0 +1,35 @@
+name: Something went wrong
+description: A task failed, something looks wrong, or the app stopped. These come first.
+labels: [problem]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you. The quickest way here is **More > Tell us how it runs** in the app, which fills in your phone and copies a technical report.
+        Issues are public, so leave out names, messages and anything else private.
+  - type: input
+    id: phone
+    attributes: { label: Phone, placeholder: Xiaomi POCO X3 Pro }
+    validations: { required: true }
+  - type: input
+    id: android
+    attributes: { label: Android version, placeholder: 12 (MIUI 13) }
+    validations: { required: true }
+  - type: input
+    id: version
+    attributes: { label: OpenPhone version, placeholder: 0.10.0 }
+    validations: { required: true }
+  - type: textarea
+    id: asked
+    attributes: { label: "What did you ask it to do?", placeholder: Open YouTube and search for bread recipes }
+    validations: { required: true }
+  - type: textarea
+    id: happened
+    attributes: { label: "What happened instead?", description: A screenshot or a short video helps a lot. }
+    validations: { required: true }
+  - type: dropdown
+    id: often
+    attributes: { label: "How often?", options: [Every time, Sometimes, Once] }
+  - type: textarea
+    id: report
+    attributes: { label: Technical report, description: "The app has already copied it for you. Long-press here and paste. It holds recent errors and settings, not what you said or had on screen.", render: text }

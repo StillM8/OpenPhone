@@ -36,7 +36,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, REPORT, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.REPORT, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
         Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -236,6 +236,7 @@ class MainActivity : Activity() {
             Page.PERMISSIONS -> permissions()
             Page.MEMORY -> memory()
             Page.SKILLS -> skills()
+            Page.REPORT -> tell()
             Page.PAST -> past()
             Page.VOICE -> voice()
             Page.WAYS -> ways()
@@ -459,6 +460,7 @@ class MainActivity : Activity() {
             fact("Tap it", "Type a task, talk, or pick a recent one"), line(),
             fact("Hold it", "Talk instead of typing"), line(),
             fact("Drag it", "Put it wherever it isn’t in the way"), line(),
+            fact("Tell us how it goes", "Something wrong on your phone? Report it under More, and we’ll look at it first"), line(),
             item("Make it your assistant", if (isAssistant) "Done. Use your assistant button or gesture" else "Optional. Then your assistant button or gesture opens it",
                 end = if (isAssistant) dot(StatusDot.State.OK) else chevron()) { chooseAssistant() },
         ).apply { background = ui.surface(20); setPadding(ui.dp(16), ui.dp(6), ui.dp(16), ui.dp(6)) })
@@ -565,6 +567,9 @@ class MainActivity : Activity() {
         val able = config.skills
         addView(ui.row(tile(Glyph(context, Glyph.Kind.SKILL, able.size, config.learns), "Skills", able.lastOrNull()?.name ?: if (config.learns) "Learns from what works, and from you" else "Off") { open(Page.SKILLS) })
             .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
+        addView(ui.row(ui.column(ui.text("How does it run on your phone?", 15, strong = true), ui.text("Tell us what works and what doesn’t. We fix problems first", 13, Tone.TEXT2)).apply { layoutParams = ui.lp(0, WRAP, 1f) }, chevron()).apply {
+            setPadding(ui.dp(16), ui.dp(16), ui.dp(12), ui.dp(8)); layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, 5, 8, 5, 0)
+        }.springy { open(Page.REPORT) })
     }
 
     /** One of several choices, or something that is on or off. Lit when chosen. */
@@ -925,12 +930,46 @@ class MainActivity : Activity() {
                 layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) }
             }.springy { open = !open; steps.visibility = if (open) View.VISIBLE else View.GONE })
         }
+        val notes = config.notebook.sortedWith(compareBy<Note> { it.about.lowercase() }.thenByDescending { it.at })
+        if (notes.isNotEmpty()) addView(ui.text("Its notebook", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
+        notes.groupBy { it.about }.forEach { (about, some) ->
+            addView(section(about.replaceFirstChar(Char::uppercase)))
+            some.forEach { n ->
+                val more = ui.column(ui.text(n.text, 14, Tone.TEXT2), *(if (n.code.isEmpty()) emptyArray() else arrayOf(ui.text(n.code, 12, Tone.TEXT3).apply { typeface = android.graphics.Typeface.MONOSPACE; setPadding(0, ui.dp(8), 0, 0) })),
+                    careful("Forget this", "", "Tap again to forget it") { config.notebook = config.notebook.filterNot { it.about == n.about && it.title == n.title }; render() }).apply { visibility = View.GONE; setPadding(0, ui.dp(8), 0, 0) }
+                addView(ui.column(ui.text(n.title + if (n.code.isEmpty()) "" else ", script", 15, strong = true), more).apply {
+                    background = ui.pressable(glass(18), 18); setPadding(ui.dp(15), ui.dp(11), ui.dp(15), ui.dp(11)); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 8)
+                }.springy { more.visibility = if (more.visibility == View.GONE) View.VISIBLE else View.GONE })
+            }
+        }
         addView(ui.button("Show it something", true, 48) {
             val service = AgentService.running
             if (service == null) toast("Turn on See and tap first") else { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); holder.postDelayed({ service.onShow("") }, 500) }
         }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 24) })
         addView(hint("Do it once yourself, then press Done. Or say “watch me”, or “when I say good night, do this”. What you tap and type, and pictures of apps without text, go to your AI. Passwords never do.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
         addView(hint("Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
+    }
+
+    /** Everything a report needs to be of use, without anything the user said or had on screen. */
+    private fun form(template: String, vararg more: Pair<String, String>) = Uri.parse("https://github.com/StillM8/OpenPhone/issues/new").buildUpon()
+        .appendQueryParameter("template", template).appendQueryParameter("phone", "${Build.MANUFACTURER} ${Build.MODEL}")
+        .appendQueryParameter("android", "${Build.VERSION.RELEASE} (${Build.DISPLAY})").appendQueryParameter("version", packageManager.getPackageInfo(packageName, 0).versionName)
+        .apply { more.forEach { (k, v) -> appendQueryParameter(k, v) } }.build().toString()
+
+    private fun tell() = plain("Tell us").apply {
+        addView(ui.text("OpenPhone is new and has been on few real phones. Yours helps a lot. Problems come first.", 17).apply { setLineSpacing(0f, 1.2f); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
+        fun way(title: String, second: String, run: () -> Unit) = addView(ui.row(ui.column(ui.text(title, 17, strong = true), ui.text(second, 13, Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, top = 2) }).apply { layoutParams = ui.lp(0, WRAP, 1f) }, chevron()).apply {
+            background = ui.pressable(glass(), 24); setPadding(ui.dp(16), ui.dp(15), ui.dp(14), ui.dp(15)); layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 12)
+        }.springy(run))
+        way("Something went wrong", "Copies the technical report and opens the form") {
+            background("Collecting it") { val text = report(); runOnUiThread {
+                getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OpenPhone report", text)); toast("Report copied. Paste it into the last field")
+                browse(form("problem.yml"))
+            } }
+        }
+        way("It works on my phone", "Say what you tried, so others know") { browse(form("phone.yml")) }
+        way("I have an idea", "What should it be able to do?") { browse(form("idea.yml")) }
+        addView(hint("Your phone’s model, Android version and app version are filled in. Nothing you said, typed or had on screen is included, and nothing is sent until you send it on GitHub. Reports there are public, and you need a free GitHub account."))
     }
 
     private fun past() = plain("History").apply {
@@ -1067,6 +1106,7 @@ class MainActivity : Activity() {
     private fun more() = sheet("More",
         item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
         item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
+        item("Tell us how it runs", "Report a problem, or that it works on your phone", end = chevron()) { open(Page.REPORT) }, line(),
         item("Copy a problem report", "Recent errors and settings, without what you said or had on screen", end = chevron()) {
             background("Collecting it") { val text = report(); runOnUiThread {
                 getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("OpenPhone report", text)); toast("Copied. Paste it wherever you report the problem")

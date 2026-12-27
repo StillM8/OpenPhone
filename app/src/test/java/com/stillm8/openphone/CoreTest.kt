@@ -15,6 +15,27 @@ import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
 class CoreTest {
+    @Test fun looksThingsUpInsteadOfCarryingThem() {
+        val notes = listOf(Note("WhatsApp", "Where archived chats are", "Pull the chat list down", at = 1), Note("WhatsApp", "Mute a chat", "Hold it, then the bell", at = 2, used = 3), Note("gestures", "Reorder a list", "Hold first, then drag"), Note("Maps", "Offline maps", "Behind the picture at the top right", "tap('x')"))
+        val index = Notebook.index(notes, "WhatsApp")
+        assertTrue(index, "4 notes. For this app: Mute a chat; Where archived chats are; Reorder a list" in index && "Offline" !in index && "bell" !in index)
+        assertTrue("Saved script" in Notebook.search("offline maps", notes, emptyList(), emptyList(), emptyList(), 0)); assertEquals("Nothing found", Notebook.search("bluetooth", notes, emptyList(), emptyList(), emptyList(), 0))
+        assertEquals(notes, Notebook.decode(Notebook.encode(notes)))
+        assertEquals(4, Notebook.add(notes, Note("whatsapp", "mute a chat", "Swipe it left")).size)
+        assertNull(Notebook.make("Bank", "Login", "The PIN is 1234", "", 0)); assertNull(Notebook.make("Bank", "Card", "", "type('4111 1111 1111 1111')", 0))
+        val facts = (1..20).map { "Fact number $it" } + "Their brother is called Ali"
+        assertEquals("Their brother is called Ali", Notebook.relevant(facts + (21..30).map { "Fact number $it" }, "message my brother")[0]); assertEquals(8, Notebook.relevant(facts, "x").size)
+    }
+
+    @Test fun readsAScript() {
+        val a = Protocol.parseAll("""{"steps":[{"action":"note","about":"Dice","title":"Summon","text":"Green button"},{"action":"run","what":"Merge","code":"for (const i of [1]) { tap([i, 2]) } return '}'","save":"Merge pairs"}]}""").map { it.action }
+        assertEquals(Action.Write("Dice", "Summon", "Green button"), a[0]); assertEquals("Merge pairs", (a[1] as Action.Script).save)
+        assertEquals("""{"n":3}""", (Protocol.parse("""{"action":"run","saved":"Merge pairs","args":{"n":3}}""").action as Action.Script).args)
+        assertThrows(IllegalArgumentException::class.java) { Protocol.parse("""{"action":"run"}""") }
+        assertEquals(listOf(listOf(0, 2, 4), listOf(1, 3)), Scene.groups(5) { i, k -> i % 2 == k % 2 })
+        java.io.File("build/script.js").apply { parentFile.mkdirs() }.writeText(Code.wrap("log('hi', args.n); together(() => { drag([1,2],[3,4]); tap('Go') }); const p = look(); return p.groups([[1,2],[3,4]]).length + find('ok').label + (await tap(find('ok')))", JSONObject("""{"n":3}"""), 720 to 1600))
+    }
+
     private fun skill(name: String, whenever: String, app: String = "", shown: Boolean = false, at: Long = 0) = Skill(name, whenever, app, listOf("Open it"), shown = shown, at = at)
 
     @Test fun whatWasLearnedIsFoundAgain() {

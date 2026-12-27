@@ -7,6 +7,7 @@
   <a href="#set-it-up">Set it up</a> ·
   <a href="#what-it-asks-first">Safety</a> ·
   <a href="#your-data">Your data</a> ·
+  <a href="#try-it-on-your-phone">Report</a> ·
   <a href="#build-it">Build it</a>
 </p>
 
@@ -70,7 +71,16 @@ OpenPhone can also remember things you tell it to.
 - **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
 - **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
 
+- **In a notebook of its own.** It decides what to write down about an app, a gesture or a way that failed. Only the titles for the app in front go with a task; it looks up the rest when it needs it.
+
 Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
+
+## Code mode
+
+When a task repeats itself or needs to be quick, the AI writes one short script instead of answering after every tap. The script runs on your phone: it can loop, check the screen,
+compare spots in a picture, and move several fingers at once, each with a cursor you can see. Scripts that worked can be saved and used again.
+
+A script has no internet and no access to your files. All it can do is what OpenPhone can do on the screen, each press goes through [the same checks](#what-it-asks-first), it ends after a minute, and **Stop** ends it at once.
 
 ## Ways to open it
 
@@ -135,7 +145,8 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
 - **Skills:** made from the steps of your tasks, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
-- **Sign-in, keys, memory and skills** are encrypted on the phone with the Android Keystore.
+- **Notebook:** written by the AI about apps and gestures. Notes that look like passwords, PINs or card numbers are refused.
+- **Sign-in, keys, memory, notebook and skills** are encrypted on the phone with the Android Keystore.
 
 ## Why it feels quick
 
@@ -143,6 +154,16 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - It starts the first step while the AI is still writing the rest.
 - A task that worked before can be replayed without the AI, unless it changed a setting or needed approval.
 - You choose how much it thinks. **Low** is the default, and **More > Your AI > Time each model** compares the models you can use.
+
+## Try it on your phone
+
+OpenPhone has been on very few real phones, and phone makers change Android in ways an emulator doesn't show. If you try it, please tell us how it went:
+
+- **[Something went wrong](https://github.com/StillM8/OpenPhone/issues/new?template=problem.yml)**: we look at these first, and we're happy to help you get it working.
+- **[It works on my phone](https://github.com/StillM8/OpenPhone/issues/new?template=phone.yml)**: just as useful, so others know about your model.
+- **[I have an idea](https://github.com/StillM8/OpenPhone/issues/new?template=idea.yml)**
+
+The quickest way is **More > Tell us how it runs** in the app. It fills in your phone's model and versions, and copies a technical report for you to paste. Issues are public, so leave names, messages and other private things out of your text and screenshots.
 
 ## Build it
 
@@ -158,7 +179,7 @@ ChatGPT sign-in uses OpenAI's [Sign in with ChatGPT for open-source apps](https:
 
 - Live screen video and continuous conversation
 - Drawing on the screen beyond a single highlight
-- Testing on more real phones. [Reports are welcome](https://github.com/StillM8/OpenPhone/issues).
+- Testing on more real phones. [Yours would help](#try-it-on-your-phone).
 
 ## Thank you, Opensky
 
