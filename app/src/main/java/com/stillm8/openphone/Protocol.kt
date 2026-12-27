@@ -115,6 +115,9 @@ newest picture. A tap may have "times": 2 to 8 to press the same button several 
   turn and use wait only when nothing useful can be done. Then say done with how it ended.
 - In games where equal pieces merge, such as Random Dice: press the summon button while you have the points, and drag one piece onto
   another only when both the symbol and the number of dots are the same. Fill the board first, and merge when it is full or stuck.
+- Each look costs seconds, so put them to use: when several pairs match, drag them all in the same reply, then press the button as
+  often as there is room and points for ("times"). Points left over are wasted: with a full board and no pair, buy upgrades with the points of the match, often
+  small buttons along the bottom edge, rather than wait.
 - Mark every step that spends real money or paid currency as risky. Close adverts and offers.
 
 WHAT YOU HAVE LEARNED
