@@ -237,6 +237,19 @@ class Config(context: Context) {
         get() = prefs.getBoolean("learns", true)
         set(v) = prefs.edit().putBoolean("learns", v).apply()
 
+    /** When a finished task is looked at for something to learn. */
+    enum class Studies(val title: String) { CHARGING("while my phone charges"), DONE("right after each task"), ASKED("only when I press a button") }
+    var studies: Studies
+        get() = Studies.entries.firstOrNull { it.name == prefs.getString("studies", null) } ?: Studies.CHARGING
+        set(v) = prefs.edit().putString("studies", v.name).apply()
+
+    /** Finished tasks that weren't looked at yet. Stored encrypted. */
+    var lessons: List<Lesson>
+        get() = Lesson.decode(secret("lessons"))
+        set(v) = setSecret("lessons", if (v.isEmpty()) "" else Lesson.encode(v))
+
+    fun watch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener, on: Boolean) = if (on) prefs.registerOnSharedPreferenceChangeListener(l) else prefs.unregisterOnSharedPreferenceChangeListener(l)
+
     /** What it has learned to do, oldest first. Stored encrypted. */
     var skills: List<Skill>
         get() = Skill.decode(secret("skills"))
@@ -265,7 +278,7 @@ class Config(context: Context) {
         get() = Notebook.decode(secret("notebook"))
         set(v) = setSecret("notebook", if (v.isEmpty()) "" else Notebook.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("dull").remove("curated").remove("notebook").apply()
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("dull").remove("lessons").remove("curated").remove("notebook").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

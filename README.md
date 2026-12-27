@@ -67,15 +67,22 @@ OpenPhone can also remember things you tell it to.
 
 ## It learns
 
-- **From what worked.** After a task that took many steps or several tries, it keeps the way that worked and goes there directly next time.
+- **From what worked.** Each task is noted down as it happens. Later your AI looks whether there is a skill in it, so next time it goes there directly.
+- **From what went wrong.** When a task fails although it went by a skill, only the step that broke is put right, or one warning is added. A skill that fails three times in a row, and that couldn't be put right, is removed.
+- **When you want it to.** While your phone charges (the default), right after each task, or only when you press **Learn now**. You choose under **Skills**.
+- **In small pieces.** A skill does one thing and has at most 250 tokens, or 500 for a game. The ones that fit a task best go along with it, found with BM25, which counts rare words such as an app's name more. Of the others the AI only sees the name and when to use them.
 - **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
 - **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
 
 - **As scripts.** When a task goes much the same way each time, its skill gets a script. Next time that runs in one go, and if you ask in the same words, without waiting for the AI at all. If an app has changed, it goes on step by step and puts the script right.
-- **It keeps order.** While your phone charges, at most once a day, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never touched.
+- **It keeps order.** While your phone charges, at most once a day, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never merged or removed.
 - **In a notebook of its own.** It decides what to write down about an app, a gesture or a way that failed. Only the titles for the app in front go with a task; it looks up the rest when it needs it.
 
 Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
+
+## Battery
+
+**More > Battery** shows whether each setting costs hardly anything, a little or more, how long your last tasks took and what the whole phone used meanwhile. When you change a setting that makes a difference, OpenPhone says so. The levels are estimates, because Android doesn't tell an app what it uses.
 
 ## Code mode
 
@@ -146,8 +153,8 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
-- **Skills:** made from the steps of your tasks, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
-- **Pictures to learn from:** after a task with something new in it, up to four pictures of the pages it passed go to your AI, and one of the last page the first few times a script runs by itself. Never of banking or password apps or password fields. Turning pictures off, or learning, stops this.
+- **Skills:** made from the steps of your tasks, up to 15 of which wait encrypted on the phone until it learns from them, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
+- **Pictures to learn from:** when it learns from a task, up to four pictures of the pages it passed go to your AI, and one of the last page the first few times a script runs by itself. Never of banking or password apps or password fields. Turning pictures off, or learning, stops this.
 - **Notebook:** written by the AI about apps and gestures. Notes that look like passwords, PINs or card numbers are refused.
 - **Sign-in, keys, memory, notebook and skills** are encrypted on the phone with the Android Keystore.
 

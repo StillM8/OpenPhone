@@ -34,6 +34,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import android.widget.Toast
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CopyOnWriteArraySet
@@ -66,6 +67,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         overlay.showBubble()
         applyWays()
         worker.execute { loadApps() }
+        // What was left from before.
+        soon(20_000)
     }
 
     /** Turning the phone moves the notch. */
@@ -102,7 +105,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Lets "Hey OpenPhone" sleep while the screen is off, and still be there right after unlocking. */
     private val awake = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_POWER_CONNECTED) { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000); return }
+            if (i.action == Intent.ACTION_POWER_CONNECTED) { soon(3000); return }
             if (wake != null) { main.removeCallbacks(whereAmI); main.post(whereAmI) }
         }
     }
@@ -365,8 +368,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Recent tasks and how they ended, so "now do the same for…" makes sense. */
     private fun recentTurns() = Config(this).past.filter { System.currentTimeMillis() - it.at < FOLLOW_UP_MS }
     private fun remember(task: String, result: String) = synchronized(did) {
-        Config(this).run { past = past + Past(System.currentTimeMillis(), task, result, did.toList().takeLast(12), found.toList().takeLast(12)) }
+        Config(this).run { past = past + Past(System.currentTimeMillis(), task, result, did.toList().takeLast(12), found.toList().takeLast(12),
+            ((SystemClock.elapsedRealtime() - began + 500) / 1000).toInt().coerceAtLeast(1), turnsTaken.get(), used()) }
     }
+
+    /** When this task began, how often the AI was asked, and what the battery held then, or 0 while charging. */
+    @Volatile private var began = 0L
+    private val turnsTaken = AtomicInteger()
+    @Volatile private var held = 0
+    private val battery get() = getSystemService(BatteryManager::class.java)
+    /** Android only calls it charging after up to fifteen minutes, so this asks whether it is plugged in. */
+    private fun plugged() = (registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+    private fun holds() = if (plugged()) 0 else battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CHARGE_COUNTER).takeIf { it > 0 } ?: 0
+    /** What the whole phone took from the battery since then, in mAh. Android doesn't say what a single app uses. */
+    private fun used() = holds().let { now -> if (held == 0 || now == 0) 0 else ((held - now + 500) / 1000).coerceIn(0, 2000) }
 
     /** The last task, while it still makes sense to go on with it. */
     override fun lastTask() = recentTurns().lastOrNull()?.task
@@ -424,6 +439,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             record = null
             did = CopyOnWriteArrayList()
             found = CopyOnWriteArraySet()
+            began = SystemClock.elapsedRealtime(); turnsTaken.set(0); held = holds()
             setbacks = 0; steps = 0; moves = 0; scene = null
             album.clear(); lastPage = ""
             loaded = emptyList(); if (ran.isNotEmpty()) ranBefore = ran.toList(); ran = CopyOnWriteArrayList()
@@ -537,7 +553,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (id != run) return
         paused = false
         working = false
-        if (!ok) { parts.failed(); judge(false) }
+        if (!ok) {
+            parts.failed(); judge(false)
+            // It went by something it knew and didn't get there, so that may need to be put right.
+            if (loaded.isNotEmpty() && steps > 0) learnFrom(message, ok = false)
+        }
         remember(current, message + if (ok) "" else parts.summary())
         val lines = if (ok) emptyList() else parts.lines
         main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message, lines = lines, failed = !ok) } }
@@ -568,6 +588,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val queue = LinkedBlockingQueue<Any>()
         Thread {
             val started = System.currentTimeMillis()
+            turnsTaken.incrementAndGet()
             var sent = 0
             var left = ""
             fun put(s: Step) {
@@ -1740,37 +1761,111 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }
     }
 
-    /** Writes down how the current task was done, while the user goes on with other things. */
-    private fun learnFrom(result: String) {
+    /** What the pages of a task looked like, by the time of its lesson. In memory only. */
+    private val looks = ConcurrentHashMap<Long, Look>()
+    private class Look(val pictures: List<String>, val width: Int, val height: Int)
+
+    /** Notes down what the current task did. Whether there is anything to learn from it is worked out later, see [Config.studies]. */
+    private fun learnFrom(result: String, ok: Boolean = true) {
         val config = Config(this)
         if (!config.learns) return
-        val past = Past(0, current, result, did.toList(), found.toList())
         val picture = scene?.takeIf { moves > 0 }
-        val inUse = loaded.map { it.name }
-        val scripts = ran.toList()
-        val pages = album.toList()
         val wanted = wishes.joinToString("") { "\nWhile it worked, the user said: $it" } + (corrected?.let { "\nThis set right the task before: ${it.task} -> ${it.result.take(200)}\nWhat it had done then:\n" + it.did.joinToString("\n") { s -> "- $s" } }.orEmpty())
         val app = runCatching { readScreen().pkg }.getOrDefault("")
-        lessons.incrementAndGet(); boost()
+        val now = System.currentTimeMillis()
+        val lesson = Lesson(current, result, ok, did.toList().takeLast(70).map { it.take(300) }, found.toList().takeLast(25), app, wanted, loaded.map { it.name }, ran.toList().takeLast(4).map { it.copy(result = it.result.take(300)) }, picture != null, now)
+        val pages = album.toList()
         Thread {
-            try {
-                val skill = study(config, past, picture, app, wanted, inUse, scripts, pages)
-                if (skill == null || skill.scripts.isEmpty()) config.dull += past.task.trim().lowercase()
-                main.post { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) }
-            } catch (e: Exception) { Log.w("OpenPhone", "Nothing learned: ${e.javaClass.simpleName}") } finally { lessons.decrementAndGet() }
+            // The pictures are made small here, so the large ones don't stay in memory.
+            looks[now] = Look(if (picture != null) listOf(picture.jpeg(60)) else pages.map { it.jpeg(45) }, picture?.width ?: 0, picture?.height ?: 0)
+            synchronized(skillLock) { config.lessons = Lesson.add(config.lessons, lesson) }
+            config.lessons.map { it.at }.toSet().let { left -> looks.keys.retainAll(left) }
+            Log.i("OpenPhone", "Noted for later, ok=$ok, waiting: ${config.lessons.size}")
+            soon(1000)
         }.start()
     }
 
-    private fun study(config: Config, past: Past, picture: Scene?, app: String, wanted: String = "", inUse: List<String> = emptyList(), scripts: List<Ran> = emptyList(), pages: List<Scene> = emptyList()): Skill? {
-        val last = scripts.takeLast(4)
+    private fun soon(ms: Long) { main.removeCallbacks(studySoon); main.postDelayed(studySoon, ms) }
+    private val studySoon = Runnable { studyAll(asked = false) }
+
+    /** How many finished tasks wait to be looked at. */
+    val waitingLessons get() = Config(this).lessons.size
+    @Volatile var studying = false
+        private set
+
+    /** After the setting for it was changed. */
+    fun studyIfDue() = soon(500)
+
+    /** The user pressed the button. */
+    fun learnNow() = studyAll(asked = true)
+
+    /** Looks at the tasks that wait, one after the other, when it is time for that. Stops for a new task and goes on after it. */
+    private fun studyAll(asked: Boolean) {
+        val config = Config(this)
+        fun due() = config.learns && (asked || when (config.studies) { Config.Studies.DONE -> true; Config.Studies.CHARGING -> plugged(); Config.Studies.ASKED -> false })
+        if (studying || !due()) return
+        if (config.lessons.isEmpty()) { if (asked) tidy() else { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) }; return }
+        if (working && !asked) return soon(5000)
+        studying = true
+        lessons.incrementAndGet(); boost()
+        Thread {
+            var offline = false
+            try {
+                while (due() && (asked || !working)) {
+                    val lesson = config.lessons.firstOrNull() ?: break
+                    try {
+                        val made = study(config, lesson)
+                        if (lesson.ok && made.none { it.scripts.isNotEmpty() }) config.dull += lesson.task.trim().lowercase()
+                    } catch (e: IOException) { Log.w("OpenPhone", "No connection to learn, later"); offline = true; break }
+                    catch (e: Exception) { Log.w("OpenPhone", "Nothing learned: ${e.javaClass.simpleName}") }
+                    synchronized(skillLock) { config.lessons = config.lessons.filterNot { it.at == lesson.at } }
+                    looks.remove(lesson.at)
+                }
+                // Only once everything was looked at, so none goes that was just put right.
+                if (config.lessons.isEmpty()) synchronized(skillLock) {
+                    val gone = config.skills - Skill.prune(config.skills).toSet()
+                    if (gone.isNotEmpty()) {
+                        config.skills = Skill.prune(config.skills)
+                        gone.flatMap { it.scripts }.forEach { config.dropPlan(it.name) }
+                        Log.i("OpenPhone", "Dropped ${gone.size} that kept going wrong")
+                    }
+                }
+            } finally { studying = false; lessons.decrementAndGet() }
+            main.post { if (config.lessons.isNotEmpty()) { if (!offline) soon(5000) } else if (asked) tidy() else { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) } }
+        }.start()
+    }
+
+    /** Asks the AI whether there is a skill in it, and keeps what comes back. */
+    private fun study(config: Config, l: Lesson): List<Skill> {
+        val look = looks[l.at]
         // The notes it went by come first: when they were lacking, those are the ones to improve.
-        val near = (config.skills.filter { it.name in inUse } + Skill.pick(config.skills, past.task, if (picture != null) app else "", 2)).distinctBy { it.name }.take(3)
-        val prompt = "The user asked: ${past.task}$wanted\nIt ended with: ${past.result}\nWhat it did, in order, with what went wrong in between:\n" + past.did.takeLast(70).joinToString("\n") { "- ${it.take(300)}" } +
-            (if (past.found.isEmpty()) "" else "\nWhat it noted on the way:\n" + past.found.takeLast(25).joinToString("\n") { "- $it" }) +
-            (if (picture == null) "" else "\nx,y are pixels of a picture of ${picture.width}x${picture.height}. The one you get is the last.") +
+        val near = (config.skills.filter { it.name in l.inUse } + (if (l.ok) Skill.pick(config.skills, l.task, if (l.game) l.app else "", 2) else emptyList())).distinctBy { it.name }.take(3)
+        if (!l.ok && near.isEmpty()) return emptyList()
+        val prompt = "The user asked: ${l.task}${l.wanted}\nIt ended with: ${l.result}\nWhat it did, in order, with what went wrong in between:\n" + l.did.joinToString("\n") { "- $it" } +
+            (if (l.found.isEmpty()) "" else "\nWhat it noted on the way:\n" + l.found.joinToString("\n") { "- $it" }) +
+            (if (!l.game || look == null) "" else "\nx,y are pixels of a picture of ${look.width}x${look.height}. The one you get is the last.") +
             (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) }) +
-            last.mapIndexed { i, r -> "\n\nScript ${i + 1} that it ran, \"${r.name}\", with args ${r.args}: ${if (r.ok) "it worked and returned" else "it stopped with"} ${r.result.take(300)}\n${r.code.take(Skill.LONGEST)}" }.joinToString("")
-        return keep(config, Skill.parse(persist { brain(config).ask(prompt, if (picture != null) listOf(picture.jpeg(60)) else pages.map { it.jpeg(45) }, Skill.LEARN) }, if (packageManager.getLaunchIntentForPackage(app) == null) "" else app, false, System.currentTimeMillis(), last))
+            l.scripts.mapIndexed { i, r -> "\n\nScript ${i + 1} that it ran, \"${r.name}\", with args ${r.args}: ${if (r.ok) "it worked and returned" else "it stopped with"} ${r.result}\n${r.code.take(Skill.LONGEST)}" }.joinToString("")
+        val pictures = look?.pictures.orEmpty(); val system = if (l.ok) Skill.LEARN else Skill.FAILED
+        val app = if (packageManager.getLaunchIntentForPackage(l.app) == null) "" else l.app
+        val max = if (l.game) Skill.GAME_TOKENS else Skill.TOKENS
+        fun ask(more: String) = persist { brain(config).ask(prompt + more, pictures, system) }
+        var reply = ask("")
+        var made = Skill.parseAll(reply, app, false, System.currentTimeMillis(), l.scripts)
+        if (made.any { it.squeeze(max) == null }) {
+            Log.i("OpenPhone", "Too long to keep, asking for less")
+            reply = ask("\n\nYou wrote this, but it is ${made.maxOf { it.tokens }} tokens long and may be $max at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(8000)}")
+            made = Skill.parseAll(reply, app, false, System.currentTimeMillis(), l.scripts)
+        }
+        made = made.mapNotNull { it.squeeze(max) }
+        if (!l.ok) {
+            if (made.isEmpty() && Skill.blameless(reply)) synchronized(skillLock) { config.skills = Skill.clear(config.skills, l.inUse) }
+            // From a task that failed, nothing new is learned, and what was put right still has to prove itself.
+            made = made.mapNotNull { m -> near.firstOrNull { it.name.equals(m.name, true) }?.let { m.copy(name = it.name, app = it.app, failed = it.failed) } }
+            Log.i("OpenPhone", "Looked at what went wrong, put right: ${made.size}")
+        }
+        if (made.isEmpty()) keep(config, null)
+        return made.onEach { keep(config, it) }
     }
 
     private fun keep(config: Config, skill: Skill?): Skill? {
@@ -1828,6 +1923,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Puts what it learned in order, by itself: at most once a day, while charging, and only when there is something new. */
     private fun tidy() {
         val config = Config(this)
+        if (!config.learns) return
         lessons.incrementAndGet()
         Thread {
             try {
@@ -1847,7 +1943,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     private val tidyUp = Runnable {
         val config = Config(this); val now = System.currentTimeMillis()
-        if (config.learns && !working && learning == 0 && now - config.tidied > Curator.EVERY && getSystemService(BatteryManager::class.java).isCharging) tidy()
+        if (config.learns && !working && learning == 0 && now - config.tidied > Curator.EVERY && plugged()) tidy()
     }
 
     /** Tries again when the connection drops. */
@@ -1864,7 +1960,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val text = if (last == null) "There is nothing to remember yet." else {
             main.post { if (id == run) overlay.showStatus("Writing it down…") }
             lessons.incrementAndGet()
-            try { study(config, last, null, "", scripts = ranBefore)?.let(::told) ?: "There wasn’t enough to it to be worth keeping." } finally { lessons.decrementAndGet() }
+            try { study(config, Lesson(last.task, last.result, true, last.did, last.found, "", scripts = ranBefore)).firstOrNull()?.let(::told) ?: "There wasn’t enough to it to be worth keeping." } finally { lessons.decrementAndGet() }
         }
         main.post { if (id == run) overlay.showResult(text, stay = true) }
     }

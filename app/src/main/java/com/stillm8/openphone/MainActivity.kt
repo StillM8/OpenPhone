@@ -36,7 +36,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, REPORT, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, REPORT, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE, BATTERY }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.REPORT, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.REPORT, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE, Page.BATTERY -> came[page] ?: Page.HOME
         Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -245,6 +245,7 @@ class MainActivity : Activity() {
             Page.TEACH -> teach()
             Page.KEY -> key()
             Page.MORE -> more()
+            Page.BATTERY -> battery()
         }
         for (i in holder.childCount - 1 downTo 0) holder.getChildAt(i).let { if (it !== keep) { it.animate().cancel(); holder.removeView(it) } }
         holder.addView(ScrollView(this).apply {
@@ -917,8 +918,24 @@ class MainActivity : Activity() {
     }
 
     private fun skills() = plain("Skills").apply {
-        addView(Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.learns) "learns" else "doesn’t learn") { config.learns = !config.learns }, " from what worked, so next time it goes there directly.") })
-        addView(hint("It does this by itself: it looks at how a task went, writes scripts and checks them, and keeps everything in order while your phone charges."))
+        lateinit var line: Sentence
+        val times = { options(*Config.Studies.entries.map { t -> option(t.title.replaceFirstChar(Char::uppercase), t == config.studies) { config.studies = t; line.refresh(); AgentService.running?.studyIfDue() } }.toTypedArray()) }
+        line = Sentence(this@MainActivity, ui) {
+            listOf("It ", Word(if (config.learns) "learns" else "doesn’t learn") { config.learns = !config.learns; if (!config.learns) config.lessons = emptyList() }, " from what worked and what didn’t") +
+                (if (config.learns) listOf(", ", Word(config.studies.title, times), ".") else listOf("."))
+        }
+        addView(line)
+        addView(hint("Each task is noted down as it happens. Later your AI looks whether there is a skill or a script in it. Right after each task uses the most battery."))
+        val waiting = config.lessons.size
+        if (config.learns && waiting > 0) addView(ui.button("Learn now from ${if (waiting == 1) "1 task" else "$waiting tasks"}", true, 48) {
+            val service = AgentService.running
+            if (service == null) toast("Turn on See and tap first") else background("Learning from what it did") {
+                service.learnNow()
+                Thread.sleep(300)
+                while (service.studying) Thread.sleep(300)
+                if (service.waitingLessons > 0) error("No connection to your AI. It tries again later")
+            }
+        }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 8) })
         val (away, list) = config.skills.reversed().partition { it.away }
         fun mono(code: String) = ui.text(code, 12, Tone.TEXT3).apply { typeface = android.graphics.Typeface.MONOSPACE }
         fun card(s: Skill) {
@@ -959,7 +976,7 @@ class MainActivity : Activity() {
             if (service == null) toast("Turn on See and tap first") else { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); holder.postDelayed({ service.onShow("") }, 500) }
         }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 24) })
         addView(hint("Do it once yourself, then press Done. Or say “watch me”, or “when I say good night, do this”. What you tap and type, and pictures of apps without text, go to your AI. Passwords never do.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
-        addView(hint("To learn, it also sends your AI up to four pictures of the pages a task went through, never of banking or password apps. Turn pictures off under Safety to stop that. Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
+        addView(hint("To learn, it sends your AI the steps of a task and up to four pictures of the pages a task went through, never of banking or password apps. Turn pictures off under Safety to stop that. Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
     }
 
     /** Everything a report needs to be of use, without anything the user said or had on screen. */
@@ -989,7 +1006,7 @@ class MainActivity : Activity() {
         if (list.isEmpty()) addView(ui.text("What it does for you will be here.", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 14) })
         list.forEachIndexed { i, p ->
             val said = ui.text(p.result, 14, Tone.TEXT2, lines = 2)
-            val notes = ui.column(*p.found.map { ui.text("• $it", 14, Tone.TEXT2) }.toTypedArray()).apply { visibility = View.GONE }
+            val notes = ui.column(*p.found.map { ui.text("• $it", 14, Tone.TEXT2) }.toTypedArray(), *listOf(p.effort()).filter { it.isNotEmpty() }.map { ui.text(it.replaceFirstChar(Char::uppercase), 13, Tone.TEXT3) }.toTypedArray()).apply { visibility = View.GONE }
             var open = false
             val words = ui.column(ui.text(Past.ago(p.at, System.currentTimeMillis()), 12, Tone.TEXT3), ui.text(p.task, 17, strong = true).apply { layoutParams = ui.lp(WRAP, WRAP, top = 1, bottom = 2) }, said, notes)
                 .apply { layoutParams = ui.lp(0, WRAP, 1f, left = 12); setPadding(0, ui.dp(3), 0, ui.dp(22)); layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) } }
@@ -1000,6 +1017,29 @@ class MainActivity : Activity() {
         addView(hint("The last ${Past.MAX} tasks, kept encrypted on this phone. The last 8 go to your AI with each task, so you can go on from there."))
         if (list.isNotEmpty()) addView(careful("Clear history", "", "Tap again to clear it") { config.past = emptyList(); render() })
     }
+
+    private fun battery() = plain("Battery").apply {
+        val done = config.past.filter { it.seconds > 0 }
+        val known = done.filter { it.used > 0 }
+        addView(ui.text(if (done.isEmpty()) "What it uses will be here after a few tasks." else "Your last ${if (done.size == 1) "task" else "${done.size} tasks"} took ${done.sumOf { it.seconds }.let { if (it < 60) "$it seconds" else "${(it + 30) / 60} min" }} and asked your AI ${done.sumOf { it.turns }} times.", 21, strong = true).apply { setLineSpacing(0f, 1.2f); layoutParams = ui.lp(FILL_WIDTH, WRAP) })
+        addView(hint(if (known.isEmpty()) "What the battery lost during a task shows up once one is long enough to measure, while not charging." else "The whole phone used about ${known.sumOf { it.used } / known.size} mAh per measured task, screen and the app it worked in included. Android doesn’t say what OpenPhone alone used. Tap a task under History to see its share."))
+        addView(section("What your settings use"))
+        Cost.of(config).sortedByDescending { it.level }.forEach { c ->
+            addView(item(c.title, c.why, end = ui.text(c.level.title, 13, if (c.level == Cost.Level.MORE) Tone.WARN else if (c.level == Cost.Level.LITTLE) Tone.TEXT else Tone.TEXT3, strong = true)) { open(Page.valueOf(c.page)) })
+        }
+        addView(hint("These are estimates from how each part works, not measurements. A running task uses the most, because the screen and the internet are busy."))
+        addView(item("What Android measured", "Opens the app’s page. Look under Battery", end = chevron()) { openFirst(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })
+    }
+
+    /** Says so when a change makes a difference to the battery, wherever it was made. */
+    private var costs = emptyList<Cost.Item>()
+    private val costly = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+        val now = Cost.of(config)
+        Cost.change(costs, now)?.let(::toast)
+        costs = now
+    }
+    override fun onStart() { super.onStart(); costs = Cost.of(config); config.watch(costly, true) }
+    override fun onStop() { config.watch(costly, false); super.onStop() }
 
     private fun voice() = plain("Voice").apply {
         lateinit var line: Sentence
@@ -1118,6 +1158,7 @@ class MainActivity : Activity() {
     private fun more() = sheet("More",
         item("Access", when { !screenOn -> "See and tap is off"; stopped -> "Stopped by your phone"; !micOn -> "Microphone is off. You can still type"; !unlimited -> "Battery limits are on"; else -> "Everything is on" }, !screenOn || stopped || !micOn || !unlimited, end = chevron()) { open(Page.PERMISSIONS) }, line(),
         item("Your AI", when { chatGpt.signedIn -> "ChatGPT, ${modelName()}"; hasKey -> config.model; else -> "Not chosen yet" }, !hasAi, end = chevron()) { open(Page.AI) }, line(),
+        item("Battery", "What each setting and task uses", end = chevron()) { open(Page.BATTERY) }, line(),
         item("Tell us how it runs", "Report a problem, or that it works on your phone", end = chevron()) { open(Page.REPORT) }, line(),
         item("Copy a problem report", "Recent errors and settings, without what you said or had on screen", end = chevron()) {
             background("Collecting it") { val text = report(); runOnUiThread {

@@ -4,7 +4,13 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /** A finished task: what was asked, how it ended, the steps taken, and what was written down on the way. */
-data class Past(val at: Long, val task: String, val result: String, val did: List<String> = emptyList(), val found: List<String> = emptyList()) {
+data class Past(val at: Long, val task: String, val result: String, val did: List<String> = emptyList(), val found: List<String> = emptyList(),
+    /** How long it took, how often the AI was asked, and what the whole phone used meanwhile in mAh, or 0 when that isn't known. */
+    val seconds: Int = 0, val turns: Int = 0, val used: Int = 0) {
+    /** What it took, or an empty text for tasks from before this was counted. */
+    fun effort() = if (seconds <= 0) "" else (if (seconds < 60) "$seconds s" else "${seconds / 60} min ${seconds % 60} s") + ", " +
+        (if (turns == 0) "without the AI" else if (turns == 1) "asked the AI once" else "asked the AI $turns times") + (if (used > 0) ", phone used about $used mAh" else "")
+
     /** The answer once more, for the user to read. */
     fun again(now: Long) = "$task, ${ago(at, now)}\n$result" + if (found.isEmpty()) "" else "\n" + found.joinToString("\n") { "• $it" }
 
@@ -35,12 +41,12 @@ data class Past(val at: Long, val task: String, val result: String, val did: Lis
         }
 
         fun encode(list: List<Past>) = JSONArray(list.takeLast(MAX).map {
-            JSONObject().put("at", it.at).put("task", it.task).put("result", it.result).put("did", JSONArray(it.did)).put("found", JSONArray(it.found))
+            JSONObject().put("at", it.at).put("task", it.task).put("result", it.result).put("did", JSONArray(it.did)).put("found", JSONArray(it.found)).put("seconds", it.seconds).put("turns", it.turns).put("used", it.used)
         }).toString()
 
         fun decode(s: String): List<Past> = runCatching {
             fun list(a: JSONArray?) = if (a == null) emptyList() else (0 until a.length()).map(a::getString)
-            JSONArray(s).let { a -> (0 until a.length()).map(a::getJSONObject).map { Past(it.getLong("at"), it.getString("task"), it.getString("result"), list(it.optJSONArray("did")), list(it.optJSONArray("found"))) } }
+            JSONArray(s).let { a -> (0 until a.length()).map(a::getJSONObject).map { Past(it.getLong("at"), it.getString("task"), it.getString("result"), list(it.optJSONArray("did")), list(it.optJSONArray("found")), it.optInt("seconds"), it.optInt("turns"), it.optInt("used")) } }
         }.getOrDefault(emptyList())
     }
 }

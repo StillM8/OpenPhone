@@ -40,7 +40,7 @@ for _ in range(6):
 else:
     sys.exit("See and tap did not stay on")
 adb("logcat", "-c")
-for page in ("home", "motion", "voice", "ask", "ways", "notch", "past", "skills", "report", "ai", "more", "permissions"):
+for page in ("home", "motion", "voice", "ask", "ways", "notch", "past", "skills", "battery", "report", "ai", "more", "permissions"):
     sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
     time.sleep(3)
     shot(page)

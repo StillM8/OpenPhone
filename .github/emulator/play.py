@@ -364,6 +364,59 @@ time.sleep(5)
 notes.clear()
 lessons.clear()
 
+def press_text(text):
+    """Presses what has this text on a page of ours."""
+    xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
+    m = re.search(r'text="' + text + r'[^"]*"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+    if m:
+        a, b, c, d = map(int, m.groups())
+        sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
+    return bool(m)
+
+
+# Away from the charger it only notes down what it did.
+sh("dumpsys battery set ac 0; dumpsys battery set status 3")
+time.sleep(2)
+lessons[:] = [lesson("Find the sound page", "sound volume page", {"name": "Find sound", "args": "", "from": 1})]
+settings("where can i change the sound", {"steps": [{"action": "run", "what": "Read the page", "code": WIFI + " // sound", "then": "It is {result}"}]})
+expect("a task is noted down", until(lambda: "Noted for later" in steps_done(), 60))
+time.sleep(8)
+expect("and the AI isn't asked about it yet", not notes)
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
+time.sleep(3)
+shot("waiting")
+expect("the button is there", press_text("Learn now from 1 task"))
+expect("and learns when pressed", until(lambda: "1 scripts" in steps_done(), 30) and len(notes) == 1)
+time.sleep(4)
+shot("learned-now")
+lessons[:] = [lesson("Find the storage page", "storage space page", {"name": "Find storage", "args": "", "from": 1})]
+settings("how much space is left", {"steps": [{"action": "run", "what": "Read the page", "code": WIFI + " // storage", "then": "It is {result}"}]})
+until(lambda: "Noted for later" in steps_done(), 60)
+time.sleep(5)
+expect("the next one waits too", not notes)
+sh("dumpsys battery set ac 1; dumpsys battery set status 2")
+expect("and is learned once it charges", until(lambda: "1 scripts" in steps_done(), 40) and len(notes) == 1)
+time.sleep(3)
+
+# Going wrong with a skill puts the skill right, and too long an answer is sent back.
+row = {"name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"]}
+lessons[:] = [{"skill": dict(row, steps=["Look at the page, word by word and line by line " * 4] * 14)}, {"skill": dict(row, tips=["If the row is gone, swipe up first"])}]
+LOST = {"steps": [{"action": "swipe", "direction": "up"}, {"action": "done", "ok": False, "summary": "The row is gone."}]}
+settings("the battery row is gone", LOST, LOST, LOST, LOST)
+expect("it gets stuck", until(lambda: "Stuck, asking" in steps_done(), 60))
+time.sleep(2)
+say("no idea")
+expect("it learns from what went wrong", until(lambda: "put right: 1" in steps_done(), 60) and "has just gone wrong" in notes[0][0] and "The row is gone" in notes[0][1])
+expect("and asks for less when it is too long", len(notes) == 2 and "250 at most" in notes[1][1])
+time.sleep(4)
+settings("read me the battery row now", USE)
+expect("the skill has the new line", until(lambda: asked, 30) and "swipe up first" in asked[0][0])
+expect("the others come with when to use them", bool(asked) and "- Find the sound page: sound volume page" in asked[0][0])
+until(lambda: "Script ended" in steps_done(), 60)
+time.sleep(5)
+notes.clear()
+lessons.clear()
+
 # Questions: the microphone opens for them, and only for them.
 def heard():
     return "listening for an answer" in steps_done()
@@ -462,6 +515,10 @@ time.sleep(3)
 sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
 time.sleep(3)
 shot("skills")
+for page in ("battery", "past"):
+    sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
+    time.sleep(3)
+    shot(page)
 log = adb("logcat", "-d").decode(errors="replace")
 open("out/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or "DiceTest" in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)

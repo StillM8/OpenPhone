@@ -31,8 +31,26 @@ data class Skill(
                 (if (full) ", args: ${r.args}\n${r.code}" else ": start with run {\"saved\":\"${r.name}\"" + (if (r.args.isEmpty()) "}" else ",\"args\":{...}}, args: ${r.args}"))
         }
 
+    /** What it costs to read, without its scripts, whose code stays on the phone. */
+    val tokens get() = tokens(name + whenever + steps.joinToString("\n") + tips.joinToString("\n"))
+
+    /** Fits it into [max] tokens by leaving out tips, the last ones first. Null when the steps alone are too long: half a way is no way. */
+    fun squeeze(max: Int): Skill? {
+        var s = this
+        while (s.tokens > max && s.tips.isNotEmpty()) s = s.copy(tips = s.tips.dropLast(1))
+        return s.takeIf { it.tokens <= max }
+    }
+
     companion object {
         const val MAX = 60
+        /** How long a skill may be, in tokens. A game needs its rules and places as well. */
+        const val TOKENS = 250
+        const val GAME_TOKENS = 500
+        /** Tasks in a row that may go wrong with a skill before it goes. */
+        const val STRIKES = 3
+
+        /** About how many tokens a text is: four letters of the Latin alphabet, and far fewer of others. */
+        fun tokens(s: String) = s.count { it.code < 128 } / 4 + s.count { it.code >= 128 } * 2 / 3 + 1
         private const val STEPS = 14
         const val SCRIPTS = 4
         const val LONGEST = 4000
@@ -54,16 +72,38 @@ data class Skill(
         fun pick(all: List<Skill>, task: String, pkg: String = "", max: Int = 3): List<Skill> =
             best(all.filterNot { it.away }, task, pkg, max).ifEmpty { best(all.filter { it.away }, task, "", 1) }
 
-        private fun best(all: List<Skill>, task: String, pkg: String, max: Int) = all
-            .map { it to fit(it, task) + (if (it.shown) 0.05f else 0f) + (if (pkg.isNotEmpty() && it.app == pkg) 0.5f else 0f) }
-            .filter { it.second >= 0.5f }.sortedByDescending { it.second }.take(max).map { it.first }
+        /**
+         * BM25: a word few skills have, such as the name of an app, says more than one that many have, such as "order". Words of the name
+         * count twice, and long lists of words don't win by being long. Whether a skill fits at all goes by how much of the task, or of its
+         * name, is covered, with the same weights.
+         */
+        private fun best(all: List<Skill>, task: String, pkg: String, max: Int): List<Skill> {
+            val t = words(task)
+            val names = all.map { words(it.name) }; val docs = all.mapIndexed { i, s -> names[i] + words(s.whenever) }
+            fun idf(n: Int) = Math.log(1 + (all.size - n + 0.5) / (n + 0.5))
+            val rare = HashMap<String, Double>()
+            for (w in t + names.flatten()) rare.getOrPut(w) { docs.count { w in it }.let { if (it == 0) idf(1) else idf(it) } }
+            fun sum(l: Collection<String>) = l.sumOf { rare.getValue(it) }
+            val usual = docs.sumOf { it.size }.toDouble().div(maxOf(1, all.size)).coerceAtLeast(1.0)
+            val scores = docs.mapIndexed { i, d ->
+                val long = 1.2 * (0.25 + 0.75 * d.size / usual)
+                t.filter { it in d }.sumOf { w -> val n = if (w in names[i]) 2.0 else 1.0; rare.getValue(w) * n * 2.2 / (n + long) }
+            }
+            val top = scores.maxOrNull()?.takeIf { it > 0 } ?: 1.0
+            return all.indices.mapNotNull { i ->
+                val covers = maxOf(if (t.isEmpty()) 0.0 else sum(t.filter { it in docs[i] }) / sum(t), if (names[i].isEmpty()) 0.0 else sum(names[i].filter { it in t }) / sum(names[i]))
+                val more = (if (all[i].shown) 0.05 else 0.0) + (if (pkg.isNotEmpty() && all[i].app == pkg) 0.5 else 0.0)
+                // Far behind the best one, it is only in the way.
+                (all[i] to scores[i] / top + more).takeIf { covers + more >= 0.5 && it.second >= 0.5 }
+            }.sortedByDescending { it.second }.take(max).map { it.first }
+        }
 
-        /** [known] in full, the others by name only. */
+        /** [known] in full, the others by name and when to use them. */
         fun describe(known: List<Skill>, all: List<Skill>): String {
             val rest = all.filterNot { k -> k.away || known.any { it.name == k.name } }
             return (if (known.isEmpty()) "" else "HOW IT WORKED BEFORE. Follow this instead of finding it out again. Adapt names and details to the task, and leave it if the screen says otherwise:\n" +
                 known.joinToString("\n") { it.write() } + "\n") +
-                (if (rest.isEmpty()) "" else "Other things you have learned, to read with recall: " + rest.takeLast(40).joinToString("; ") { it.name } + "\n")
+                (if (rest.isEmpty()) "" else "Other things you have learned, to read with recall: " + rest.takeLast(40).joinToString("") { "\n- ${it.name}" + it.whenever.let { w -> if (w.isEmpty()) "" else ": " + if (w.length <= 80) w else w.take(80).substringBeforeLast(' ') } } + "\n")
         }
 
         /** Adds [skill], in place of the one with the same name. What the user showed stays marked as that. */
@@ -102,6 +142,12 @@ data class Skill(
             return if (new == null) ran(all, name, false) else all.map { s -> s.copy(scripts = s.scripts.map { if (it == r) it.copy(code = new, runs = 0, failed = 0) else it }) }
         }
 
+        /** Takes out those that went wrong time after time, although each time was looked at. Never what the user showed. */
+        fun prune(all: List<Skill>) = all.filterNot { !it.shown && it.failed >= STRIKES }
+
+        /** It wasn't their fault: the app was slow or offline, or the task was about something else. */
+        fun clear(all: List<Skill>, names: List<String>) = all.map { if (it.name in names && it.failed > 0) it.copy(failed = it.failed - 1) else it }
+
         /** Without what "forget how to..." is about, or unchanged when nothing fits well. */
         fun forget(all: List<Skill>, what: String): List<Skill> = all.maxByOrNull { fit(it, what) }?.takeIf { fit(it, what) >= 0.6f }?.let { all - it } ?: all
 
@@ -117,8 +163,19 @@ data class Skill(
         }.distinctBy { it.name.lowercase() }.take(SCRIPTS)
 
         /** Reads what the AI wrote down, or null when there is nothing worth keeping. */
-        fun parse(reply: String, app: String, shown: Boolean, now: Long, ran: List<Ran> = emptyList()): Skill? = runCatching {
-            val o = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optJSONObject("skill") ?: return null
+        fun parse(reply: String, app: String, shown: Boolean, now: Long, ran: List<Ran> = emptyList()): Skill? = parseAll(reply, app, shown, now, ran).firstOrNull()
+
+        /** One task can hold up to three skills, each of use by itself. */
+        fun parseAll(reply: String, app: String, shown: Boolean, now: Long, ran: List<Ran> = emptyList()): List<Skill> = runCatching {
+            val o = JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
+            (listOf(o.optJSONObject("skill")) + o.optJSONArray("more").let { a -> (0 until (a?.length() ?: 0)).map { a!!.optJSONObject(it) } }).filterNotNull().take(3)
+                .mapNotNull { read(it, app, shown, now, ran) }.distinctBy { it.name.lowercase() }
+        }.getOrDefault(emptyList())
+
+        /** Whether the AI found that no skill was to blame for what went wrong. */
+        fun blameless(reply: String) = runCatching { JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optBoolean("outside") }.getOrDefault(false)
+
+        private fun read(o: JSONObject, app: String, shown: Boolean, now: Long, ran: List<Ran>): Skill? = runCatching {
             Skill(o.getString("name").trim().take(60), o.optString("when").replace('\n', ' ').trim().take(200), app, lines(o.optJSONArray("steps")), lines(o.optJSONArray("tips")).take(6), shown, now, scripts = scripts(o.optJSONArray("scripts"), ran))
         }.getOrNull()?.takeIf { it.name.isNotEmpty() && Memory.allowed(it.name) && it.steps.isNotEmpty() }
 
@@ -165,6 +222,9 @@ data class Skill(
 
         private const val FORM = """Reply with ONE JSON object and nothing else:
 {"skill":{"name":"...","when":"...","steps":["..."],"tips":["..."],"scripts":[{"name":"...","args":"...","code":"..."}]}}
+- One skill does one thing, so it can be used by itself and together with others. If the task was two or three separate things, such as finding
+  an address and sending it, give the others in a list "more":[...] next to "skill", in the same form.
+- A skill has at most 250 tokens, about 180 words, without its scripts; one for a game at most 500. Fewer is better. Longer ones are not kept.
 - name: what it does, 2 to 6 words, such as "Order food again on Foodpanda". Name the kind of task, not the one case: "Send a voice
   note", not "Send Ali a voice note". Never "Task" or a date.
 - when: what the user would say to want this, including other ways of putting it, in the language they use. One line.
@@ -197,6 +257,15 @@ isn't clear what worked, reply {"skill":null}. Opening one app or flipping one s
 an app isn't.
 You may get pictures of the pages it passed, in order. They are there to see how the app works: what each page is called, what to wait for,
 and whether there is a shorter way, such as a search field. The small dark bar on them belongs to OpenPhone."""
+
+        val FAILED = """You keep the notes of OpenPhone, an assistant that operates an Android phone. A task has just gone wrong although it went by a note. Compare what happened
+with the note and find where they part.
+- If the note is wrong or out of date there, give it again under exactly the same name with only that step put right, or with one tip added, such as
+  "If a cookie banner appears, close it first". Leave every other line as it was, and never write a guess: only what was seen.
+- If the note had nothing to do with it, because the app was slow, offline or not signed in, because something wasn't there this time, or because
+  the task was about something else, reply {"skill":null,"outside":true}.
+- If you can't tell, reply {"skill":null}.
+$FORM"""
 
         /** A script that runs without the AI looking is checked the first few times. */
         const val CHECKS = 3

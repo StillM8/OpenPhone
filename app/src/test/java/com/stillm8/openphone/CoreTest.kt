@@ -47,7 +47,7 @@ class CoreTest {
         assertEquals(listOf(dice), Skill.pick(all, "win this one", "com.percent.royaldice"))
         assertEquals(all - dice, Skill.forget(all, "how to play random dice")); assertEquals(all, Skill.forget(all, "my brother is called Ali"))
         val said = Skill.describe(listOf(dice), all)
-        assertTrue("1. Open it" in said && "recall: Order food again on Foodpanda; Send a voice note" in said)
+        assertTrue("1. Open it" in said && "recall: \n- Order food again on Foodpanda: order my usual, get me dinner, reorder food\n- Send a voice note: record" in said)
         assertEquals(all, Skill.decode(Skill.encode(all)))
     }
 
@@ -99,6 +99,40 @@ class CoreTest {
         val s = Skill.parse("""Here: {"skill":{"name":"Log in to the portal","when":"check my grades","steps":["Open \"Portal\"","Type the password hunter2","Tap \"Grades\""],"tips":["Card 4111 1111 1111 1111"]}}""", "a.b", false, 5)!!
         assertEquals(listOf("Open \"Portal\"", "Tap \"Grades\""), s.steps); assertEquals(emptyList<String>(), s.tips); assertEquals("a.b", s.app)
         assertNull(Skill.parse("""{"skill":null}""", "", false, 0)); assertNull(Skill.parse("sorry", "", false, 0))
+    }
+
+    @Test fun rareWordsCountMore() {
+        val all = listOf("Foodpanda", "Daraz", "Uber", "Bykea", "Cheetay").map { skill("Order something on $it", "order from $it") }
+        assertEquals(listOf(all[1]), Skill.pick(all, "order rice from daraz"))
+        // "Order" is in every one of them, so by itself it says nothing.
+        assertTrue(Skill.pick(all, "order a taxi to work").isEmpty())
+        assertEquals(1, Skill.pick(all.take(1), "order from foodpanda").size)
+    }
+
+    @Test fun skillsStayShortAndTheBadOnesGo() {
+        val long = skill("Do it", "do it").copy(steps = listOf("Tap \"Go\""), tips = List(6) { "x".repeat(400) })
+        assertEquals(2, long.squeeze(Skill.TOKENS)!!.tips.size); assertNull(long.copy(steps = List(14) { "y".repeat(200) }).squeeze(Skill.TOKENS))
+        val two = Skill.parseAll("""{"skill":{"name":"Find an address","when":"address","steps":["Open \"Maps\""]},"more":[{"name":"Send a text","when":"text","steps":["Open \"Chat\""]},{"name":"","steps":[]}]}""", "", false, 1)
+        assertEquals(listOf("Find an address", "Send a text"), two.map { it.name })
+        assertTrue(Skill.blameless("""{"skill":null,"outside":true}""")); assertFalse(Skill.blameless("""{"skill":null}"""))
+        val bad = skill("Bad", "b").copy(failed = 3); val mine = skill("Mine", "m", shown = true).copy(failed = 5); val once = skill("Once", "o").copy(failed = 1)
+        assertEquals(listOf(mine, once), Skill.prune(listOf(bad, mine, once))); assertEquals(0, Skill.clear(listOf(once), listOf("Once"))[0].failed)
+        assertTrue("You keep" in Skill.FAILED && Skill.FAILED.contains("together("))
+    }
+
+    @Test fun tasksWaitToBeLearnedFrom() {
+        val l = Lesson("Check it", "Done", true, listOf("Open"), listOf("44%"), "a.b", "\nmore", listOf("S"), listOf(Ran("R", "open('A')", "{}", true, "ok")), true, 7)
+        assertEquals(listOf(l), Lesson.decode(Lesson.encode(listOf(l)))); assertEquals(emptyList<Lesson>(), Lesson.decode(""))
+        assertEquals(listOf(8L), Lesson.add(listOf(l), l.copy(task = "check it", at = 8)).map { it.at }); assertEquals(2, Lesson.add(listOf(l), l.copy(ok = false)).size)
+        var all = emptyList<Lesson>(); repeat(20) { all = Lesson.add(all, l.copy(task = "t$it")) }; assertEquals(Lesson.MAX, all.size); assertEquals("t19", all.last().task)
+    }
+
+    @Test fun saysWhatASettingCosts() {
+        fun at(wake: Boolean = true, l: Config.Listens = Config.Listens.HOME, s: Config.Studies = Config.Studies.CHARGING) = Cost.of("Jarvis", wake, l, false, true, s, true)
+        assertNull(Cost.change(at(), at(l = Config.Listens.BOTH)))
+        assertTrue(Cost.change(at(), at(l = Config.Listens.ALWAYS))!!.startsWith("Uses more battery. “Hey Jarvis”"))
+        assertTrue(Cost.change(at(), at(wake = false))!!.startsWith("Uses less")); assertTrue(Cost.change(at(), at(s = Config.Studies.DONE))!!.contains("Learning"))
+        val p = Past(1, "a", "b", seconds = 75, turns = 3, used = 4); assertEquals("1 min 15 s, asked the AI 3 times, phone used about 4 mAh", p.effort()); assertEquals(listOf(p), Past.decode(Past.encode(listOf(p))))
     }
 
     @Test fun shownSkillsStay() {
