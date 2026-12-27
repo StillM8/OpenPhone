@@ -165,6 +165,11 @@ OpenPhone has been on very few real phones, and phone makers change Android in w
 
 The quickest way is **More > Tell us how it runs** in the app. It fills in your phone's model and versions, and copies a technical report for you to paste. Issues are public, so leave names, messages and other private things out of your text and screenshots.
 
+## Battery
+
+Without a wake phrase, OpenPhone does nothing until you open it. With one, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked, or with battery saver on.
+The shorter the time it listens under **Voice**, the less it uses.
+
 ## Build it
 
 You need JDK 17, Gradle and Android SDK 35. The app is written in Kotlin with no UI libraries.

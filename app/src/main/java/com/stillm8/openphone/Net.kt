@@ -23,15 +23,18 @@ import java.util.concurrent.TimeUnit
 
 /** One client for everything, so open connections are shared. */
 object Net {
+    /** Each ping wakes the radio, so a connection nobody uses is closed after a while. Opening OpenPhone again sets up a new one. */
+    private fun pool() = ConnectionPool(5, 40, TimeUnit.SECONDS)
+
     /** Changes to a fresh one when that turned out to be quicker. */
     @Volatile var http: OkHttpClient = OkHttpClient.Builder().fastFallback(true).followRedirects(false).followSslRedirects(false)
         .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).writeTimeout(30, TimeUnit.SECONDS)
         // Notices a connection that died in the background within seconds, instead of waiting for an answer that never comes.
-        .pingInterval(5, TimeUnit.SECONDS).build()
+        .pingInterval(5, TimeUnit.SECONDS).connectionPool(pool()).build()
         private set
 
     /** Shares no connection with [http]. With [old], it only uses IPv4, for networks where IPv6 comes and goes. */
-    fun fresh(old: Boolean): OkHttpClient = http.newBuilder().connectionPool(ConnectionPool())
+    fun fresh(old: Boolean): OkHttpClient = http.newBuilder().connectionPool(pool())
         .dns(if (old) Dns { host -> Dns.SYSTEM.lookup(host).let { all -> all.filterIsInstance<Inet4Address>().ifEmpty { all } } } else Dns.SYSTEM).build()
 
     fun keep(client: OkHttpClient) { http = client }

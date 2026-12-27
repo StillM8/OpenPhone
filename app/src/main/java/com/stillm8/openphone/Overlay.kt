@@ -560,7 +560,7 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Only while a task runs. A step that was already on its way when the user pressed stop must not bring the cursor back. */
     private var pointing = false
-    fun usesCursor() { pointing = true }
+    fun usesCursor() { pointing = true; busySpots.clear() }
 
     /** Sends the cursor to a place and returns how many milliseconds it needs to get there. */
     fun cursorTo(x: Float, y: Float): Long {
@@ -992,7 +992,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 // Starts the way the user last did. The other way is one tap further.
                 if (config.lastVoice) ui.round(R.drawable.ic_mic, "Add by voice", Style.Kind.MIC) { showListening(true) }
                 else ui.round(R.drawable.ic_type, "Add by typing") { showType(true) },
-                ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() },
+                ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { host.onStop() }.apply { atOnce { host.onStop() } },
             ))
             addView(ui.column().apply { setPadding(dp(4), 0, dp(4), 0) }.also { steps = it })
         }
@@ -1201,6 +1201,27 @@ class Overlay(private val context: Context, private val host: Host) {
         panel?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         mark?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         cursor?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+    }
+
+    /** Reacts to the finger coming down. While moves follow each other quickly, Android may take the touch away before it is lifted. */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun View.atOnce(run: () -> Unit) = setOnTouchListener { _, e -> if (e.actionMasked == MotionEvent.ACTION_DOWN) run(); true }
+
+    private val busySpots = ArrayDeque<Pair<Int, Int>>()
+
+    /** Moves the panel off places that are pressed again and again, so Stop can always be reached. */
+    fun dodge(places: List<Pair<Int, Int>>) {
+        busySpots += places
+        while (busySpots.size > 60) busySpots.removeFirst()
+        val view = panel ?: return
+        if (!covers(places)) return
+        val b = around(view)
+        val p = view.layoutParams as WindowManager.LayoutParams
+        fun hit(top: Int) = busySpots.count { (x, y) -> x in b.left - dp(8)..b.left + b.width + dp(8) && y in top - dp(8)..top + b.height + dp(8) }
+        val to = (1..16).map { screenH * it / 18 }.minByOrNull { hit(it) * 10_000 + kotlin.math.abs(it - b.top) } ?: return
+        if (hit(to) >= hit(b.top)) return
+        p.y = maxOf(0, p.y + if (p.gravity and Gravity.VERTICAL_GRAVITY_MASK == Gravity.BOTTOM) b.top - to else to - b.top)
+        move(view, p)
     }
 
     /** Whether our own panel lies over any of these places. */

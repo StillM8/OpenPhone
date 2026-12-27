@@ -79,6 +79,7 @@ class Code(private val context: Context) {
         val j = Job(phone)
         job = j
         val started = System.currentTimeMillis()
+        main.removeCallbacks(tidy)
         try {
             main.post {
                 runCatching { open { page?.evaluateJavascript(wrap(code, args, size), null) } }
@@ -96,8 +97,11 @@ class Code(private val context: Context) {
             }
             Log.i("OpenPhone", "Script ended after ${System.currentTimeMillis() - started} ms, ok=${j.error.isEmpty()}")
             return Result(j.value, j.error, synchronized(j.log) { j.log.toList() })
-        } finally { job = null }
+        } finally { job = null; main.postDelayed(tidy, 45_000) }
     }
+
+    /** The engine is a process of its own with a lot of memory, so it doesn't stay around. */
+    private val tidy = Runnable { if (job == null) close() }
 
     fun close() = main.post { page?.let { p -> page = null; p.webViewRenderProcess?.terminate(); p.destroy() } }
 

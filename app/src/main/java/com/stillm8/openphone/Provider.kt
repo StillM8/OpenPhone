@@ -80,7 +80,7 @@ class PlanModel(
     override fun warmUp() {
         chatGpt.accessToken()
         val now = System.currentTimeMillis()
-        if (now - warmed < 60_000) return
+        if (now - warmed < 35_000) return
         warmed = now
         chatGpt.models()
     }

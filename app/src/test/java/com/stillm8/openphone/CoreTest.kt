@@ -520,6 +520,17 @@ class CoreTest {
         assertEquals("", OAuth.lane("data: nonsense"))
     }
 
+    @Test fun silenceCostsNothing() {
+        val r = java.util.Random(1)
+        fun Hush.hear(level: Float, tenths: Int) = (1..tenths).sumOf { add(FloatArray(1600) { (r.nextGaussian() * level).toFloat() }).size }
+        val h = Hush()
+        assertEquals(0, h.hear(0.0008f, 600))
+        // The name, with the moment before it and the end after it.
+        assertEquals(8 + 9 + 14, h.hear(0.01f, 9) + h.hear(0.0008f, 100))
+        // A fan goes on: soon ignored, and a voice over it still heard.
+        assertTrue(h.hear(0.01f, 1200) < 90); assertEquals(0, h.hear(0.01f, 100)); assertTrue(h.hear(0.03f, 8) >= 16)
+    }
+
     @Test fun oneBreath() {
         assertEquals("Open youtube", Breath.task("Hey Jarvis, open youtube.", "Jarvis"))
         assertEquals("Turn on the torch", Breath.task("Hey Jar vis turn on the torch", "Jarvis"))

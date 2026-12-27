@@ -13,9 +13,10 @@ import java.util.concurrent.FutureTask
 
 /**
  * Waits for "Hey OpenPhone" with a small model on the phone. Sound is checked in memory and thrown away:
- * nothing is saved or sent. [wanted] says whether it may listen right now; the microphone is let go as soon as it can't.
+ * nothing is saved or sent. [wanted] says whether it may listen right now; the microphone is let go as soon as it can't. Until then it sleeps
+ * for up to [rest] milliseconds, or until [look] wakes it.
  */
-class Wake(private val context: Context, private val wanted: () -> Boolean, private val events: Events) {
+class Wake(private val context: Context, private val wanted: () -> Boolean, private val rest: () -> Long, private val events: Events) {
     interface Events {
         fun onName()
         /** The user went on talking, so this keeps listening. */
@@ -27,6 +28,14 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
 
     @Volatile private var alive = true
     private val thread = Thread({ guard() }, "wake").apply { priority = Thread.MIN_PRIORITY + 1; start() }
+
+    private val change = Object()
+    private var changed = false
+
+    /** Something changed, such as the screen being unlocked, so see again whether it may listen. */
+    fun look() = synchronized(change) { changed = true; change.notifyAll() }
+
+    private fun rest(ms: Long) = synchronized(change) { if (!changed) change.wait(ms); changed = false }
 
     fun stop() { alive = false; thread.interrupt() }
 
@@ -46,7 +55,7 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
         try {
             while (alive) {
                 if (!wanted() || context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                    Thread.sleep(400); continue
+                    rest(rest()); continue
                 }
                 if (hear(spotter)) Thread.sleep(1500)
             }
@@ -66,6 +75,7 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
             val chunk = ShortArray(RATE / 10)
             var count = 0
             var fed = 0L
+            val hush = Hush()
             val breath = if (WakeModel.writes(context)) Breath() else null
             while (alive && wanted()) {
                 val n = mic.read(chunk, 0, chunk.size)
@@ -78,8 +88,9 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
                 }
                 val sound = FloatArray(n) { chunk[it] / 32768f }
                 breath?.add(sound)
-                stream.acceptWaveform(sound, RATE)
-                fed += n
+                val heard = hush.add(sound)
+                if (heard.isEmpty()) continue
+                heard.forEach { stream.acceptWaveform(it, RATE); fed += it.size }
                 while (spotter.isReady(stream)) {
                     spotter.decode(stream)
                     val found = spotter.getResult(stream)

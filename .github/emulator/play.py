@@ -143,7 +143,7 @@ sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; set
 expect("the service runs", until(lambda: "AgentService" in sh("dumpsys activity services " + PKG), 40))
 time.sleep(4)
 sh(f"input keyevent 3; cmd package resolve-activity {GAME}")
-adb("logcat", "-c")
+adb("logcat", "-G", "8M"); adb("logcat", "-c")
 
 say("play the dice game")
 expect("it played to the end", until(lambda: len(asked) >= 5, 60))
@@ -251,7 +251,7 @@ def covers():
 w, h = [int(n) for n in sh("wm size").split()[-1].split("x")]
 for i, pause in enumerate((2.5, 3.1, 3.8)):
     restart()
-    plan[:] = [script("for (;;) { together(() => { drag([W * 0.18, H * 0.5], [W * 0.5, H * 0.5]); drag([W * 0.18, H * 0.68], [W * 0.5, H * 0.68]) }); tap([W / 2, H * 0.85]); }")]
+    plan[:] = [script("for (;;) { together(() => { drag([W * 0.82, H * 0.5], [W * 0.18, H * 0.5]); drag([W * 0.18, H * 0.68], [W * 0.5, H * 0.68]) }); tap([W / 2, H * 0.85]); }")]
     say("keep going until i stop you")
     expect(f"it is at it, round {i + 1}", until(lambda: len(game()) > 3, 40))
     time.sleep(pause)

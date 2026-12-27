@@ -3,6 +3,9 @@ package com.stillm8.openphone
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
 import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.IntentFilter
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -58,6 +61,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         running = this
         Log.i("OpenPhone", "Service connected")
         onConnected?.invoke()
+        if (!hears) { hears = true; registerReceiver(awake, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT) }) }
         overlay.showBubble()
         applyWays()
         worker.execute { loadApps() }
@@ -82,6 +86,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         main.postDelayed(whereAmI, 250)
     }
 
+    private var hears = false
+
     /** True on the home screen, for when it should only listen there. */
     @Volatile private var atHome = false
     private val whereAmI = Runnable {
@@ -89,6 +95,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         // Our own panels and the notifications lie on top of an app without being one.
         val app = windows.filter { it.type == AccessibilityWindowInfo.TYPE_APPLICATION }.let { l -> l.firstOrNull { it.isActive } ?: l.firstOrNull() }
         atHome = home != null && app?.root?.packageName == home
+        wake?.look()
+    }
+
+    /** Lets "Hey OpenPhone" sleep while the screen is off, and still be there right after unlocking. */
+    private val awake = object : BroadcastReceiver() {
+        override fun onReceive(c: Context, i: Intent) { if (wake != null) { main.removeCallbacks(whereAmI); main.post(whereAmI) } }
     }
     override fun onInterrupt() { if (::overlay.isInitialized) stop() }
 
@@ -110,18 +122,27 @@ class AgentService : AccessibilityService(), Overlay.Host {
             main.post(whereAmI)
             // Never on a dark or locked phone, during a call, or while the user is already talking to OpenPhone.
             var unlocked = 0L
+            // Asking Android ten times a second would cost battery too, so its answers count for half a second.
+            var asked = 0L
+            var may = false
+            fun usable() = power.isInteractive && !locked()
             wake = Wake(this, {
-                if (!power.isInteractive || locked()) { unlocked = 0; false } else {
-                    if (unlocked == 0L) unlocked = SystemClock.elapsedRealtime()
-                    val fresh = SystemClock.elapsedRealtime() - unlocked < Config(this).listenSeconds * 1000L
-                    !overlay.hearing && !Learn.recording && audio.mode == AudioManager.MODE_NORMAL && when (Config(this).listens) {
-                        Config.Listens.HOME -> atHome
-                        Config.Listens.UNLOCK -> fresh
-                        Config.Listens.BOTH -> atHome || fresh
-                        Config.Listens.ALWAYS -> true
+                val now = SystemClock.elapsedRealtime()
+                if (!may || now - asked >= 500) {
+                    asked = now
+                    may = if (!usable()) { unlocked = 0; false } else {
+                        if (unlocked == 0L) unlocked = now
+                        val fresh = now - unlocked < Config(this).listenSeconds * 1000L
+                        audio.mode == AudioManager.MODE_NORMAL && !Net.saving(this) && when (Config(this).listens) {
+                            Config.Listens.HOME -> atHome
+                            Config.Listens.UNLOCK -> fresh
+                            Config.Listens.BOTH -> atHome || fresh
+                            Config.Listens.ALWAYS -> true
+                        }
                     }
                 }
-            }, object : Wake.Events {
+                may && !overlay.hearing && !Learn.recording
+            }, { if (!usable()) 60_000 else if (may) 400 else 3000 }, object : Wake.Events {
                 private fun buzz() = getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
                 override fun onName() { main.post { buzz(); warmUp(); overlay.assist(Ways.TALK) } }
                 override fun onBreath() { main.post { buzz(); warmUp(); overlay.breath() } }
@@ -194,6 +215,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onDestroy() {
         Log.i("OpenPhone", "Service ended")
         wake?.stop(); wake = null
+        if (hears) { hears = false; unregisterReceiver(awake) }
         Ways.clear(this)
         if (running === this) running = null
         run++
@@ -1029,7 +1051,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val s = minOf(1f, PICTURE.toFloat() / minOf(screen.first, screen.second))
         scale = s
         val hands = Hands(id, s, step, config)
-        val out = coder.run(code, org.json.JSONObject(a.args), (screen.first * s).roundToInt() to (screen.second * s).roundToInt(), Code.SECONDS, { id == run && !hands.over }, { asking || paused }, hands)
+        // The keyboard the task was typed on is still closing, and would catch the first touches.
+        val until = SystemClock.uptimeMillis() + 1500
+        while (steps == 0 && id == run && SystemClock.uptimeMillis() < until && onMain { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }) Thread.sleep(50)
+        scripted = true
+        val out = try { coder.run(code, org.json.JSONObject(a.args), (screen.first * s).roundToInt() to (screen.second * s).roundToInt(), Code.SECONDS, { id == run && !hands.over }, { asking || paused }, hands) } finally { scripted = false }
         if (id != run || hands.over) return false
         val said = out.log.takeLast(12).joinToString("; ")
         history.add("Script \"$name\" made ${hands.count} moves" + (if (out.error.isEmpty()) "" else " and stopped with: ${out.error}") +
@@ -1498,8 +1524,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         tremble(a.toX.toFloat(), a.toY.toFloat(), after)
     }
 
+    /** A script is at work, with one move right after the other. */
+    @Volatile private var scripted = false
+
     /** Lets the next touch through our own panel. Where that lies right over it, Android gets time to notice; a slow phone needs it. */
     private fun stepAside(places: List<Pair<Int, Int>>): Boolean {
+        if (scripted) onMain { overlay.dodge(places) }
         val over = onMain { overlay.covers(places).also { if (it) overlay.setTouchable(false) } }
         if (over) Thread.sleep(180)
         return over
