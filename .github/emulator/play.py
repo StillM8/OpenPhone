@@ -348,6 +348,22 @@ expect("a third skill", until(lambda: "1 scripts" in steps_done(), 60))
 time.sleep(5)
 
 
+# The curator.
+notes.clear()
+lessons[:] = [{"merge": [{"from": ["Look at the battery row", "See the network row", "Read the display row"], "name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"], "tips": []}]}]
+expect("three skills became one, by itself", until(lambda: "merged: 3" in steps_done(), 100) and bool(notes) and "put them in order" in notes[0][0] and "Look at the battery row" in notes[0][1])
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
+time.sleep(3)
+shot("tidied")
+sh("input swipe 500 1700 500 500 300")
+time.sleep(1)
+shot("tidied-below")
+settings("read me that battery row", USE)
+expect("the merged skill still runs the script", until(lambda: "Script ended" in steps_done(), 60) and bool(asked) and "Read a row in Settings" in asked[0][0] and "ok=true" in steps_done().split("Script ended")[-1])
+time.sleep(5)
+notes.clear()
+lessons.clear()
+
 # Questions: the microphone opens for them, and only for them.
 def heard():
     return "listening for an answer" in steps_done()
@@ -394,22 +410,7 @@ time.sleep(4)
 expect("saying stop stops it", len(asked) == n and n < 12)
 plan.clear()
 
-# The curator.
-notes.clear()
-lessons[:] = [{"merge": [{"from": ["Look at the battery row", "See the network row", "Read the display row"], "name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"], "tips": []}]}]
-expect("three skills became one, by itself", until(lambda: "merged: 3" in steps_done(), 100) and bool(notes) and "put them in order" in notes[0][0] and "Look at the battery row" in notes[0][1])
-sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
-time.sleep(3)
-shot("tidied")
-sh("input swipe 500 1700 500 500 300")
-time.sleep(1)
-shot("tidied-below")
-settings("read me that battery row", USE)
-expect("the merged skill still runs the script", until(lambda: "Script ended" in steps_done(), 60) and bool(asked) and "Read a row in Settings" in asked[0][0] and "ok=true" in steps_done().split("Script ended")[-1])
-time.sleep(5)
-notes.clear()
-lessons.clear()
-
+time.sleep(8)
 # Showing it something, in the game and in an app with text.
 notes.clear()
 adb("logcat", "-c")
