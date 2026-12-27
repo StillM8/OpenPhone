@@ -1010,9 +1010,9 @@ class Overlay(private val context: Context, private val host: Host) {
         }
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         view.postDelayed({ next(::quiet) }, 60_000)
-        // The question takes a moment to read, so it listens a second time before it leaves it to a tap.
+        // The question takes a moment to read, so it listens a few times before it leaves it to a tap.
         recognise(service, view, { words.text = it; words.setTextColor(Tone.TEXT) }, wave, { ready = true }, { said, others -> next { send(said, false, others) } },
-            { next { if (round < 2) view.postDelayed({ listenHere(view, words, wave, hint, round + 1, online) }, 300) else quiet() } }, ::fallBack)
+            { next { if (round < 4) view.postDelayed({ listenHere(view, words, wave, hint, round + 1, online) }, 300) else quiet() } }, ::fallBack)
     }
 
     /** A slim pill: what is happening, plus Add and Stop. */
