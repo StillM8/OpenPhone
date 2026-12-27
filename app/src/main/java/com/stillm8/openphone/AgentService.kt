@@ -1052,8 +1052,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
         scale = s
         val hands = Hands(id, s, step, config)
         // The keyboard the task was typed on is still closing, and would catch the first touches.
-        val until = SystemClock.uptimeMillis() + 1500
-        while (steps == 0 && id == run && SystemClock.uptimeMillis() < until && onMain { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } }) Thread.sleep(50)
+        val began = SystemClock.uptimeMillis()
+        fun covered() = onMain { windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD } || rootInActiveWindow?.packageName == packageName }
+        if (steps == 0 && covered()) {
+            while (id == run && SystemClock.uptimeMillis() - began < 2000 && covered()) Thread.sleep(50)
+            Thread.sleep(350)
+        }
+        Log.i("OpenPhone", "Script begins, waited ${SystemClock.uptimeMillis() - began} ms, windows: ${onMain { windows.joinToString { it.type.toString() } }}")
         scripted = true
         val out = try { coder.run(code, org.json.JSONObject(a.args), (screen.first * s).roundToInt() to (screen.second * s).roundToInt(), Code.SECONDS, { id == run && !hands.over }, { asking || paused }, hands) } finally { scripted = false }
         if (id != run || hands.over) return false

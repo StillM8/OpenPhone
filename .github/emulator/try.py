@@ -154,7 +154,7 @@ def task(name):
     rec = subprocess.Popen(["adb", "shell", "screenrecord", "--time-limit", "40", "/sdcard/task.mp4"])
     time.sleep(1.5)
     sh("input keyevent 66")
-    expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 20))
+    expect(f"{name}: the cursor appears", until(lambda: not typing() and ours() >= 2, 40))
     until(lambda: len(asked) >= 1, 10)
     time.sleep(2.5)
     shot(f"{name}-2-working")

@@ -111,8 +111,15 @@ def game():
     return re.findall(r"DiceTest: (.+)", adb("logcat", "-d", "-s", "DiceTest:I").decode(errors="replace"))
 
 
+def finger(x, y):
+    """A press on the glass itself, unlike `input tap`, which Android mixes up with the touches of the app."""
+    for down in (1, 0):
+        subprocess.run(["adb", "emu", "event", "mouse", str(x), str(y), "0", str(down)], capture_output=True, timeout=20)
+        time.sleep(0.09)
+
+
 def press_done():
-    """Done is at the right end of the small bar."""
+    """Done, or Stop, is at the right end of the small bar."""
     frames = []
     for part in windows().split("Window #")[1:]:
         f = re.search(r"\bm?[fF]rame=\[(-?\d+),(-?\d+)\]\[(-?\d+),(-?\d+)\]", part)
@@ -123,7 +130,7 @@ def press_done():
         open("out/windows.txt", "w").write(windows())
         return expect("the bar is found", False)
     a, b, c, d = min(frames, key=lambda f: (f[2] - f[0]) * (f[3] - f[1]))
-    sh(f"input tap {c - 90} {(b + d) // 2}")
+    finger(c - 90, (b + d) // 2)
 
 
 threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8099), FakeAI).serve_forever, daemon=True).start()
@@ -195,6 +202,8 @@ def restart():
     sh(f"am start -W -n {GAME}/.Game")
     time.sleep(3)
     asked.clear()
+    with open("out/scripts.txt", "a") as f:
+        f.write(adb("logcat", "-d", "-s", "OpenPhone:*", "DiceTest:*", "AndroidRuntime:E").decode(errors="replace") + "\n==== next\n")
     adb("logcat", "-c")
 
 
