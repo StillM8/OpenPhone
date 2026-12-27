@@ -2038,12 +2038,14 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val app = all.map { it.app }.filter { packageManager.getLaunchIntentForPackage(it) != null }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
             val game = all.any { it.game }
             val used = all.flatMap { it.inUse }.toSet()
-            val near = (config.skills.filter { it.name in used } + Skill.pick(config.skills, all.joinToString(" ") { it.task }, app, 3)).distinctBy { it.name }.take(5)
+            // A command such as "merge the small ones" doesn't name what it is about, but what was done or said now may.
+            val about = listOf(asked) + all.map { l -> listOf(l.task, l.wanted, appLabel(l.app), l.did.joinToString(" "), l.found.joinToString(" "), l.result).joinToString(" ") }
+            val near = (config.skills.filter { it.name in used } + about.flatMap { Skill.pick(config.skills, it, app, 2) }).distinctBy { it.name }.take(5)
             // The history doesn't say whether it was a game, but a long note that exists does.
             val max = if (game || near.any { it.tokens > Skill.TOKENS * 4 / 5 }) Skill.GAME_TOKENS else Skill.TOKENS
             val prompt = "The user now says: $asked\n\n$told" + (scene?.takeIf { game }?.let { "\n\nx,y are pixels of a picture of ${it.width}x${it.height}." } ?: if (game) "\n\nx,y are pixels of a picture 720 wide." else "") +
                 (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) })
-            Log.i("OpenPhone", "Going through ${all.size} commands, pictures: ${pictures.size}")
+            Log.i("OpenPhone", "Going through ${all.size} commands, pictures: ${pictures.size}, notes: ${near.size}")
             var reply = persist { brain(config).ask(prompt, pictures, Skill.REVIEWED) }
             var made = Skill.parseAll(reply, app, true, System.currentTimeMillis())
             val learned = Skill.learned(reply)
@@ -2054,14 +2056,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
             made = made.mapNotNull { it.squeeze(max) }
             // A rewrite easily loses what was hard to find out: where things are, and what it must not do.
-            val before = near.filter { o -> made.any { it.name.equals(o.name, true) } }
+            val before = config.skills.filter { o -> made.any { it.name.equals(o.name, true) } }
             val lost = before.flatMap { Skill.lost(it, made) }
-            if (lost.isNotEmpty()) {
-                Log.i("OpenPhone", "The rewrite lost ${lost.size} lines, asking for them back")
-                val again = persist { brain(config).ask("$prompt\n\nYou wrote this:\n${reply.take(12_000)}\n\nIt leaves out these lines of the notes that existed:\n" + lost.joinToString("\n") { "- $it" } +
-                    "\nWrite it again with them in it, with their numbers, except for what the user or a picture shows to be wrong. Say the rest shorter if you need the room.", pictures, Skill.REVIEWED) }
-                val fuller = Skill.parseAll(again, app, true, System.currentTimeMillis()).mapNotNull { it.squeeze(max) }
-                if (fuller.isNotEmpty() && before.all { o -> fuller.any { it.name.equals(o.name, true) } } && before.sumOf { Skill.lost(it, fuller).size } < lost.size) made = fuller
+            val unread = before.filterNot { o -> near.any { it.name == o.name } }
+            if (lost.isNotEmpty() || unread.isNotEmpty()) {
+                Log.i("OpenPhone", "The rewrite lost ${lost.size} lines, notes it hadn't read: ${unread.size}. Asking again")
+                val again = persist { brain(config).ask("$prompt\n\nYou wrote this:\n${reply.take(12_000)}" + (if (unread.isEmpty()) "" else "\n\nThis note exists under the same name, so improve it instead of starting over:\n" + unread.joinToString("\n") { it.write(full = true) }) + (if (lost.isEmpty()) "" else "\n\nIt leaves out these lines of the notes that existed:\n" + lost.joinToString("\n") { "- $it" }) +
+                    "\nWrite it again with what is still right in those, with the numbers, except for what the user or a picture shows to be wrong. Say the rest shorter if you need the room.", pictures, Skill.REVIEWED) }
+                val room = if (before.any { it.tokens > Skill.TOKENS * 4 / 5 }) Skill.GAME_TOKENS else max
+                val fuller = Skill.parseAll(again, app, true, System.currentTimeMillis()).mapNotNull { it.squeeze(room) }
+                if (fuller.isNotEmpty() && before.all { o -> fuller.any { it.name.equals(o.name, true) } } && before.sumOf { Skill.lost(it, fuller).size }.let { it < lost.size || it == 0 }) made = fuller
             }
             val old = synchronized(skillLock) { config.skills.filter { o -> made.any { it.name.equals(o.name, true) } } }
             made.forEach { m -> synchronized(skillLock) {
