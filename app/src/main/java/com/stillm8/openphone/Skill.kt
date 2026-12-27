@@ -34,10 +34,13 @@ data class Skill(
     /** What it costs to read, without its scripts, whose code stays on the phone. */
     val tokens get() = tokens(name + whenever + steps.joinToString("\n") + tips.joinToString("\n"))
 
-    /** Fits it into [max] tokens by leaving out tips, the last ones first. Null when the steps alone are too long: half a way is no way. */
+    /** Fits it into [max] tokens by leaving out tips, the last ones first, and places and limits after all others. Null when the steps alone are too long: half a way is no way. */
     fun squeeze(max: Int): Skill? {
         var s = this
-        while (s.tokens > max && s.tips.isNotEmpty()) s = s.copy(tips = s.tips.dropLast(1))
+        while (s.tokens > max && s.tips.isNotEmpty()) {
+            val out = s.tips.indexOfLast { !vital(it) }.takeIf { it >= 0 } ?: s.tips.lastIndex
+            s = s.copy(tips = s.tips.filterIndexed { i, _ -> i != out })
+        }
         return s.takeIf { it.tokens <= max }
     }
 
@@ -174,6 +177,9 @@ data class Skill(
 
         private val PLACE = Regex("\\d{2,}")
         private val BAN = Regex("\\b(?:do not|don['’]t|never|avoid|not allowed|only if|only when|unless)\\b", RegexOption.IGNORE_CASE)
+
+        /** Whether a line holds a place on the screen or something it must not do. */
+        fun vital(line: String) = BAN.containsMatchIn(line) || PLACE.findAll(line).count() >= 2
 
         /** The lines of [old] with places on the screen, or with something it must not do, that didn't make it into [new]. */
         fun lost(old: Skill, new: List<Skill>): List<String> {

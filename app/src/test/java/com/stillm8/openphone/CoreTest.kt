@@ -139,6 +139,8 @@ class CoreTest {
         val dice = Skill("Play dice", "", steps = listOf("Tap Summon near (360,1410)", "Merge equal dice", "Do not tap Hunt. Do not spend diamonds or money"))
         assertEquals(listOf(dice.steps[0], dice.steps[2]), Skill.lost(dice, listOf(dice.copy(steps = listOf("Summon when there is room", "Merge equal dice", "Do not tap Hunt")))))
         assertTrue(Skill.lost(dice, listOf(dice.copy(steps = listOf("Never spend diamonds or money, and do not tap Hunt", "Summon at 360,1410")))).isEmpty())
+        val long = dice.copy(steps = listOf("a"), tips = listOf("Never spend money", "x".repeat(80), "Never tap Hunt"))
+        assertEquals(listOf(long.tips[0], long.tips[2]), long.squeeze(20)!!.tips)
         assertEquals(Action.Review("dice"), Protocol.parse("""{"action":"review","about":"dice"}""").action)
     }
 

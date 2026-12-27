@@ -2039,7 +2039,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val game = all.any { it.game }
             val used = all.flatMap { it.inUse }.toSet()
             val near = (config.skills.filter { it.name in used } + Skill.pick(config.skills, all.joinToString(" ") { it.task }, app, 3)).distinctBy { it.name }.take(5)
-            val max = if (game) Skill.GAME_TOKENS else Skill.TOKENS
+            // The history doesn't say whether it was a game, but a long note that exists does.
+            val max = if (game || near.any { it.tokens > Skill.TOKENS * 4 / 5 }) Skill.GAME_TOKENS else Skill.TOKENS
             val prompt = "The user now says: $asked\n\n$told" + (scene?.takeIf { game }?.let { "\n\nx,y are pixels of a picture of ${it.width}x${it.height}." } ?: if (game) "\n\nx,y are pixels of a picture 720 wide." else "") +
                 (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) })
             Log.i("OpenPhone", "Going through ${all.size} commands, pictures: ${pictures.size}")
@@ -2051,6 +2052,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 reply = persist { brain(config).ask("$prompt\n\nYou wrote this, but each skill may be $max tokens long at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(12_000)}", pictures, Skill.REVIEWED) }
                 made = Skill.parseAll(reply, app, true, System.currentTimeMillis())
             }
+            made = made.mapNotNull { it.squeeze(max) }
             // A rewrite easily loses what was hard to find out: where things are, and what it must not do.
             val before = near.filter { o -> made.any { it.name.equals(o.name, true) } }
             val lost = before.flatMap { Skill.lost(it, made) }
@@ -2061,7 +2063,6 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 val fuller = Skill.parseAll(again, app, true, System.currentTimeMillis()).mapNotNull { it.squeeze(max) }
                 if (fuller.isNotEmpty() && before.all { o -> fuller.any { it.name.equals(o.name, true) } } && before.sumOf { Skill.lost(it, fuller).size } < lost.size) made = fuller
             }
-            made = made.mapNotNull { it.squeeze(max) }
             val old = synchronized(skillLock) { config.skills.filter { o -> made.any { it.name.equals(o.name, true) } } }
             made.forEach { m -> synchronized(skillLock) {
                 // It takes the place of what was known, also of when to use it, as this is what the user wants now.
