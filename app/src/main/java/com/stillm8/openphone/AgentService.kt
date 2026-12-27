@@ -376,6 +376,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             found = CopyOnWriteArraySet()
             setbacks = 0; steps = 0; moves = 0; scene = null
             loaded = emptyList()
+            wishes = emptyList()
+            corrected = if (Skill.corrects(task)) recentTurns().lastOrNull() else null
             try {
                 if (Skill.keeps(task)) {
                     working = false
@@ -568,6 +570,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 val note = notes.poll() ?: break
                 goal += "\nWhile you were working, the user added: $note"
                 said += "\n$note"
+                wishes = wishes + note
                 record = null
             }
             val allowed = config.sendScreenshots && !screen.hasPassword
@@ -1374,13 +1377,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
     @Volatile private var setbacks = 0
     /** What it knew beforehand and got to read in full. */
     @Volatile private var loaded: List<Skill> = emptyList()
+    /** What the user added while it worked, and the task before when this one sets it right. */
+    @Volatile private var wishes: List<String> = emptyList()
+    @Volatile private var corrected: Past? = null
     private val skillLock = Any()
     private val lessons = AtomicInteger()
     /** How many things are being written down right now. */
     private val learning get() = lessons.get()
 
     /** A short task that went well needs no notes, and neither does one that went by them. */
-    private fun worthKeeping() = moves >= GAME_MOVES || steps >= 2 && setbacks > 0 || steps >= 5 && loaded.isEmpty()
+    private fun worthKeeping() = steps > 0 && (corrected != null || wishes.isNotEmpty()) || moves >= GAME_MOVES || steps >= 2 && setbacks > 0 || steps >= 5 && loaded.isEmpty()
 
     /** Keeps count of whether what it knew was of any use. */
     private fun judge(ok: Boolean) {
@@ -1398,18 +1404,21 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (!config.learns) return
         val past = Past(0, current, result, did.toList(), found.toList())
         val picture = scene?.takeIf { moves > 0 }
+        val inUse = loaded.map { it.name }
+        val wanted = wishes.joinToString("") { "\nWhile it worked, the user said: $it" } + (corrected?.let { "\nThis set right the task before: ${it.task} -> ${it.result.take(200)}\nWhat it had done then:\n" + it.did.joinToString("\n") { s -> "- $s" } }.orEmpty())
         val app = runCatching { readScreen().pkg }.getOrDefault("")
         lessons.incrementAndGet(); boost()
         Thread {
             try {
-                study(config, past, picture, app)?.let { s -> main.post { Toast.makeText(this, "I’ll remember how to do this: ${s.name}", Toast.LENGTH_LONG).show() } }
+                study(config, past, picture, app, wanted, inUse)?.let { s -> main.post { Toast.makeText(this, "I’ll remember how to do this: ${s.name}", Toast.LENGTH_LONG).show() } }
             } catch (e: Exception) { Log.w("OpenPhone", "Nothing learned: ${e.javaClass.simpleName}") } finally { lessons.decrementAndGet() }
         }.start()
     }
 
-    private fun study(config: Config, past: Past, picture: Scene?, app: String): Skill? {
-        val near = Skill.pick(config.skills, past.task, if (picture != null) app else "", 2)
-        val prompt = "The user asked: ${past.task}\nIt ended with: ${past.result}\nWhat it did, in order, with what went wrong in between:\n" + past.did.takeLast(70).joinToString("\n") { "- ${it.take(300)}" } +
+    private fun study(config: Config, past: Past, picture: Scene?, app: String, wanted: String = "", inUse: List<String> = emptyList()): Skill? {
+        // The notes it went by come first: when they were lacking, those are the ones to improve.
+        val near = (config.skills.filter { it.name in inUse } + Skill.pick(config.skills, past.task, if (picture != null) app else "", 2)).distinctBy { it.name }.take(3)
+        val prompt = "The user asked: ${past.task}$wanted\nIt ended with: ${past.result}\nWhat it did, in order, with what went wrong in between:\n" + past.did.takeLast(70).joinToString("\n") { "- ${it.take(300)}" } +
             (if (past.found.isEmpty()) "" else "\nWhat it noted on the way:\n" + past.found.takeLast(25).joinToString("\n") { "- $it" }) +
             (if (picture == null) "" else "\nx,y are pixels of a picture of ${picture.width}x${picture.height}. The one you get is the last.") +
             (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write() })

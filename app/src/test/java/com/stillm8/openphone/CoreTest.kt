@@ -52,6 +52,11 @@ class CoreTest {
         assertTrue(Skill.keeps("Remember how you did that")); assertFalse(Skill.keeps("remember that my brother is Ali"))
     }
 
+    @Test fun aCorrectionIsALesson() {
+        for (t in listOf("No, the other one", "that's wrong", "I meant WhatsApp Business", "next time use Chrome", "not like that", "you should have pressed Save", "don't use that account")) assertTrue(t, Skill.corrects(t))
+        for (t in listOf("no problem, thanks", "open notes", "note that I'm out of milk", "now do the same for Lahore", "show me tomorrow's weather")) assertFalse(t, Skill.corrects(t))
+    }
+
     @Test fun severalMovesInAGame() {
         val steps = Protocol.parseAll("""{"steps":[{"action":"tap","x":360,"y":1400,"times":3},{"action":"drag","x":100,"y":900,"to_x":200,"to_y":900},{"action":"tap","x":5,"y":6},{"action":"tap","id":3}]}""")
         assertEquals(listOf(Action.Tap(null, 360, 1400, false, null, 3), Action.Drag(100, 900, 200, 900), Action.Tap(null, 5, 6, false)), steps.map { it.action })

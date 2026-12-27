@@ -176,6 +176,13 @@ for again in range(3):
     time.sleep(6)
     expect(f"holding before dragging works, round {again + 1}", "merge 2 3" in game())
 
+notes.clear()
+asked.clear()
+say("no not like that play it again")
+until(lambda: len(asked) >= 5, 60)
+expect("a correction improves the notes it had", until(lambda: notes, 20) and "This set right the task before" in notes[0][1] and "Notes that already exist" in notes[0][1])
+time.sleep(4)
+
 # Showing it something, in the game and in an app with text.
 notes.clear()
 adb("logcat", "-c")
