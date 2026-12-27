@@ -17,6 +17,7 @@ def shot(name):
     open(f"out/{name}.png", "wb").write(adb("exec-out", "screencap", "-p"))
 
 
+sh("settings put global hide_error_dialogs 1")  # a slow launcher would cover everything with a message
 adb("install", "-r", "-g", sys.argv[1])
 subprocess.run(["adb", "shell", "am", "wait-for-broadcast-idle"], capture_output=True, timeout=300)
 time.sleep(10)
