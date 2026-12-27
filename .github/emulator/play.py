@@ -46,9 +46,9 @@ class FakeAI(BaseHTTPRequestHandler):
         def drag(a, b): return {"action": "drag", "x": die(a)[0], "y": die(a)[1], "to_x": die(b)[0], "to_y": die(b)[1]}
         turn = sum("picture of the screen is" in t for t, _ in asked)
         if turn == 1:
-            return {"found": "The green button makes dice", "steps": [{"action": "tap", "x": w // 2, "y": int(h * 0.85), "times": 4}, {"action": "tap", "x": w // 2, "y": int(h * 0.25)}]}
+            return {"found": "The green button makes dice", "steps": [{"action": "tap", "x": w // 2, "y": int(h * 0.85), "times": 4, "what": "Summon button"}, {"action": "tap", "x": w // 2, "y": int(h * 0.25)}]}
         if turn == 2:
-            return {"steps": [drag(0, 1), drag(2, 3)]}
+            return {"steps": [dict(drag(0, 1), what="die to its twin"), dict(drag(2, 3), hold=True)]}
         if turn == 3:
             return {"steps": [drag(1, 3), {"action": "done", "summary": "Too early"}]}
         return {"steps": [{"action": "done", "summary": "One die with three dots"}]}
@@ -159,7 +159,7 @@ expect("it is told what did nothing", len(looks) > 1 and re.search(r"2\. tap at 
 expect("it is told what a drag did", len(looks) > 2 and re.search(r"1\. drag .*it changed there; .*", looks[2][0]) is not None)
 expect("done waits for the last look", len(asked) == 5)
 expect("it writes down how it went", until(lambda: len(notes) == 1, 20))
-expect("with every move", bool(notes) and "Drag " in notes[0][1] and "4 times" in notes[0][1])
+expect("with every move", bool(notes) and "Drag die to its twin (" in notes[0][1] and "Tap Summon button (at " in notes[0][1] and "4 times" in notes[0][1])
 time.sleep(3)
 asked.clear()
 say("can you play that dice game")
@@ -181,8 +181,9 @@ for _ in range(3):
     time.sleep(1.6)
 sh("am start -a android.settings.SETTINGS")
 time.sleep(4)
-sh(f"input tap {w // 2} {int(h * 0.55)}")
-time.sleep(3)
+for y in (0.55, 0.62):
+    sh(f"input tap {w // 2} {int(h * y)}")
+    time.sleep(3)
 shot("watched")
 press_done()
 expect("it learns from being shown", until(lambda: notes, 30))
@@ -197,6 +198,7 @@ asked.clear()
 say("good night")
 expect("and does it when asked", until(lambda: asked, 20) and "the user showed you this" in asked[0][0])
 until(lambda: len(asked) >= 5, 60)
+time.sleep(8)
 
 # Without saying what for, it asks.
 notes.clear()

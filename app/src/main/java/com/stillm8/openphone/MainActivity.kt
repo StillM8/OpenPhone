@@ -688,6 +688,7 @@ class MainActivity : Activity() {
         Sentence(this, ui) { listOf(
             "Ask me ", Word(if (config.askEveryTime) "before every step" else "only when it matters") { config.askEveryTime = !config.askEveryTime },
             ".\n\n", Word(if (config.showCursor) "Show me" else "Don’t show me") { config.showCursor = !config.showCursor }, " where it taps.\n\n",
+            Word(if (config.pops) "Pop" else "Stay quiet") { config.pops = !config.pops; if (config.pops) Pop.play() }, " when it needs my answer.\n\n",
             "If the text on screen isn’t enough, it ", Word(if (config.sendScreenshots) "may look at a picture" else "may not look at a picture") { config.sendScreenshots = !config.sendScreenshots }, " of it.",
         ) },
         ui.column(

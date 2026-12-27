@@ -4,9 +4,15 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 sealed class Action {
-    data class Tap(val id: Int?, val x: Int?, val y: Int?, val long: Boolean, val label: String? = null, val times: Int = 1) : Action()
+    data class Tap(val id: Int?, val x: Int?, val y: Int?, val long: Boolean, val label: String? = null, val times: Int = 1, val hold: Int = 700) : Action()
     /** Picks up what is at one place and drops it at another. */
-    data class Drag(val x: Int, val y: Int, val toX: Int, val toY: Int) : Action()
+    data class Drag(val x: Int, val y: Int, val toX: Int, val toY: Int, val how: How = How.DRAG) : Action()
+    /** DRAG takes a thing along, HOLD waits until it is picked up first, as for icons, and FLICK is a quick stroke that lets go while moving. */
+    enum class How { DRAG, HOLD, FLICK }
+    /** The same between two elements, which become places once the screen is known. */
+    data class Carry(val id: Int?, val label: String?, val toId: Int?, val toLabel: String?, val how: How) : Action()
+    /** Two fingers moving apart, or together. */
+    data class Pinch(val x: Int, val y: Int, val apart: Boolean) : Action()
     /** Reads something learned earlier in full. */
     data class Recall(val name: String) : Action()
     data class Type(val id: Int?, val text: String) : Action()
@@ -19,8 +25,10 @@ sealed class Action {
     object Enter : Action()
     object Look : Action()
 
-    // Handled on the phone only; the model never sends these.
+    /** A button of the phone itself. */
     data class Control(val name: String) : Action()
+
+    // Handled on the phone only; the model never sends these.
     data class View(val url: String) : Action()
     data class SystemPage(val action: String) : Action()
     data class Timer(val seconds: Int) : Action()
@@ -34,8 +42,9 @@ sealed class Action {
     data class Forget(val fact: String) : Action()
 }
 
-/** [part] is the part of the plan it belongs to, counted from 1, or 0. [see] is text the screen has to show afterwards. */
-data class Step(val action: Action, val reason: String, val risky: Boolean, val part: Int = 0, val see: String = "")
+/** [part] is the part of the plan it belongs to, counted from 1, or 0. [see] is text the screen has to show afterwards.
+ *  [what] names the thing at a place, for the user to read. */
+data class Step(val action: Action, val reason: String, val risky: Boolean, val part: Int = 0, val see: String = "", val what: String = "")
 
 object Protocol {
     val SYSTEM = """
@@ -60,14 +69,19 @@ numbered list of on-screen elements. Reply with ONE JSON object and nothing else
 {"steps":[{"action":"...", ...}],"left":"what still has to happen after these steps, in a few words"}
 Actions:
  open_app {name}: always use this to open an app, never hunt for its icon. Use a name from "Apps on this phone"
- tap {id} or {label} or {x,y} | long_press {id} or {label}
+ tap {id} or {label} or {x,y}: "times":2 is a double tap | long_press {id} or {label} or {x,y}: "seconds" to hold longer, up to 10
  type {id,text}: replaces the field's text; without id it uses the focused field
  enter: submits the focused field, for example to run a search
  swipe {direction: up|down|left|right}: up shows what is further down | back | home | wait
+ press {button}: recents, notifications, quick settings, split screen, screenshot, lock, volume up, volume down, mute, unmute, play pause, next, previous, torch on, torch off
  look: get a screenshot next turn. Slow, so only when the element list is not enough
  point {id,caption}: only when the user asks to be shown how; ends the turn
  ask {question}: see above; put it last
- drag {x,y,to_x,to_y}: picks up what is at x,y and drops it at to_x,to_y. Only with a picture
+ drag {id,to_id} or {label,to_label} or {x,y,to_x,to_y}: takes one thing to another place, or moves a slider. "hold": true when it
+   has to be long-pressed first, as for app icons and lists that can be sorted
+ flick {x,y,to_x,to_y}: a quick stroke of a finger, to throw, slice, turn a page or swipe a card or a row away
+ pinch {x,y,"zoom":"in" or "out"}: two fingers, for maps, photos and pages
+ Every step by x,y needs "what": what is there, in 1 to 4 words the user can read, such as "Summon button" or "red die to red die"
  recall {name}: reads one of the other things you have learned, next turn
  remember {text} | forget {text}: see MEMORY
  done {summary, ok}: ok is false if it could not be finished. The summary answers the user in one or two sentences
@@ -154,15 +168,18 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
 """.trim()
 
     const val MAX_STEPS = 8
+    private val BUTTONS = setOf("recents", "notifications", "quick settings", "split screen", "screenshot", "lock", "volume up", "volume down", "mute", "unmute",
+        "play pause", "next", "previous", "torch on", "torch off")
 
     /** Element numbers and coordinates only describe the screen the model saw, so they can't be used in later steps. */
     fun stale(step: Step): Boolean {
         val a = step.action
-        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point || a is Action.Drag
+        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point || a is Action.Drag || a is Action.Pinch ||
+            a is Action.Carry && (a.id != null || a.toId != null)
     }
 
     /** A touch by position. */
-    fun placed(step: Step) = step.action.let { it is Action.Drag || it is Action.Tap && it.id == null && it.label == null }
+    fun placed(step: Step) = step.action.let { it is Action.Drag || it is Action.Pinch || it is Action.Tap && it.id == null && it.label == null }
 
     /** Whether [step] can still be meant for the screen the model saw, after [before]. In a game several touches in a row can. */
     fun follows(before: List<Step>, step: Step) = before.isEmpty() || !stale(step) || placed(step) && before.all { placed(it) || it.action == Action.Wait }
@@ -171,7 +188,8 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
     fun unscale(step: Step, scale: Float): Step {
         fun real(n: Int) = (n / scale).toInt()
         return when (val a = step.action) {
-            is Action.Drag -> step.copy(action = Action.Drag(real(a.x), real(a.y), real(a.toX), real(a.toY)))
+            is Action.Drag -> step.copy(action = Action.Drag(real(a.x), real(a.y), real(a.toX), real(a.toY), a.how))
+            is Action.Pinch -> step.copy(action = Action.Pinch(real(a.x), real(a.y), a.apart))
             is Action.Tap -> if (a.x == null || a.y == null) step else step.copy(action = a.copy(x = real(a.x), y = real(a.y)))
             else -> step
         }
@@ -239,12 +257,20 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
                 val id = int("id"); val x = int("x"); val y = int("y")
                 val label = o.optString("label").ifBlank { null }.takeIf { id == null }
                 require(id != null || label != null || (x != null && y != null)) { "$name needs id, label or x and y" }
-                Action.Tap(id, x, y, name == "long_press", label, o.optInt("times", 1).coerceIn(1, 8))
+                Action.Tap(id, x, y, name == "long_press", label, o.optInt("times", 1).coerceIn(1, 8), (o.optDouble("seconds", 0.7) * 1000).toInt().coerceIn(600, 10_000))
             }
-            "drag" -> {
-                fun at(k: String) = requireNotNull(int(k)) { "drag needs x, y, to_x and to_y" }
-                Action.Drag(at("x"), at("y"), at("to_x"), at("to_y"))
+            "drag", "flick" -> {
+                val how = if (name == "flick") Action.How.FLICK else if (o.optBoolean("hold")) Action.How.HOLD else Action.How.DRAG
+                fun word(k: String) = o.optString(k).trim().ifEmpty { null }
+                val id = int("id"); val to = int("to_id")
+                if ((id != null || word("label") != null) && (to != null || word("to_label") != null)) Action.Carry(id, word("label").takeIf { id == null }, to, word("to_label").takeIf { to == null }, how)
+                else {
+                    fun at(k: String) = requireNotNull(int(k)) { "$name needs x, y, to_x and to_y, or two elements" }
+                    Action.Drag(at("x"), at("y"), at("to_x"), at("to_y"), how)
+                }
             }
+            "pinch" -> Action.Pinch(requireNotNull(int("x")) { "pinch needs x and y" }, requireNotNull(int("y")) { "pinch needs x and y" }, o.optString("zoom") != "out")
+            "press" -> Action.Control(str("button").lowercase().replace('_', ' ').also { require(it in BUTTONS) { "No such button" } })
             "recall" -> Action.Recall(str("name"))
             "type" -> Action.Type(int("id"), o.optString("text"))
             "enter" -> Action.Enter
@@ -261,6 +287,6 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
             "forget" -> Action.Forget(str("text"))
             else -> throw IllegalArgumentException("Unknown action \"$name\"")
         }
-        return Step(action, o.optString("reason"), o.optBoolean("risky", false), o.optInt("part", 0), o.optString("see").trim())
+        return Step(action, o.optString("reason"), o.optBoolean("risky", false), o.optInt("part", 0), o.optString("see").trim(), o.optString("what").replace('\n', ' ').trim().take(40))
     }
 }

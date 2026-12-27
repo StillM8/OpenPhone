@@ -82,7 +82,7 @@ object Policy {
         // Enter can send a message, so only searching goes through at once.
         if (a == Action.Enter) return if (SEARCH.containsMatchIn(hint)) Level.GO else send
         // Sliding can pay or order as well.
-        if (a is Action.Drag) return if (says(COSTLY, name)) Level.ASK else if (says(SENDS, name)) send else Level.GO
+        if (a is Action.Drag || a is Action.Carry) return if (says(COSTLY, name)) Level.ASK else if (says(SENDS, name)) send else Level.GO
         if (a !is Action.Tap) return Level.GO
         if (kind == "input") return Level.GO
         if (says(COSTLY, name) || says(COSTLY, hint)) return Level.ASK

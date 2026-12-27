@@ -276,7 +276,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onStop() = stop()
     override fun onOpen() = warmUp()
     override fun onPause(paused: Boolean) { this.paused = paused }
-    override fun onAdd(text: String, others: List<String>) { notes.add(spoken(text, others)); paused = false }
+    override fun onAdd(text: String, others: List<String>) {
+        // "Watch me", in the middle of something that isn't working.
+        Skill.shows(text)?.let { paused = false; return onShow(it) }
+        notes.add(spoken(text, others)); paused = false
+    }
     override fun onVoiceHelp(ask: Boolean) {
         startActivity(Intent(this, VoiceActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION)
             .putExtra(VoiceActivity.HELP, if (ask) VoiceActivity.ASK else VoiceActivity.PHONE))
@@ -614,7 +618,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 (if (left.isEmpty()) "" else "\nYour note of what is left: $left") +
                 (if (shot != null) "\nThe picture of the screen is ${shot.width}x${shot.height}; every x,y is in pixels of it.$seen" else "") +
                 "\nElements:\n" + screen.describe(shot?.scale)
-            main.post { if (id == run) overlay.showStatus("Thinking…") }
+            main.post { if (id == run) overlay.showStatus(Overlay.THINKING) }
 
             val queue = request(id, provider, prompt, if (shot == null) emptyList() else listOfNotNull(past?.marked(shown, 50), shot.jpeg(65)))
             var now = screen
@@ -640,7 +644,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     break
                 }
                 if (item is Protocol.Head) { parts.update(item); if (item.found.isNotEmpty()) found.add(item.found); showParts(id); continue }
-                val step = Protocol.unscale(item as Step, scale)
+                val step = place(Protocol.unscale(item as Step, scale), now) ?: run { history.add("What to drag, or where to, is not on this page"); setback(id, history); null } ?: break
                 if (!checkpoint(id)) return
                 // How a game ended has to be seen first.
                 if (visual && i > 0 && step.action is Action.Done) { ready = now; break }
@@ -695,7 +699,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (visual) {
                     // Nothing to wait for but the picture. The next one shows what came of it.
                     if (Protocol.placed(step)) (item as Step).action.let { a ->
-                        made.add(if (a is Action.Drag) Scene.Move(a.x, a.y, a.toX, a.toY) else Scene.Move((a as Action.Tap).x!!, a.y!!))
+                        made.add(when (a) { is Action.Drag -> Scene.Move(a.x, a.y, a.toX, a.toY); is Action.Pinch -> Scene.Move(a.x, a.y); else -> (a as Action.Tap).let { Scene.Move(it.x!!, it.y!!) } })
                     }
                     if (step.action is Action.OpenApp) now = settle(leaving = now.pkg) else { Thread.sleep(if (step.action == Action.Wait) 0 else 220); now = readScreen() }
                     parts.worked()
@@ -881,7 +885,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
             if (id != run) return Next.END
         }
-        val text = describe(action, element)
+        val text = describe(action, element, step.what, true)
         if (needsElement && element == null) {
             Log.i("OpenPhone", "Step ${action.javaClass.simpleName} not found on screen")
             history.add(if (byLabel) "Not on this page, looked through the whole list: $text" else "Not on screen: $text")
@@ -896,7 +900,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             return Next.END
         }
         // A tap by position still lands on something; judge it by that.
-        val spot = if (action is Action.Drag) action.x to action.y else if (action is Action.Tap && byPosition) action.x!! to action.y!! else null
+        val spot = if (action is Action.Drag) action.x to action.y else if (action is Action.Pinch) action.x to action.y else if (action is Action.Tap && byPosition) action.x!! to action.y!! else null
         val under = element ?: spot?.let { (x, y) ->
             now.elements.filter { it.bounds.contains(x, y) && it.kind != "list" }.minByOrNull { it.bounds.width() * it.bounds.height() }
         }
@@ -905,10 +909,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
             now.elements.filter { it.kind == "text" }.take(3).joinToString(" ") { it.label }, draft != null,
         )
         val asked = level != Policy.Level.GO
+        // For the user: what is pressed, not where.
+        val plain = describe(action, under, step.what)
         // The cursor sets off now, so while a question is open it already shows what would be pressed.
         val arrives = aim(action, element)
         val about = draft?.takeIf { level == Policy.Level.SOON }?.let { "“${it.take(200)}”" } ?: step.reason
-        if (asked && !approve(id, "$text\n$about", under, if (level == Policy.Level.SOON) COUNTDOWN else 0)) {
+        if (asked && !approve(id, "$plain\n$about", under, if (level == Policy.Level.SOON) COUNTDOWN else 0)) {
             finish(id, "Stopped. Nothing further was done.")
             return Next.END
         }
@@ -926,7 +932,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }
         }
         if (id != run) return Next.END
-        main.post { if (id == run) overlay.showStatus(text) }
+        main.post { if (id == run) overlay.showStatus(plain) }
         lastOutline = now.outline()
         note(action, element, now, asked)
         val began = System.currentTimeMillis()
@@ -993,13 +999,26 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return last
     }
 
-    private fun describe(a: Action, e: Element?): String {
+    /** Turns two elements to drag between into places. Null when one of them isn't there. */
+    private fun place(step: Step, s: Screen): Step? {
+        val a = step.action as? Action.Carry ?: return step
+        fun find(id: Int?, label: String?) = if (id != null) s.elements.getOrNull(id) else s.find(label!!)
+        val from = find(a.id, a.label) ?: return null; val to = find(a.toId, a.toLabel) ?: return null
+        return step.copy(action = Action.Drag(from.bounds.centerX(), from.bounds.centerY(), to.bounds.centerX(), to.bounds.centerY(), a.how),
+            what = step.what.ifEmpty { listOf(from, to).joinToString(" to ") { it.label.take(24).ifBlank { it.kind } } })
+    }
+
+    /** What a step does. [exact] adds the places, which only the AI has a use for. */
+    private fun describe(a: Action, e: Element?, what: String = "", exact: Boolean = false): String {
+        fun spot(places: String) = if (exact) what.ifEmpty { null }.let { if (it == null) places else "$it ($places)" } else what.ifEmpty { e?.label?.ifBlank { null } ?: "here" }
         // As the AI gave them: in pixels of the picture.
         fun at(n: Int?) = ((n ?: 0) * scale).roundToInt()
         val target = (e?.label?.takeIf { it.isNotBlank() } ?: (a as? Action.Tap)?.label)?.let { "\"$it\"" }
         return when (a) {
-            is Action.Tap -> (if (a.long) "Long-press " else "Tap ") + (target ?: e?.kind ?: "at ${at(a.x)},${at(a.y)}") + if (a.times > 1) " ${a.times} times" else ""
-            is Action.Drag -> "Drag ${at(a.x)},${at(a.y)} to ${at(a.toX)},${at(a.toY)}"
+            is Action.Tap -> (if (a.long) "Hold " else if (a.times == 2) "Double-tap " else "Tap ") + (if (a.id == null && a.label == null) spot("at ${at(a.x)},${at(a.y)}") else target ?: e?.kind ?: "here") + if (a.times > 2) " ${a.times} times" else ""
+            is Action.Drag -> (if (a.how == Action.How.FLICK) "Flick " else "Drag ") + spot("${at(a.x)},${at(a.y)} to ${at(a.toX)},${at(a.toY)}")
+            is Action.Carry -> "Drag"
+            is Action.Pinch -> if (exact) "Zoom ${if (a.apart) "in" else "out"} at ${at(a.x)},${at(a.y)}" else if (a.apart) "Zoom in" else "Zoom out"
             is Action.Recall -> "Look up how to do this"
             is Action.Type -> "Type \"${a.text}\" into ${target ?: "the field"}"
             is Action.Swipe -> "Swipe ${a.direction}"
@@ -1010,7 +1029,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             Action.Enter -> "Press enter in ${target ?: "the field"}"
             Action.Look -> "Look"
             is Action.View -> if (a.url.startsWith("tel:")) "Fill in the number ${a.url.drop(4)} in the phone app, not called yet" else "Phone control"
-            is Action.Control, is Action.SystemPage, is Action.Timer, is Action.Alarm -> "Phone control"
+            is Action.Control -> "Press ${a.name}"
+            is Action.SystemPage, is Action.Timer, is Action.Alarm -> "Phone control"
             is Action.Point -> a.caption
             is Action.Done -> a.summary
             is Action.Ask -> a.question
@@ -1048,6 +1068,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val (x, y) = when {
             a is Action.Swipe -> swipe(a.direction).let { it[0] to it[1] }
             a is Action.Drag -> a.x to a.y
+            a is Action.Pinch -> a.x to a.y
             a is Action.Tap || a is Action.Type -> (e?.bounds?.centerX() ?: (a as? Action.Tap)?.x) to (e?.bounds?.centerY() ?: (a as? Action.Tap)?.y)
             else -> return 0
         }
@@ -1066,11 +1087,23 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val clicked = !a.long && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
             if (clicked) { repeat(a.times - 1) { Thread.sleep(150); onMain { e!!.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) } }; true }
             else if (a.times > 1 && !a.long) touch(List(a.times) { GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, it * 170L, 60) })
-            else gesture(x, y, x, y, if (a.long) 700 else 60)
+            else gesture(x, y, x, y, if (a.long) a.hold.toLong() else 60)
         }
         is Action.Drag -> {
-            if (guide) main.postDelayed({ overlay.cursorTo(a.toX.toFloat(), a.toY.toFloat()) }, 110)
-            touch(listOf(GestureDescription.StrokeDescription(carry(a), 0, DRAG_MS)))
+            if (guide) main.postDelayed({ overlay.cursorTo(a.toX.toFloat(), a.toY.toFloat()) }, if (a.how == Action.How.HOLD) 750 else 110)
+            when (a.how) {
+                Action.How.DRAG -> touch(listOf(GestureDescription.StrokeDescription(carry(a), 0, DRAG_MS)))
+                // As in a real hand, letting go while still moving is what throws it.
+                Action.How.FLICK -> touch(listOf(GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }, 0, 110)))
+                Action.How.HOLD -> lift(a)
+            }
+        }
+        is Action.Pinch -> {
+            val w = resources.displayMetrics.widthPixels; val near = w * 0.06f; val far = minOf(w * 0.32f, a.x.toFloat() - 1, w - a.x - 1f).coerceAtLeast(near * 2)
+            fun finger(side: Int) = Path().apply {
+                moveTo((a.x + side * if (a.apart) near else far).coerceIn(1f, w - 1f), a.y.toFloat()); lineTo((a.x + side * if (a.apart) far else near).coerceIn(1f, w - 1f), a.y.toFloat())
+            }
+            touch(listOf(GestureDescription.StrokeDescription(finger(-1), 0, 350), GestureDescription.StrokeDescription(finger(1), 0, 350)))
         }
         is Action.Type -> onMain {
             if (guide) overlay.cursorClick()
@@ -1131,6 +1164,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             "notifications" -> global(GLOBAL_ACTION_NOTIFICATIONS)
             "quick settings" -> global(GLOBAL_ACTION_QUICK_SETTINGS)
             "screenshot" -> { onMain { overlay.setVisible(false) }; Thread.sleep(150); global(GLOBAL_ACTION_TAKE_SCREENSHOT).also { Thread.sleep(600); onMain { overlay.setVisible(true) } } }
+            "split screen" -> global(GLOBAL_ACTION_TOGGLE_SPLIT_SCREEN)
             "lock" -> global(GLOBAL_ACTION_LOCK_SCREEN)
             "torch on" -> light(true)
             "torch off" -> light(false)
@@ -1262,21 +1296,32 @@ class AgentService : AccessibilityService(), Overlay.Host {
         tremble(a.toX.toFloat(), a.toY.toFloat())
     }
 
+    /** Holds until the thing is picked up, and then takes it along without the finger ever leaving the screen. */
+    private fun lift(a: Action.Drag): Boolean {
+        val hold = GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()) }, 0, 750, true)
+        return touch(listOf(hold), listOf(hold.continueStroke(Path().apply {
+            moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat())
+            // Places make room for it only once it rests over them.
+            repeat((hypot((a.toX - a.x).toFloat(), (a.toY - a.y).toFloat()) / 2).toInt().coerceIn(20, 600)) { lineTo(a.toX + 1f, a.toY.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }
+        }, 0, 1100, false)))
+    }
+
     /** Touches the screen with our own panel out of the way. */
-    private fun touch(strokes: List<GestureDescription.StrokeDescription>): Boolean {
+    private fun touch(vararg parts: List<GestureDescription.StrokeDescription>): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
         onMain { overlay.setTouchable(false) }
         Thread.sleep(50)
-        main.post {
+        fun send(n: Int) {
             val sent = runCatching {
-                dispatchGesture(GestureDescription.Builder().apply { strokes.forEach { addStroke(it) } }.build(), object : GestureResultCallback() {
-                    override fun onCompleted(d: GestureDescription?) { ok = true; latch.countDown() }
+                dispatchGesture(GestureDescription.Builder().apply { parts[n].forEach { addStroke(it) } }.build(), object : GestureResultCallback() {
+                    override fun onCompleted(d: GestureDescription?) { if (n < parts.lastIndex) send(n + 1) else { ok = true; latch.countDown() } }
                     override fun onCancelled(d: GestureDescription?) = latch.countDown()
                 }, null)
             }.getOrDefault(false)
             if (!sent) latch.countDown()
         }
+        main.post { send(0) }
         latch.await(6, TimeUnit.SECONDS)
         onMain { overlay.setTouchable(true) }
         return ok
@@ -1297,7 +1342,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             }, null)
             if (!sent) latch.countDown() else if (guide) overlay.cursorDrag(x2.toFloat(), y2.toFloat(), ms)
         }
-        latch.await(5, TimeUnit.SECONDS)
+        latch.await(5 + ms / 1000, TimeUnit.SECONDS)
         onMain { overlay.setTouchable(true) }
         return ok
     }
@@ -1412,6 +1457,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     /** The user is going to do something, so it can be done like that later. [goal] is what for, when that was said. */
     override fun onShow(goal: String) {
+        if (working) { remember(current, "The user stopped it to show how it is done"); working = false }
         run++
         cancelRequest()
         val config = Config(this)

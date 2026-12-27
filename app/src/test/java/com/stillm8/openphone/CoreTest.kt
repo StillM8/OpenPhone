@@ -64,6 +64,27 @@ class CoreTest {
         assertEquals(Policy.Level.ASK, Policy.level(steps[1], "Slide to pay", false)); assertEquals(Policy.Level.GO, Policy.level(steps[1], "", false))
     }
 
+    @Test fun hasAWholeHand() {
+        fun one(s: String) = Protocol.parse(s).action
+        assertEquals(Action.Drag(1, 2, 3, 4, Action.How.HOLD), one("""{"action":"drag","x":1,"y":2,"to_x":3,"to_y":4,"hold":true}"""))
+        assertEquals(Action.Drag(1, 2, 3, 4, Action.How.FLICK), one("""{"action":"flick","x":1,"y":2,"to_x":3,"to_y":4}"""))
+        assertEquals(Action.Carry(4, null, null, "Trash", Action.How.DRAG), one("""{"action":"drag","id":4,"to_label":"Trash"}"""))
+        assertEquals(Action.Pinch(5, 6, false), one("""{"action":"pinch","x":5,"y":6,"zoom":"out"}"""))
+        assertEquals(3000, (one("""{"action":"long_press","x":5,"y":6,"seconds":3}""") as Action.Tap).hold)
+        assertEquals(Action.Control("recents"), one("""{"action":"press","button":"recents"}"""))
+        assertThrows(IllegalArgumentException::class.java) { one("""{"action":"press","button":"power off"}""") }
+        assertEquals("Summon button", Protocol.parse("""{"action":"tap","x":5,"y":6,"what":"Summon button"}""").what)
+        // An element's number only holds for the page it was read on, its name also later.
+        assertEquals(1, Protocol.parseAll("""{"steps":[{"action":"back"},{"action":"drag","id":1,"to_id":2}]}""").size)
+        assertEquals(2, Protocol.parseAll("""{"steps":[{"action":"back"},{"action":"drag","label":"A","to_label":"B"}]}""").size)
+    }
+
+    @Test fun thePopIsShortAndNeverCrackles() {
+        val w = Pop.wave()
+        assertEquals(44_100 * Pop.MS / 1000, w.size); assertTrue(w.maxOf { Math.abs(it.toInt()) } in 12_000..32_767)
+        assertTrue(Math.abs(w.first().toInt()) < 200 && Math.abs(w.last().toInt()) < 400)
+    }
+
     @Test fun seesWhatAMoveDid() {
         val a = IntArray(100 * 200) { 80 }; val b = a.copyOf()
         for (y in 95..105) for (x in 45..55) b[y * 100 + x] = 200

@@ -26,6 +26,10 @@ class Config(context: Context) {
     var askEveryTime: Boolean
         get() = prefs.getBoolean("askAll", false)
         set(v) = prefs.edit().putBoolean("askAll", v).apply()
+    var pops: Boolean
+        get() = prefs.getBoolean("pops", true)
+        set(v) = prefs.edit().putBoolean("pops", v).apply()
+
     var sendScreenshots: Boolean
         get() = prefs.getBoolean("shots", true)
         set(v) = prefs.edit().putBoolean("shots", v).apply()

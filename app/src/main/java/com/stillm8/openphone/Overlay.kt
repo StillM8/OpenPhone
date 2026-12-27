@@ -16,6 +16,11 @@ import android.graphics.PixelFormat
 import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Bundle
+import android.os.Vibrator
+import android.os.VibrationEffect
+import android.os.SystemClock
+import android.os.Looper
+import android.os.Handler
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -952,12 +957,16 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** A slim pill: what is happening, plus Add and Stop. */
     fun showStatus(text: String) {
-        lastStatus = text
-        if (adding) return
+        if (adding) { lastStatus = text; return }
+        if (panel?.tag is TextView) {
+            if (text == THINKING) thinks = true else { upNext = text; thinks = false }
+            pace()
+            return
+        }
+        lastStatus = text; upNext = null; thinks = false; toldAt = SystemClock.uptimeMillis()
         val words = counted(text)
-        (panel?.tag as? TextView)?.let { if (it.text.toString() != words) { it.text = words; slide(it, 0f, dp(10).toFloat()) }; clearMark(); return }
         folded = slim || config.foldSteps || sideways
-        val status = label(words, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val status = label(words, 1).apply { maxWidth = dp(180); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val busy = StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(dp(18), dp(18), left = 4, right = 4) }
         val view = box().apply {
             tag = status
@@ -980,6 +989,35 @@ class Overlay(private val context: Context, private val host: Host) {
             if (!sideways && !slim) config.foldSteps = folded
             fill(fresh = true); status.text = counted(lastStatus)
         }
+    }
+
+    /** What to say next, and whether nothing has happened since but thinking. */
+    private var upNext: String? = null
+    private var thinks = false
+    private var toldAt = 0L
+    private val clock = Handler(Looper.getMainLooper())
+    private val turn = Runnable { pace() }
+
+    /** Each step stays long enough to be read. Thinking is only worth mentioning when it takes a while. */
+    private fun pace() {
+        clock.removeCallbacks(turn)
+        val line = panel?.tag as? TextView ?: return
+        val text = upNext ?: if (thinks) THINKING else return
+        val wait = toldAt + (if (upNext == null) 4000 else 1300) - SystemClock.uptimeMillis()
+        if (wait > 0) { clock.postDelayed(turn, wait); return }
+        if (upNext == null) thinks = false else upNext = null
+        val words = counted(text)
+        if (line.text.toString() != words) { line.text = words; slide(line, 0f, dp(10).toFloat()) }
+        lastStatus = text; toldAt = SystemClock.uptimeMillis()
+        clearMark()
+        if (thinks) clock.postDelayed(turn, 4000)
+    }
+
+    /** Asks for attention: the cursor's drop, heard and felt. */
+    private fun alert() {
+        cursor?.click()
+        if (config.pops) Pop.play()
+        context.getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_DOUBLE_CLICK))
     }
 
     private var watching: TextView? = null
@@ -1058,7 +1096,7 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun clearMark() { mark?.let { drop(it) }; mark = null }
 
     /** The task waits for the answer, which goes through the same field and microphone. */
-    fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }
+    fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }.also { alert() }
 
     fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), onClose: () -> Unit = { showBubble() }) {
         adding = false
@@ -1104,6 +1142,7 @@ class Overlay(private val context: Context, private val host: Host) {
         show(view, card(if (low) Gravity.TOP else Gravity.BOTTOM, false))
         movable(text, anchor = false)
         target?.let { highlight(it) }
+        alert()
         fun tick(left: Int) {
             if (panel !== view || answer == null) return
             if (left == 0) return done(true)
@@ -1153,5 +1192,9 @@ class Overlay(private val context: Context, private val host: Host) {
         p.flags = if (touchable) p.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
         else p.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
         move(view, p)
+    }
+
+    companion object {
+        const val THINKING = "Thinking…"
     }
 }
