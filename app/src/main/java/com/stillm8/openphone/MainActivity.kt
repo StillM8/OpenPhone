@@ -746,8 +746,16 @@ class MainActivity : Activity() {
         )
         pair(
             door(DoorView.Door.PANEL, "Top panel", if (Build.VERSION.SDK_INT >= 33) "Tap to add" else "Swipe down, edit, drag it up", false) { addTile() },
-            door(DoorView.Door.BAR, "Home screen", "Tap to add a bar", false) { addBar() },
+            door(DoorView.Door.BAR, "Home screen", if (adding) "Adding…" else if (bars() > 0) "Your bar is there" else if (barHelp) "Add it yourself, see below" else "Tap to add a bar", bars() > 0) { addBar() },
         )
+        if (barHelp && bars() == 0) {
+            addView(ui.text("Your home screen didn’t add the bar", 17, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8) })
+            addView(hint("1. Hold an empty spot on your home screen\n2. Tap Widgets\n3. Find OpenPhone" + (if (XIAOMI) ". It may be under Android widgets, at the bottom" else "") + "\n4. Drag the bar to where you want it"))
+            addView(item("Go to my home screen", "", end = chevron()) { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
+            if (XIAOMI) addView(item("Or allow it and tap again", "Under Other permissions, switch on Home screen shortcuts", end = chevron()) {
+                openFirst(Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter").putExtra("extra_pkgname", packageName))
+            })
+        }
         addView(tile(Glyph(context, Glyph.Kind.VOICE, on = config.wake), "Your voice", if (config.wake) "“Hey ${config.name}”" else "Off") { open(Page.VOICE) }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP) })
         addView(hint("You can also hold the app icon and choose Talk or Type."))
     }
@@ -878,10 +886,35 @@ class MainActivity : Activity() {
         ) { if (it == android.app.StatusBarManager.TILE_ADD_REQUEST_RESULT_TILE_ALREADY_ADDED) toast("It is already there") }
     }
 
+    private val bar by lazy { android.content.ComponentName(this, OpenBar::class.java) }
+    /** How many of our bars are on the home screen. */
+    private fun bars() = runCatching { getSystemService(android.appwidget.AppWidgetManager::class.java).getAppWidgetIds(bar).size }.getOrDefault(0)
+    private var adding = false
+    private var barHelp = false
+
+    /** Some home screens, such as Xiaomi's, take the request and then neither ask nor add anything, so this looks whether the bar really came. */
     private fun addBar() {
+        if (adding) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java)
-        if (!manager.isRequestPinAppWidgetSupported || !manager.requestPinAppWidget(android.content.ComponentName(this, OpenBar::class.java), null, null))
-            toast("Hold an empty spot on your home screen, choose Widgets, then OpenPhone")
+        val before = bars()
+        fun over(came: Boolean) {
+            adding = false; barHelp = !came
+            Log.i("OpenPhone", "Bar added: $came")
+            if (came) toast("The bar is on your home screen")
+            if (page == Page.WAYS && !isDestroyed) render()
+        }
+        if (!manager.isRequestPinAppWidgetSupported || runCatching { manager.requestPinAppWidget(bar, null, null) }.getOrDefault(false) != true) return over(false)
+        adding = true; render()
+        // While the home screen's own question is open, ours isn't in front, and that time doesn't count.
+        fun look(quiet: Int) {
+            if (isDestroyed) return
+            when {
+                bars() > before -> over(true)
+                quiet >= 5 -> over(false)
+                else -> holder.postDelayed({ look(if (hasWindowFocus()) quiet + 1 else 0) }, 500)
+            }
+        }
+        holder.postDelayed({ look(0) }, 500)
     }
 
     private fun memory() = plain("Memory").apply {

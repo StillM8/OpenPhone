@@ -44,6 +44,44 @@ for page in ("home", "motion", "voice", "ask", "ways", "notch", "past", "skills"
     sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {page}")
     time.sleep(3)
     shot(page)
+# The bar for the home screen: refused first, which has to be explained, then added.
+import re
+
+
+def press(text):
+    xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
+    spot = re.search(r'text="' + text + r'"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml, re.I)
+    if not spot:
+        print("not found:", text, re.findall(r'text="([^"]+)"', xml), flush=True)
+        return False
+    a, b, c, d = map(int, spot.groups())
+    sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
+    return True
+
+
+def bar_log():
+    return adb("logcat", "-d", "-s", "OpenPhone:I").decode(errors="replace")
+
+
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page ways")
+time.sleep(3)
+if not press("Home screen"):
+    sys.exit("No way to add the bar")
+time.sleep(4)
+shot("bar-asks")
+sh("input keyevent 4")
+time.sleep(5)
+shot("bar-refused")
+if "Bar added: false" not in bar_log():
+    sys.exit("A bar that didn't come goes unnoticed")
+press("Home screen")
+time.sleep(4)
+if not (press("Add to home screen") or press("Add automatically") or press("Add")):
+    sys.exit("The home screen didn't ask")
+time.sleep(5)
+shot("bar-added")
+if "Bar added: true" not in bar_log():
+    sys.exit("The bar wasn't added")
 # Something to remember, typed in as a person would.
 sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page memory")
 time.sleep(2)
