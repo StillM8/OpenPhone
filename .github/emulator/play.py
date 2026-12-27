@@ -196,6 +196,28 @@ until(lambda: len(asked) >= 5, 60)
 expect("a correction improves the notes it had", until(lambda: notes, 20) and "This set right the task before" in notes[0][1] and "Notes that already exist" in notes[0][1])
 time.sleep(4)
 
+# Teaching it: two commands in a row, then going back over both.
+asked.clear()
+say("play the dice game and merge the small ones first")
+until(lambda: len(asked) >= 5, 90)
+time.sleep(5)
+notes.clear()
+lessons[:] = [{"skill": {"name": "Play Dice Test", "when": "play the dice game", "steps": ["Open \"Dice Test\"", "Merge the small dice first"], "tips": []}, "learned": ["I merge the small dice first"]}]
+adb("logcat", "-c")
+asked.clear()
+say("go through each command i gave and what you did and learn from it")
+expect("it goes back over the commands", until(lambda: any("teaching it" in n[0] for n in notes), 40))
+back = next((n for n in notes if "teaching it" in n[0]), ("", "", []))
+print(back[1][:3000], flush=True)
+expect("with each of them, what was done and what was said", "Command 2" in back[1] and "merge the small ones first" in back[1] and "no not like that" in back[1] and "Drag die to its twin" in back[1])
+expect("with several pictures", len(back[2]) >= 4 and "Picture 4" in back[1])
+expect("and keeps what follows", until(lambda: "learned: 1" in adb("logcat", "-d", "-s", "OpenPhone:*").decode(errors="replace"), 20) and not asked)
+time.sleep(2)
+shot("went-through")
+lessons.clear()
+sh("input keyevent 3")
+time.sleep(4)
+
 # A script: it fills the board, sees which dice are equal and moves two pairs at the same moment.
 def script(code, **more):
     return {"steps": [{"action": "run", "what": "Merge the dice", "code": code, **more}]}

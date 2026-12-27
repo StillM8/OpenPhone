@@ -20,6 +20,22 @@ data class Lesson(
         /** The newest of the same task counts, and the oldest go when there are too many. */
         fun add(all: List<Lesson>, l: Lesson) = (all.filterNot { it.key() == l.key() } + l).takeLast(MAX)
 
+        private const val PAUSE = 45 * 60_000L
+
+        /**
+         * The commands that belong together: back from the last one, until there was a long pause. Only what came after the last look back,
+         * unless there is nothing new.
+         */
+        fun together(all: List<Lesson>, reviewed: Long): List<Lesson> {
+            val sorted = all.sortedBy { it.at }
+            val run = ArrayDeque<Lesson>()
+            for (l in sorted.reversed()) { if (run.isNotEmpty() && run.first().at - l.at > PAUSE) break; run.addFirst(l) }
+            return run.filter { it.at > reviewed }.ifEmpty { run }
+        }
+
+        /** Which of [n] pictures to show when only [max] fit: spread out, always with the last. */
+        fun spread(n: Int, max: Int): List<Int> = if (n <= max) (0 until n).toList() else (1..max).map { it * n / max - 1 }
+
         fun encode(all: List<Lesson>) = JSONArray(all.map { l ->
             JSONObject().put("task", l.task).put("result", l.result).put("ok", l.ok).put("did", JSONArray(l.did)).put("found", JSONArray(l.found)).put("app", l.app).put("wanted", l.wanted)
                 .put("inUse", JSONArray(l.inUse)).put("game", l.game).put("at", l.at)

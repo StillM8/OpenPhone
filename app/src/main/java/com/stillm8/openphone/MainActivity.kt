@@ -969,6 +969,11 @@ class MainActivity : Activity() {
                 if (service.waitingLessons > 0) error("No connection to your AI. It tries again later")
             }
         }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 8) })
+        val back = AgentService.running?.toReview ?: 0
+        if (config.learns && back > 0) {
+            addView(ui.button("Go through ${if (back == 1) "my last command" else "my last $back commands"}", waiting == 0, 48) { AgentService.running?.onReview() }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8) })
+            addView(hint("After teaching it something. It looks at each command, what it did, the pictures and how you corrected it, and rewrites the skill. You can also say “go through what we did and learn from it”."))
+        }
         val (away, list) = config.skills.reversed().partition { it.away }
         fun mono(code: String) = ui.text(code, 12, Tone.TEXT3).apply { typeface = android.graphics.Typeface.MONOSPACE }
         fun card(s: Skill) {

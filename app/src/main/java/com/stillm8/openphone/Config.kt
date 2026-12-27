@@ -248,6 +248,15 @@ class Config(context: Context) {
         get() = Lesson.decode(secret("lessons"))
         set(v) = setSecret("lessons", if (v.isEmpty()) "" else Lesson.encode(v))
 
+    /** Everything done lately, command by command, for when the user wants it gone through. Stored encrypted. */
+    var session: List<Lesson>
+        get() = Lesson.decode(secret("session"))
+        set(v) = setSecret("session", if (v.isEmpty()) "" else Lesson.encode(v))
+    /** Up to when that has been gone through. */
+    var reviewed: Long
+        get() = prefs.getLong("reviewed", 0)
+        set(v) = prefs.edit().putLong("reviewed", v).apply()
+
     fun watch(l: android.content.SharedPreferences.OnSharedPreferenceChangeListener, on: Boolean) = if (on) prefs.registerOnSharedPreferenceChangeListener(l) else prefs.unregisterOnSharedPreferenceChangeListener(l)
 
     /** What it has learned to do, oldest first. Stored encrypted. */
@@ -278,7 +287,7 @@ class Config(context: Context) {
         get() = Notebook.decode(secret("notebook"))
         set(v) = setSecret("notebook", if (v.isEmpty()) "" else Notebook.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("dull").remove("lessons").remove("curated").remove("notebook").apply()
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("dull").remove("lessons").remove("session").remove("curated").remove("notebook").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

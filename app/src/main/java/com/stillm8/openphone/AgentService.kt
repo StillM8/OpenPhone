@@ -370,6 +370,36 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private fun remember(task: String, result: String) = synchronized(did) {
         Config(this).run { past = past + Past(System.currentTimeMillis(), task, result, did.toList().takeLast(12), found.toList().takeLast(12),
             ((SystemClock.elapsedRealtime() - began + 500) / 1000).toInt().coerceAtLeast(1), turnsTaken.get(), used()) }
+        record(task, result)
+    }
+
+    /** When the current task was given, which names it everywhere. */
+    @Volatile private var stamp = 0L
+    /** Pictures of a task along the way, with the moves drawn on them, and how many steps had been taken. In memory only. */
+    private class Frame(val step: Int, val picture: String)
+    @Volatile private var reel = CopyOnWriteArrayList<Frame>()
+    private val reels = ConcurrentHashMap<Long, List<Frame>>()
+
+    private fun film(picture: String) {
+        val into = reel
+        into += Frame(did.size, picture)
+        // A long game is thinned out, so its beginning stays too.
+        if (into.size > FRAMES) into.filterIndexed { i, _ -> i % 2 == 1 }.let { into.removeAll(it.toSet()) }
+    }
+
+    /** Keeps what this command led to, for when the user wants it all gone through. */
+    private fun record(task: String, result: String) {
+        val config = Config(this)
+        if (!config.learns || stamp == 0L || task != current) return
+        val at = stamp
+        val l = Lesson(task, result.take(600), true, did.toList().takeLast(40).map { it.take(200) }, found.toList().takeLast(12), runCatching { readScreen().pkg }.getOrDefault(""),
+            wishes.joinToString("\n"), loaded.map { it.name }, ran.toList().takeLast(3).map { it.copy(code = it.code.take(1500), result = it.result.take(200)) }, scene != null, at)
+        val frames = reel.toList(); val last = scene; val pages = album.toList(); val step = did.size
+        Thread {
+            reels[at] = if (last != null) frames + Frame(step, last.jpeg(50)) else pages.map { Frame(0, it.jpeg(45)) }
+            synchronized(skillLock) { config.session = (config.session.filter { it.at != at && at - it.at < 6 * 3600_000L } + l).takeLast(Lesson.MAX) }
+            config.session.map { it.at }.toSet().let { left -> reels.keys.retainAll(left) }
+        }.start()
     }
 
     /** When this task began, how often the AI was asked, and what the battery held then, or 0 while charging. */
@@ -439,6 +469,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             record = null
             did = CopyOnWriteArrayList()
             found = CopyOnWriteArraySet()
+            stamp = System.currentTimeMillis(); reel = CopyOnWriteArrayList()
             began = SystemClock.elapsedRealtime(); turnsTaken.set(0); held = holds()
             setbacks = 0; steps = 0; moves = 0; scene = null
             album.clear(); lastPage = ""
@@ -451,6 +482,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     keep(id, config)
                     return@execute
                 }
+                if (Skill.reviews(task)) { review(id, config, spoken(task, others)); return@execute }
                 answer(task)?.let { text ->
                     working = false
                     main.post { if (id == run) overlay.showResult(text, stay = true) }
@@ -737,7 +769,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 "\nElements:\n" + screen.describe(shot?.scale)
             main.post { if (id == run) overlay.showStatus(Overlay.THINKING) }
 
-            val queue = request(id, provider, prompt, if (shot == null) emptyList() else listOfNotNull(past?.marked(shown, 50), shot.jpeg(65)))
+            val sent = if (shot == null) emptyList() else listOfNotNull(past?.marked(shown, 50), shot.jpeg(65))
+            if (visual) sent.firstOrNull()?.let(::film)
+            val queue = request(id, provider, prompt, sent)
             var now = screen
             var i = 0
             while (true) {
@@ -811,6 +845,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     finish(id, own.say.ifBlank { "This is my ${own.page} page." })
                     return
                 }
+                if (step.action is Action.Review) { review(id, config, goal); return }
                 if (step.action is Action.Ask) {
                     record = null
                     if (questions++ >= 2) { history.add("No more questions. Decide yourself and continue."); break }
@@ -1378,6 +1413,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             is Action.Done -> a.summary
             is Action.Ask -> a.question
             is Action.Own -> "Open OpenPhone, ${a.page}"
+            is Action.Review -> "Go through what was done"
             is Action.Remember, is Action.Forget -> "Memory"
             is Action.Script -> what.ifEmpty { "Run a script" }
             is Action.Search -> "Look up ${a.query}"
@@ -1772,7 +1808,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val picture = scene?.takeIf { moves > 0 }
         val wanted = wishes.joinToString("") { "\nWhile it worked, the user said: $it" } + (corrected?.let { "\nThis set right the task before: ${it.task} -> ${it.result.take(200)}\nWhat it had done then:\n" + it.did.joinToString("\n") { s -> "- $s" } }.orEmpty())
         val app = runCatching { readScreen().pkg }.getOrDefault("")
-        val now = System.currentTimeMillis()
+        val now = stamp
         val lesson = Lesson(current, result, ok, did.toList().takeLast(70).map { it.take(300) }, found.toList().takeLast(25), app, wanted, loaded.map { it.name }, ran.toList().takeLast(4).map { it.copy(result = it.result.take(300)) }, picture != null, now)
         val pages = album.toList()
         Thread {
@@ -1965,6 +2001,73 @@ class AgentService : AccessibilityService(), Overlay.Host {
         main.post { if (id == run) overlay.showResult(text, stay = true) }
     }
 
+    /** The commands to go through. What was done before this was kept as a whole is filled in from the history, in short. */
+    private fun sitting(config: Config): List<Lesson> {
+        val kept = config.session.let { s -> s + config.lessons.filter { l -> s.none { it.at == l.at } } }
+        val now = System.currentTimeMillis()
+        val older = config.past.filter { p -> now - p.at < 6 * 3600_000L && kept.none { it.task.equals(p.task, true) } }.map { Lesson(it.task, it.result, true, it.did, it.found, "", at = it.at) }
+        return Lesson.together((kept + older).filter { it.at != stamp || !working }, config.reviewed).takeLast(Lesson.MAX)
+    }
+
+    /** Whether there is something to go through, for the button. */
+    val toReview get() = sitting(Config(this)).let { l -> if (l.any { it.at > Config(this).reviewed }) l.size else 0 }
+
+    /** The user pressed the button for it. */
+    fun onReview() = onTask("Go through each command I gave and learn from it")
+
+    /** Goes back over every command of this sitting, with what was done, seen and said about it, and rewrites what it knows. */
+    private fun review(id: Int, config: Config, asked: String) {
+        working = false
+        fun say(text: String, failed: Boolean = false) { main.post { if (id == run) overlay.showResult(text, stay = true, failed = failed) } }
+        if (!config.learns) return say("Learning is off. Switch it on under Skills, then ask me again.")
+        val all = synchronized(skillLock) { sitting(config).filter { it.at != stamp } }
+        if (all.isEmpty()) return say("There is nothing to go through yet.")
+        main.post { if (id == run) overlay.showStatus("Going through ${if (all.size == 1) "1 command" else "${all.size} commands"}…") }
+        lessons.incrementAndGet(); boost()
+        try {
+            val each = maxOf(1, REVIEW_PICTURES / all.size)
+            val pictures = ArrayList<String>()
+            val told = all.mapIndexed { n, l ->
+                val frames = reels[l.at].orEmpty().let { f -> Lesson.spread(f.size, each).map(f::get) }.take(REVIEW_PICTURES - pictures.size)
+                val shown = frames.joinToString("") { f -> pictures += f.picture; "\nPicture ${pictures.size}: " + if (f.step > 0) "after ${f.step} of its steps" else "a page it passed" }
+                "Command ${n + 1}: ${l.task}" + (if (l.app.isEmpty()) "" else "\nIn: ${appLabel(l.app).ifEmpty { l.app }}") + "\nWhat was done:\n" + l.did.joinToString("\n") { "- $it" }.ifEmpty { "- nothing on the phone" } +
+                    (if (l.found.isEmpty()) "" else "\nNoted: " + l.found.joinToString("; ")) + (if (l.wanted.isEmpty()) "" else "\nWhile it worked, the user said:\n" + l.wanted) +
+                    l.scripts.joinToString("") { "\nScript \"${it.name}\", ${if (it.ok) "worked" else "stopped"}: ${it.result}\n${it.code}" } + "\nIt ended with: ${l.result}" + shown
+            }.joinToString("\n\n")
+            // The app most of it was about.
+            val app = all.map { it.app }.filter { packageManager.getLaunchIntentForPackage(it) != null }.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key.orEmpty()
+            val game = all.any { it.game }
+            val used = all.flatMap { it.inUse }.toSet()
+            val near = (config.skills.filter { it.name in used } + Skill.pick(config.skills, all.joinToString(" ") { it.task }, app, 3)).distinctBy { it.name }.take(5)
+            val max = if (game) Skill.GAME_TOKENS else Skill.TOKENS
+            val prompt = "The user now says: $asked\n\n$told" + (scene?.takeIf { game }?.let { "\n\nx,y are pixels of a picture of ${it.width}x${it.height}." } ?: if (game) "\n\nx,y are pixels of a picture 720 wide." else "") +
+                (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) })
+            Log.i("OpenPhone", "Going through ${all.size} commands, pictures: ${pictures.size}")
+            var reply = persist { brain(config).ask(prompt, pictures, Skill.REVIEWED) }
+            var made = Skill.parseAll(reply, app, true, System.currentTimeMillis())
+            val learned = Skill.learned(reply)
+            if (made.any { it.squeeze(max) == null }) {
+                Log.i("OpenPhone", "Too long to keep, asking for less")
+                reply = persist { brain(config).ask("$prompt\n\nYou wrote this, but each skill may be $max tokens long at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(12_000)}", pictures, Skill.REVIEWED) }
+                made = Skill.parseAll(reply, app, true, System.currentTimeMillis())
+            }
+            made = made.mapNotNull { it.squeeze(max) }
+            made.forEach { m -> synchronized(skillLock) {
+                // It takes the place of what was known, also of when to use it, as this is what the user wants now.
+                config.skills = config.skills.map { if (it.name.equals(m.name, true)) it.copy(whenever = m.whenever, failed = 0, away = false) else it }
+                keep(config, m)
+            } }
+            Log.i("OpenPhone", "Went through ${all.size}, learned: ${made.size}")
+            if (made.isEmpty()) return say("I went through ${all.size} commands but found nothing certain enough to keep. Tell me what I should do differently.")
+            // These are dealt with now, so they aren't learned from a second time.
+            synchronized(skillLock) { val done = all.map { it.at }.toSet(); config.lessons = config.lessons.filterNot { it.at in done }; config.reviewed = all.maxOf { it.at } }
+            say("Went through ${if (all.size == 1) "1 command" else "${all.size} commands"}. Better at: ${made.joinToString(", ") { it.name }}" + learned.joinToString("") { "\n• $it" })
+        } catch (e: Exception) {
+            Log.w("OpenPhone", "Not gone through: ${e.javaClass.simpleName} ${e.message}")
+            say(if (e is IOException) "The internet connection dropped. Nothing is lost, so just ask me again." else "That didn’t work: ${e.message ?: e.javaClass.simpleName}", failed = true)
+        } finally { lessons.decrementAndGet() }
+    }
+
     /** Set while the user is showing something. */
     @Volatile private var watch: Watch? = null
     private var keyboard = ""
@@ -2048,6 +2151,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
             AccessibilityEvent.TYPE_WINDOWS_CHANGED or AccessibilityEvent.TYPE_VIEW_SCROLLED or AccessibilityEvent.TYPE_VIEW_TEXT_CHANGED or
             AccessibilityEvent.TYPE_VIEW_FOCUSED or AccessibilityEvent.TYPE_VIEW_SELECTED or AccessibilityEvent.TYPE_VIEW_CLICKED
         const val MAX_TURNS = 40
+        /** Pictures kept of one task, and sent when all of them are gone through. */
+        const val FRAMES = 12
+        const val REVIEW_PICTURES = 16
         /** Games take many more looks than a task has pages. */
         const val MAX_LOOKS = 300
         /** The shorter side of a picture for the AI, in pixels. */

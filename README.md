@@ -69,6 +69,7 @@ OpenPhone can also remember things you tell it to.
 
 - **From what worked.** Each task is noted down as it happens. Later your AI looks whether there is a skill in it, so next time it goes there directly.
 - **From what went wrong.** When a task fails although it went by a skill, only the step that broke is put right, or one warning is added. A skill that fails three times in a row, and that couldn't be put right, is removed.
+- **From teaching it.** Correct it as often as you like, then say "go through each command I gave and learn from it". It goes back over the whole sitting, with pictures of its moves and your corrections, and rewrites the skill.
 - **When you want it to.** While your phone charges (the default), right after each task, or only when you press **Learn now**. You choose under **Skills**.
 - **In small pieces.** A skill does one thing and has at most 250 tokens, or 500 for a game. The ones that fit a task best go along with it, found with BM25, which counts rare words such as an app's name more. Of the others the AI only sees the name and when to use them.
 - **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
@@ -155,6 +156,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
 - **Skills:** made from the steps of your tasks, up to 15 of which wait encrypted on the phone until it learns from them, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
 - **Pictures to learn from:** when it learns from a task, up to four pictures of the pages it passed go to your AI, and one of the last page the first few times a script runs by itself. Never of banking or password apps or password fields. Turning pictures off, or learning, stops this.
+- **Going through a sitting:** up to 15 commands of the last hours are kept encrypted on the phone, with pictures only in memory. When you ask for it, they and up to 16 pictures go to your AI.
 - **Notebook:** written by the AI about apps and gestures. Notes that look like passwords, PINs or card numbers are refused.
 - **Sign-in, keys, memory, notebook and skills** are encrypted on the phone with the Android Keystore.
 

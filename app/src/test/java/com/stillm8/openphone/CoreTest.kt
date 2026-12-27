@@ -127,6 +127,18 @@ class CoreTest {
         var all = emptyList<Lesson>(); repeat(20) { all = Lesson.add(all, l.copy(task = "t$it")) }; assertEquals(Lesson.MAX, all.size); assertEquals("t19", all.last().task)
     }
 
+    @Test fun goesBackOverASitting() {
+        listOf("go through each command I gave, what you did, and learn from it", "Now go over what we did and curate it better", "learn from this experience", "review everything you did", "learn from this", "go through what you’ve done").forEach { assertTrue(it, Skill.reviews(it)) }
+        listOf("go through my inbox", "review this app on the play store", "go over to daraz", "learn from this video on youtube", "what did you do").forEach { assertFalse(it, Skill.reviews(it)) }
+        val m = 60_000L; fun l(at: Long) = Lesson("t$at", "", true, emptyList(), emptyList(), "", at = at * m)
+        val all = listOf(l(1), l(100), l(110), l(130))
+        assertEquals(listOf(100L, 110L, 130L), Lesson.together(all, 0).map { it.at / m }); assertEquals(listOf(130L), Lesson.together(all, 110 * m).map { it.at / m })
+        assertEquals(3, Lesson.together(all, 130 * m).size); assertTrue(Lesson.together(emptyList(), 0).isEmpty())
+        assertEquals(listOf(0, 1), Lesson.spread(2, 5)); assertEquals(listOf(2, 5, 9), Lesson.spread(10, 3))
+        assertEquals(listOf("Merge high ones last"), Skill.learned("""{"skill":null,"learned":["Merge high ones last"]}""")); assertTrue("You keep" in Skill.REVIEWED)
+        assertEquals(Action.Review("dice"), Protocol.parse("""{"action":"review","about":"dice"}""").action)
+    }
+
     @Test fun saysWhatASettingCosts() {
         fun at(wake: Boolean = true, l: Config.Listens = Config.Listens.HOME, s: Config.Studies = Config.Studies.CHARGING) = Cost.of("Jarvis", wake, l, false, true, s, true)
         assertNull(Cost.change(at(), at(l = Config.Listens.BOTH)))

@@ -172,6 +172,9 @@ data class Skill(
                 .mapNotNull { read(it, app, shown, now, ran) }.distinctBy { it.name.lowercase() }
         }.getOrDefault(emptyList())
 
+        /** What the AI tells the user it learned. */
+        fun learned(reply: String): List<String> = runCatching { lines(JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optJSONArray("learned")).take(6) }.getOrDefault(emptyList())
+
         /** Whether the AI found that no skill was to blame for what went wrong. */
         fun blameless(reply: String) = runCatching { JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optBoolean("outside") }.getOrDefault(false)
 
@@ -217,6 +220,14 @@ data class Skill(
 
         /** "Remember how you did that", after a task. */
         fun keeps(task: String) = KEEP.matches(task.trim().trimEnd('.', '!', '?').trim())
+
+        private val REVIEW = listOf(
+            Regex("^(?:(?:ok|okay|now|so|please|can you|could you)[, ]+)*(?:go (?:back )?(?:through|over)|review|look back (?:at|on|over)|think back (?:to|on)|reflect on|learn from|curate)\\b.*\\b(?:(?:we|you)(?:'ve| have)? (?:just )?did|we(?:'ve| have) done|you(?:'ve| have) done|i(?:'ve| have)? (?:just )?(?:said|told you|gave you|gave|taught|corrected)|(?:my|each|every|all(?: the| my)?|the last \\w+) commands?|this (?:experience|session)|your mistakes|what happened)\\b.*$", I),
+            Regex("^(?:please )?learn from (?:this|that|it|all (?:of )?(?:this|that)|everything|this (?:game|task))$", I),
+        )
+
+        /** "Go through each command I gave and learn from it". */
+        fun reviews(task: String) = task.trim().trimEnd('.', '!', '?').replace('’', '\'').let { t -> REVIEW.any { it.matches(t) } }
 
         // ---- what the AI is asked to write
 
@@ -266,6 +277,20 @@ with the note and find where they part.
   the task was about something else, reply {"skill":null,"outside":true}.
 - If you can't tell, reply {"skill":null}.
 $FORM"""
+
+        val REVIEWED = """You keep the notes of OpenPhone, an assistant that operates an Android phone. Its user has been teaching it and now wants it to go back over everything and
+learn from it. You get every command in order: what the user said, what OpenPhone did, how it ended, what the user added while it worked, and
+pictures, numbered, with the command and the move they belong to. Moves are drawn on them.
+Go through the commands one by one. For each, work out what the user wanted, what was done instead, what the pictures show it led to, and what the
+user said about it next. A later command is often the correction of the one before. Then write what follows from all of them together:
+- What the user said should have been done is right, above anything you or an existing note think. Turn it into rules that hold next time too, with
+  the reason when it is known, not into a story of these commands.
+- Where they said different things, the later one counts. What worked goes in as it was done; what failed becomes what to do instead.
+- Check rules on places and looks against the pictures: where things are, what equal pieces look like, what a button does.
+- Improve the notes that exist, under the same name, and keep in them what is still right.
+$FORM
+Next to "skill", add "learned":["..."]: up to 6 short sentences for the user, in their language, on what you will do differently. If something they
+wanted is still unclear, make the last one a question."""
 
         /** A script that runs without the AI looking is checked the first few times. */
         const val CHECKS = 3
