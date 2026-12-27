@@ -46,7 +46,7 @@ object Notebook {
     /** Looks through everything it knows. */
     fun search(query: String, notes: List<Note>, skills: List<Skill>, memories: List<String>, past: List<Past>, now: Long): String {
         val lines = best(notes, query, 5) { it.about + " " + it.title + " " + it.text }.map { "Note: " + it.write().take(600) } +
-            best(skills, query, 3) { it.name + " " + it.whenever }.map { "Learned, read it with recall: ${it.name}" } +
+            best(skills, query, 3) { it.name + " " + it.whenever }.map { "Learned, read it with recall: ${it.name}" + it.scripts.joinToString("") { r -> ", script \"${r.name}\"" } } +
             best(memories, query, 6) { it }.map { "About the user: $it" } +
             best(past, query, 4) { it.task + " " + it.result }.map { "${Past.ago(it.at, now)}: ${it.task} -> ${it.result.take(200)}" }
         return lines.joinToString("\n").ifEmpty { "Nothing found" }

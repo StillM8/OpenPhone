@@ -51,6 +51,44 @@ class CoreTest {
         assertEquals(all, Skill.decode(Skill.encode(all)))
     }
 
+    @Test fun aSkillCarriesItsScript() {
+        val good = "open('Shop'); tap(args.what); return 'ok'"
+        val ran = listOf(Ran("Try", "tap('x')", "{}", false, "Not on screen: x"), Ran("Order", good, """{"what":"Rice"}""", true, "ok"))
+        val s = Skill.parse("""{"skill":{"name":"Order from Shop","when":"order food","steps":["Open \"Shop\""],"scripts":[{"name":"Order","args":"what: the dish","from":2},{"name":"Other","args":"","code":"open('Shop')"},{"name":"Bad","args":"","code":"type('4111 1111 1111 1111')"}]}}""", "a.shop", false, 5, ran)!!
+        assertEquals(listOf(Routine("Order", "what: the dish", good, 1), Routine("Other", "", "open('Shop')")), s.scripts)
+        assertEquals(s, Skill.decode(Skill.encode(listOf(s))).single())
+        // Read to use it, the code stays out. Read to improve it, it is there.
+        assertTrue("start with run {\"saved\":\"Order\",\"args\":{...}}, args: what: the dish" in s.write() && "tap(args.what)" !in s.write() && "not tried yet" in s.write() && good in s.write(true))
+        // Improving the notes keeps what is not mentioned, and what works.
+        val better = Skill.add(listOf(s), s.copy(steps = listOf("New"), scripts = listOf(Routine("Other", "", ""), Routine("Track", "", "open('Shop'); tap('Orders')")))).single()
+        assertEquals(listOf("Order", "Track"), better.scripts.map { it.name }); assertEquals(1, better.scripts[0].runs)
+        // Failing three times in a row is enough.
+        var all = Skill.ran(listOf(s), "order", false); assertEquals(1, all[0].scripts[0].failed)
+        all = Skill.ran(all, "Order", true); assertEquals(0, all[0].scripts[0].failed); assertEquals(2, all[0].scripts[0].runs)
+        repeat(3) { all = Skill.ran(all, "Order", false) }; assertEquals(listOf("Other"), all[0].scripts.map { it.name })
+        assertTrue(Skill.plain("""{"what":"rice"}""", "Order Rice")); assertFalse(Skill.plain("""{"day":"2026-12-28"}""", "book it for tomorrow")); assertTrue(Skill.plain("{}", "x"))
+        val step = Protocol.parse("""{"action":"run","what":"Order it","saved":"Order","args":{"what":"rice"},"then":"Ordered: {result}"}""")
+        assertEquals(step, Protocol.parseAll(Protocol.encode(listOf(step))).single())
+        assertTrue("together(" in Protocol.SYSTEM && "together(" in Skill.LEARN && "\$" !in Skill.LEARN.substringBefore("CODE\n"))
+    }
+
+    @Test fun curatesWithoutLosingAnything() {
+        val day = 86_400_000L
+        val r = Routine("Send", "", "open('Chat')", 3)
+        val a = Skill("Message a person", "message", "chat", listOf("1"), at = 90 * day, used = 2, scripts = listOf(r)); val b = Skill("Message a group", "group", "chat", listOf("2"), at = 89 * day, used = 1)
+        val c = Skill("Mute a chat", "mute", "chat", listOf("3"), at = 88 * day); val mine = Skill("Good night", "good night", "chat", listOf("4"), shown = true, at = 1); val old = Skill("Old thing", "old", "x", listOf("5"), at = 10 * day)
+        val all = Curator.sweep(listOf(a, b, c, mine, old), 91 * day)
+        assertEquals(listOf("Old thing"), all.filter { it.away }.map { it.name })
+        assertEquals("Old thing", Skill.pick(all, "old thing").single().name); assertFalse("Old thing" in Skill.describe(emptyList(), all))
+        assertEquals(listOf(a, b, c), Curator.cluster(all)); assertEquals(emptyList<Skill>(), Curator.cluster(listOf(a, b, mine)))
+        val m = Curator.parse("""{"merge":[{"from":["Message a person","message a group","Good night"],"name":"Send a message","when":"message, group","steps":["For a group: ..."],"tips":[]},{"from":["Mute a chat"],"name":"X","when":"","steps":["y"]}]}""", listOf(a, b, c), 91 * day)!!
+        assertEquals(listOf(a, b), m.old); assertEquals(listOf(r), m.made.single().scripts); assertEquals(3, m.made[0].used)
+        val now = Curator.apply(all, m)
+        assertEquals(setOf("Mute a chat", "Good night", "Send a message"), now.filterNot { it.away }.map { it.name }.toSet())
+        assertEquals(all.toSet(), Curator.undo(now, Curator.decode(Curator.encode(m))!!).toSet())
+        assertNull(Curator.parse("""{"merge":[]}""", listOf(a, b, c), 0)); assertNull(Curator.parse("no", listOf(a), 0))
+    }
+
     @Test fun learningKeepsNothingPrivate() {
         val s = Skill.parse("""Here: {"skill":{"name":"Log in to the portal","when":"check my grades","steps":["Open \"Portal\"","Type the password hunter2","Tap \"Grades\""],"tips":["Card 4111 1111 1111 1111"]}}""", "a.b", false, 5)!!
         assertEquals(listOf("Open \"Portal\"", "Tap \"Grades\""), s.steps); assertEquals(emptyList<String>(), s.tips); assertEquals("a.b", s.app)

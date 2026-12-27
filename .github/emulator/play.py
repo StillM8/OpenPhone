@@ -6,6 +6,7 @@ PKG, GAME = "com.stillm8.openphone", "com.stillm8.dicetest"
 os.makedirs("out", exist_ok=True)
 asked, notes, problems = [], [], []
 plan = []  # answers for the next turns, when a test wants its own
+lessons = []  # and for the next notes to write
 
 
 def pieces(prompt):
@@ -26,7 +27,7 @@ class FakeAI(BaseHTTPRequestHandler):
         if system.startswith("You keep"):
             notes.append((system, text, pictures))
             shown = "has just shown it" in system
-            reply = {"skill": {"name": "Say good night" if shown else "Play Dice Test", "when": "bedtime" if shown else "play the dice game",
+            reply = lessons.pop(0) if lessons else {"skill": {"name": "Say good night" if shown else "Play Dice Test", "when": "bedtime" if shown else "play the dice game",
                                "steps": ["Open \"Dice Test\"", "Tap the green button at 360,1300 until there are two dice", "Drag one onto the other"], "tips": ["Tapping the sky does nothing"]}}
         else:
             asked.append((text, pictures))
@@ -275,6 +276,96 @@ for i, pause in enumerate((2.5, 3.1, 3.8)):
     plan.clear()
     sh("input keyevent 4")
     time.sleep(3)
+
+# A skill with a script: written once, run from then on.
+def settings(words, *answers):
+    sh("am force-stop com.android.settings; input keyevent 3")
+    time.sleep(3)
+    asked.clear()
+    notes.clear()
+    with open("out/scripts.txt", "a") as f:
+        f.write(steps_done() + "\n==== " + words + "\n")
+    adb("logcat", "-c")
+    plan[:] = answers
+    say(words)
+
+
+def steps_done():
+    return adb("logcat", "-d", "-s", "OpenPhone:*", "AndroidRuntime:E").decode(errors="replace")
+
+
+def lesson(name, when, *scripts):
+    return {"skill": {"name": name, "when": when, "steps": ['Open "Settings"', "Read the page"], "tips": [], "scripts": list(scripts)}}
+
+
+READ = "open('Settings'); if (!waitFor('Battery', 4000)) swipe('up'); if (!waitFor('Battery', 4000)) throw new Error('No battery row'); swipe('up'); swipe('down'); return screen().app"
+USE = {"steps": [{"action": "run", "what": "Read the page", "saved": "Read battery row", "then": "You are in {result}"}]}
+lessons[:] = [lesson("Look at the battery row", "battery row, power line", {"name": "Read battery row", "args": "", "from": 1})]
+settings("check my battery row", {"steps": [{"action": "run", "what": "Read the page", "code": READ, "then": "You are in {result}"}]})
+expect("a script can end the task by itself", until(lambda: "Script ended" in steps_done(), 60) and until(lambda: notes, 30) and len(asked) == 1)
+expect("the script is there to learn from", bool(notes) and "Script 1 that it ran" in notes[0][1] and "No battery row" in notes[0][1] and "You are in Settings" in notes[0][1])
+expect("it is kept with the skill", until(lambda: "1 scripts" in steps_done(), 20))
+time.sleep(5)
+settings("show the battery row please", USE)
+expect("other words lead to the script", until(lambda: "ok=true" in steps_done() and "Script ended" in steps_done(), 60) and len(asked) == 1)
+expect("it sees the script but not its code", bool(asked) and '{"saved":"Read battery row"}' in asked[0][0] and "worked 1 times" in asked[0][0] and "No battery row" not in asked[0][0])
+time.sleep(6)
+settings("show the battery row please")
+expect("the same words need no AI", until(lambda: "without the model" in steps_done(), 60) and not asked)
+time.sleep(5)
+
+# One that no longer fits: it goes on by itself, and the script is put right.
+WIFI = "open('Settings'); if (!waitFor('Network', 5000)) throw new Error('No network row'); swipe('up'); swipe('down'); return 'fine'"
+lessons[:] = [lesson("See the network row", "network row", {"name": "Read network row", "args": "", "code": "open('Settings'); tap('Nowhere at all')"})]
+settings("where is my network row", {"steps": [{"action": "run", "what": "Read the page", "code": WIFI + " // first", "then": "It is {result}"}]})
+expect("a second skill", until(lambda: "1 scripts" in steps_done(), 60))
+time.sleep(5)
+lessons[:] = [lesson("See the network row", "network row", {"name": "Read network row", "args": "", "from": 2})]
+settings("find the network row", {"steps": [{"action": "run", "what": "Read the page", "saved": "Read network row", "then": "It is {result}"}]},
+         {"steps": [{"action": "run", "what": "Read the page", "code": WIFI, "then": "It is {result}"}]})
+expect("when a script fails, the AI gets its code", until(lambda: len(asked) >= 2, 60) and "Nowhere at all" in asked[1][0] and "Its code:" in asked[1][0])
+expect("and the notes get what failed and what worked", until(lambda: notes, 40) and "it stopped with" in notes[0][1] and "it worked and returned fine" in notes[0][1] and "it failed the last time" in notes[0][1])
+until(lambda: "1 scripts" in steps_done(), 20)
+time.sleep(5)
+settings("the network row again", {"steps": [{"action": "run", "what": "Read the page", "saved": "Read network row", "then": "It is {result}"}]})
+expect("the repaired script works", until(lambda: "Script ended" in steps_done(), 60) and "ok=true" in steps_done().split("Script ended")[-1] and len(asked) == 1 and "worked 1 times" in asked[0][0])
+time.sleep(5)
+lessons[:] = [lesson("Read the display row", "display row", {"name": "Read display row", "args": "", "from": 1})]
+settings("what does the display row say", {"steps": [{"action": "run", "what": "Read the page", "code": WIFI + " // third", "then": "It is {result}"}]})
+expect("a third skill", until(lambda: "1 scripts" in steps_done(), 60))
+time.sleep(5)
+
+
+def press_text(text):
+    for _ in range(5):
+        xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
+        m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
+        if m:
+            a, b, c, d = map(int, m.groups())
+            sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
+            return True
+        sh("input swipe 500 1600 500 800 300")
+        time.sleep(1)
+    return False
+
+
+# The curator.
+notes.clear()
+lessons[:] = [{"merge": [{"from": ["Look at the battery row", "See the network row", "Read the display row"], "name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"], "tips": []}]}]
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
+time.sleep(3)
+expect("the button to tidy up", press_text("Tidy up now"))
+expect("three skills became one", until(lambda: "merged: 3" in steps_done(), 30) and bool(notes) and "put them in order" in notes[0][0] and "Look at the battery row" in notes[0][1])
+time.sleep(3)
+shot("tidied")
+sh("input swipe 500 1700 500 500 300")
+time.sleep(1)
+shot("tidied-below")
+settings("read me that battery row", USE)
+expect("the merged skill still runs the script", until(lambda: "Script ended" in steps_done(), 60) and bool(asked) and "Read a row in Settings" in asked[0][0] and "ok=true" in steps_done().split("Script ended")[-1])
+time.sleep(5)
+notes.clear()
+lessons.clear()
 
 # Showing it something, in the game and in an app with text.
 notes.clear()

@@ -209,7 +209,8 @@ class Config(context: Context) {
 
     fun savePlan(task: String, steps: List<Step>) {
         // It has to start by opening an app; otherwise it depends on whatever happened to be on screen.
-        if (steps.size !in 2..10 || steps.first().action !is Action.OpenApp) return
+        // A script that was learned opens the app itself.
+        if (steps.singleOrNull()?.action !is Action.Script && (steps.size !in 2..10 || steps.first().action !is Action.OpenApp)) return
         val all = plans().put(task.trim().lowercase(), Protocol.encode(steps))
         while (all.length() > 40) all.remove(all.keys().next())
         setSecret("plans", all.toString())
@@ -230,12 +231,20 @@ class Config(context: Context) {
         get() = Skill.decode(secret("skills"))
         set(v) = setSecret("skills", if (v.isEmpty()) "" else Skill.encode(v))
 
+    /** When what it learned was last put in order, and what was merged then. */
+    var tidied: Long
+        get() = prefs.getLong("tidied", 0)
+        set(v) = prefs.edit().putLong("tidied", v).apply()
+    var merged: Curator.Merge?
+        get() = Curator.decode(secret("merged"))
+        set(v) = setSecret("merged", v?.let(Curator::encode).orEmpty())
+
     /** What the AI wrote down for itself. Stored encrypted. */
     var notebook: List<Note>
         get() = Notebook.decode(secret("notebook"))
         set(v) = setSecret("notebook", if (v.isEmpty()) "" else Notebook.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("notebook").apply()
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("notebook").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

@@ -918,17 +918,32 @@ class MainActivity : Activity() {
 
     private fun skills() = plain("Skills").apply {
         addView(Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.learns) "learns" else "doesn’t learn") { config.learns = !config.learns }, " from what worked, so next time it goes there directly.") })
-        val list = config.skills.reversed()
-        list.forEach { s ->
+        val (away, list) = config.skills.reversed().partition { it.away }
+        fun mono(code: String) = ui.text(code, 12, Tone.TEXT3).apply { typeface = android.graphics.Typeface.MONOSPACE }
+        fun card(s: Skill) {
             var open = false
             val steps = ui.column(*s.steps.mapIndexed { i, l -> ui.text("${i + 1}. $l", 14, Tone.TEXT2) }.toTypedArray(), *s.tips.map { ui.text(it, 14, Tone.ICE) }.toTypedArray(),
+                *s.scripts.flatMap { r -> listOf(ui.text("Script: ${r.name}" + (if (r.failed > 0) ", failed last time" else if (r.runs == 0) ", not tried yet" else ", worked ${if (r.runs == 1) "once" else "${r.runs} times"}"), 14, strong = true), mono(r.code)) }.toTypedArray(),
+                *(if (!s.away) emptyArray() else arrayOf(item("Bring it back", "") { config.skills = config.skills.map { if (it.name == s.name) it.copy(away = false, at = System.currentTimeMillis()) else it }; render() })),
                 careful("Forget this", "", "Tap again to forget it") { config.skills = config.skills.filterNot { it.name == s.name }; render() }).apply { visibility = View.GONE; setPadding(0, ui.dp(10), 0, 0) }
             for (i in 0 until steps.childCount - 1) steps.getChildAt(i).setPadding(0, ui.dp(3), 0, ui.dp(3))
-            val how = (if (s.shown) "You showed it" else "Worked it out") + (if (s.failed > 0) ", didn’t work last time" else if (s.used > 0) ", used ${if (s.used == 1) "once" else "${s.used} times"}" else "")
+            val how = (if (s.shown) "You showed it" else "Worked it out") + (if (s.failed > 0) ", didn’t work last time" else if (s.used > 0) ", used ${if (s.used == 1) "once" else "${s.used} times"}" else "") + (if (s.scripts.isEmpty()) "" else ", has a script")
             addView(ui.column(ui.text(s.name, 17, strong = true), ui.text(how, 13, if (s.failed > 0) Tone.WARN else Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, top = 2) }, steps).apply {
                 background = ui.pressable(glass(), 24); setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)); layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12)
                 layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) }
             }.springy { open = !open; steps.visibility = if (open) View.VISIBLE else View.GONE })
+        }
+        list.forEach(::card)
+        val merged = config.merged?.takeIf { m -> m.made.all { it.name in list.map(Skill::name) } }
+        if (list.size > 1) addView(item("Tidy up now", "Merges skills that belong together. It also does this once a week while charging", end = chevron()) {
+            val service = AgentService.running
+            if (service == null) toast("Turn on See and tap first") else { toast("Tidying up…"); service.tidy { if (!isDestroyed) { toast(it); if (page == Page.SKILLS) render() } } }
+        }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
+        if (merged != null) addView(careful("Undo the last tidy-up", merged.old.joinToString(", ") { it.name }, "Tap again to undo it") { config.skills = Curator.undo(config.skills, merged); config.merged = null; render() })
+        if (away.isNotEmpty()) {
+            addView(ui.text("Put away", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
+            addView(hint("Merged into another skill, or not used for a month. It still looks here when nothing else fits."))
+            away.forEach(::card)
         }
         val notes = config.notebook.sortedWith(compareBy<Note> { it.about.lowercase() }.thenByDescending { it.at })
         if (notes.isNotEmpty()) addView(ui.text("Its notebook", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })

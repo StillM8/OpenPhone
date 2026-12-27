@@ -71,6 +71,8 @@ OpenPhone can also remember things you tell it to.
 - **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
 - **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
 
+- **As scripts.** When a task goes much the same way each time, its skill gets a script. Next time that runs in one go, and if you ask in the same words, without waiting for the AI at all. If an app has changed, it goes on step by step and puts the script right.
+- **It keeps order.** Once a week while charging, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never touched.
 - **In a notebook of its own.** It decides what to write down about an app, a gesture or a way that failed. Only the titles for the app in front go with a task; it looks up the rest when it needs it.
 
 Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
