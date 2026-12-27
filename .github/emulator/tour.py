@@ -28,7 +28,8 @@ sh(f"input keyevent 82; wm dismiss-keyguard; dumpsys deviceidle whitelist +{PKG}
 adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
 sh(f"run-as {PKG} mkdir -p shared_prefs; cat /data/local/tmp/prefs.xml | run-as {PKG} sh -c 'cat > shared_prefs/openphone.xml'")
 sh("cmd overlay enable --user 0 com.android.internal.display.cutout.emulation.hole; settings put global animator_duration_scale 1")
-# Android may take this back while it is still busy with the new app.
+# Being stopped also switches the service off, and a busy Android may get round to that much later.
+subprocess.run(["adb", "shell", "am", "wait-for-broadcast-idle"], capture_output=True, timeout=300)
 for _ in range(6):
     sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; settings put secure accessibility_enabled 1")
     time.sleep(8)

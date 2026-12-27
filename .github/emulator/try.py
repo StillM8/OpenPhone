@@ -96,6 +96,8 @@ def prefs(**extra):
     # Opening the app once is what a person does too; Android won't start the service of an app that was never opened.
     # Otherwise Android's question about battery limits would cover the screen.
     sh(f"dumpsys deviceidle whitelist +{PKG}")
+    # Being stopped also switches the service off, and a busy Android may get round to that much later.
+    subprocess.run(["adb", "shell", "am", "wait-for-broadcast-idle"], capture_output=True, timeout=300)
     sh(f"am start -W -n {PKG}/.MainActivity")
     service(True)
     bound = until(lambda: "AgentService" in sh("dumpsys activity services " + PKG), 30)
