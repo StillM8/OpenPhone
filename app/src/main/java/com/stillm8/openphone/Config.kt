@@ -216,7 +216,17 @@ class Config(context: Context) {
         get() = Past.decode(secret("past"))
         set(v) = setSecret("past", if (v.isEmpty()) "" else Past.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").apply()
+    /** Whether it keeps how things were done. */
+    var learns: Boolean
+        get() = prefs.getBoolean("learns", true)
+        set(v) = prefs.edit().putBoolean("learns", v).apply()
+
+    /** What it has learned to do, oldest first. Stored encrypted. */
+    var skills: List<Skill>
+        get() = Skill.decode(secret("skills"))
+        set(v) = setSecret("skills", if (v.isEmpty()) "" else Skill.encode(v))
+
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

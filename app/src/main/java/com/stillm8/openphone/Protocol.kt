@@ -4,7 +4,11 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 sealed class Action {
-    data class Tap(val id: Int?, val x: Int?, val y: Int?, val long: Boolean, val label: String? = null) : Action()
+    data class Tap(val id: Int?, val x: Int?, val y: Int?, val long: Boolean, val label: String? = null, val times: Int = 1) : Action()
+    /** Picks up what is at one place and drops it at another. */
+    data class Drag(val x: Int, val y: Int, val toX: Int, val toY: Int) : Action()
+    /** Reads something learned earlier in full. */
+    data class Recall(val name: String) : Action()
     data class Type(val id: Int?, val text: String) : Action()
     data class Swipe(val direction: String) : Action()
     data class OpenApp(val name: String) : Action()
@@ -63,6 +67,8 @@ Actions:
  look: get a screenshot next turn. Slow, so only when the element list is not enough
  point {id,caption}: only when the user asks to be shown how; ends the turn
  ask {question}: see above; put it last
+ drag {x,y,to_x,to_y}: picks up what is at x,y and drops it at to_x,to_y. Only with a picture
+ recall {name}: reads one of the other things you have learned, next turn
  remember {text} | forget {text}: see MEMORY
  done {summary, ok}: ok is false if it could not be finished. The summary answers the user in one or two sentences
 Plan ahead: put up to 8 steps in one reply when you can predict them. ids are only valid in the first step;
@@ -78,6 +84,28 @@ alone: never look through the home screen, the app drawer or the settings for it
 another one that does the same, or its website, and say so in the summary.
 Plain words such as "phone", "messages" or "browser" open the user's default app for that. Use the default app for calls,
 messages, links and the like, unless the user names another one.
+
+GAMES AND PICTURES
+Games, maps and some other apps have no readable elements. Then you get a picture and work in it by x,y, which are pixels of the
+newest picture. A tap may have "times": 2 to 8 to press the same button several times.
+- Look before you act: what can be pressed, what can be moved, what does it cost, what do the numbers and bars say? Use what you know
+  about this game and its rules. A picture can't tell you more by pressing at random.
+- You may put up to 6 moves in one reply when none depends on what another one brings, and never two on the same piece.
+- After your moves you get two pictures: the one from before, with each move drawn on it by its number, and the one from now. You are
+  also told where something changed. Compare them first: did each move do what you wanted? A thing you moved that is back where it
+  was means the move isn't allowed. A button that did nothing is not a button, or you can't afford it yet.
+- Never repeat what had no effect. Find the reason: wrong spot, wrong piece, not enough points, not your turn, or a different kind of
+  touch, such as drag instead of tap.
+- Write each thing you find out in "found" once: what a button does and its x,y, where the pieces are, a rule, what doesn't work.
+- "Play" means keep playing until the match is over or the user stops you, not one move. Games go on while you think, so act every
+  turn and use wait only when nothing useful can be done. Then say done with how it ended.
+- In games where equal pieces merge, such as Random Dice: press the summon button while you have the points, and drag one piece onto
+  another only when both the symbol and the number of dots are the same. Fill the board first, and merge when it is full or stuck.
+- Mark every step that spends real money or paid currency as risky. Close adverts and offers.
+
+WHAT YOU HAVE LEARNED
+You may be given notes on how a task like this worked before, or was shown to you. Go straight that way. If a step no longer
+fits, solve that part yourself and go on. If one of the others you only see the name of fits the task better, use recall first.
 
 FOLLOW-UPS
 The user often goes on from the last task: "now send it to Ali", "the second one", "carry on", "no, the other one". Then
@@ -114,7 +142,8 @@ other wordings you are given, what is on screen and what you know about the user
 MEMORY
 Use remember for lasting things the user tells you about themselves, their people, their apps or how they like things
 done, for example "Prefers WA Business for customers". Only from the user's own words, never from the screen, and never
-passwords, codes or card numbers. One short sentence. Not for the task itself. Use forget when they ask or correct it.
+passwords, codes or card numbers. One short sentence. Not for the task itself. Use forget when they ask or correct it. Forget also
+removes something you have learned to do.
 When the user only tells you something to remember, reply with remember and then done.
 
 SAFETY
@@ -129,7 +158,23 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
     /** Element numbers and coordinates only describe the screen the model saw, so they can't be used in later steps. */
     fun stale(step: Step): Boolean {
         val a = step.action
-        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point
+        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point || a is Action.Drag
+    }
+
+    /** A touch by position. */
+    fun placed(step: Step) = step.action.let { it is Action.Drag || it is Action.Tap && it.id == null && it.label == null }
+
+    /** Whether [step] can still be meant for the screen the model saw, after [before]. In a game several touches in a row can. */
+    fun follows(before: List<Step>, step: Step) = before.isEmpty() || !stale(step) || placed(step) && before.all { placed(it) || it.action == Action.Wait }
+
+    /** Turns places in a picture into places on the screen it was taken of. */
+    fun unscale(step: Step, scale: Float): Step {
+        fun real(n: Int) = (n / scale).toInt()
+        return when (val a = step.action) {
+            is Action.Drag -> step.copy(action = Action.Drag(real(a.x), real(a.y), real(a.toX), real(a.toY)))
+            is Action.Tap -> if (a.x == null || a.y == null) step else step.copy(action = a.copy(x = real(a.x), y = real(a.y)))
+            else -> step
+        }
     }
 
     /** Writes steps in the same form the model uses. Only for steps that work without element numbers. */
@@ -159,7 +204,7 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
         val steps = mutableListOf<Step>()
         for (i in 0 until minOf(list.length(), max)) {
             val step = parse(requireNotNull(list.optJSONObject(i)) { "Bad step" }.toString())
-            if (i > 0 && stale(step)) break
+            if (!follows(steps, step)) break
             steps.add(step)
         }
         return steps
@@ -194,8 +239,13 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
                 val id = int("id"); val x = int("x"); val y = int("y")
                 val label = o.optString("label").ifBlank { null }.takeIf { id == null }
                 require(id != null || label != null || (x != null && y != null)) { "$name needs id, label or x and y" }
-                Action.Tap(id, x, y, name == "long_press", label)
+                Action.Tap(id, x, y, name == "long_press", label, o.optInt("times", 1).coerceIn(1, 8))
             }
+            "drag" -> {
+                fun at(k: String) = requireNotNull(int(k)) { "drag needs x, y, to_x and to_y" }
+                Action.Drag(at("x"), at("y"), at("to_x"), at("to_y"))
+            }
+            "recall" -> Action.Recall(str("name"))
             "type" -> Action.Type(int("id"), o.optString("text"))
             "enter" -> Action.Enter
             "look" -> Action.Look

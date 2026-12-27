@@ -3,7 +3,7 @@ package com.stillm8.openphone
 /** Picks finished steps out of a reply that is still being written, so the first can start right away. */
 class StepStream {
     private var at = -1
-    private var count = 0
+    private val before = mutableListOf<Step>()
     private var closed = false
 
     /** What was written before the steps, once they start. */
@@ -29,8 +29,8 @@ class StepStream {
             if (end < 0) break
             val step = Protocol.parse(text.substring(start, end + 1))
             at = end + 1
-            if (count == Protocol.MAX_STEPS || (count > 0 && Protocol.stale(step))) { closed = true; break }
-            count++
+            if (before.size == Protocol.MAX_STEPS || !Protocol.follows(before, step)) { closed = true; break }
+            before.add(step)
             out.add(step)
         }
         return out

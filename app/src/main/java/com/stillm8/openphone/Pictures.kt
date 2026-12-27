@@ -307,8 +307,8 @@ class ClimbView(context: Context, private val levels: List<String>, picked: Stri
 /** Small moving pictures for the tiles, each saying something about the setting behind it. */
 @SuppressLint("ViewConstructor")
 class Glyph(context: Context, private val kind: Kind, private val count: Int = 0, private val on: Boolean = true) : View(context) {
-    /** Voice waves, a shield that closes when it asks about everything, a star for each memory, and steps already taken. */
-    enum class Kind { VOICE, GUARD, MEMORY, TRAIL }
+    /** Voice waves, a shield that closes when it asks about everything, a star for each memory, steps already taken, and a path that is drawn again and again. */
+    enum class Kind { VOICE, GUARD, MEMORY, TRAIL, SKILL }
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path()
@@ -346,6 +346,20 @@ class Glyph(context: Context, private val kind: Kind, private val count: Int = 0
                     c.drawCircle(x, y, (if (i < n && on) 3f else 1.6f) * d, paint); paint.style = Paint.Style.STROKE
                     lx = x; ly = y
                 }
+            }
+            Kind.SKILL -> {
+                // Once found, the way is walked in one go.
+                val go = ((t * 0.45) % 1.0).toFloat()
+                fun x(p: Float) = 6 * d + p * w * 0.8f
+                fun y(p: Float) = h * (0.5f - 0.32f * sin(p * 9.0).toFloat() * (1 - p * 0.35f))
+                path.rewind(); path.moveTo(x(0f), y(0f)); for (i in 1..40) path.lineTo(x(i / 40f), y(i / 40f))
+                paint.strokeWidth = 2 * d; paint.color = Color.argb(70, 170, 200, 240); c.drawPath(path, paint)
+                if (on && count > 0) {
+                    path.rewind(); path.moveTo(x(0f), y(0f)); for (i in 1..(40 * go).toInt()) path.lineTo(x(i / 40f), y(i / 40f))
+                    paint.strokeWidth = 3 * d; paint.color = tint; c.drawPath(path, paint)
+                    paint.style = Paint.Style.FILL; paint.color = Color.WHITE; c.drawCircle(x(go), y(go), 4 * d, paint)
+                }
+                paint.style = Paint.Style.FILL; paint.color = tint; c.drawCircle(x(0f), y(0f), 4 * d, paint); c.drawCircle(x(1f), y(1f), 4 * d, paint)
             }
             Kind.TRAIL -> {
                 paint.style = Paint.Style.FILL

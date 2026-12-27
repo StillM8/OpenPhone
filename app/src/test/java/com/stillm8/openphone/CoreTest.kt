@@ -15,6 +15,62 @@ import java.security.interfaces.RSAPublicKey
 import java.util.Base64
 
 class CoreTest {
+    private fun skill(name: String, whenever: String, app: String = "", shown: Boolean = false, at: Long = 0) = Skill(name, whenever, app, listOf("Open it"), shown = shown, at = at)
+
+    @Test fun whatWasLearnedIsFoundAgain() {
+        val food = skill("Order food again on Foodpanda", "order my usual, get me dinner, reorder food"); val dice = skill("Play Random Dice", "play random dice for me", "com.percent.royaldice")
+        val all = listOf(food, dice, skill("Send a voice note", "record a voice message on WhatsApp"))
+        assertEquals(listOf(food), Skill.pick(all, "can you order my usual food")); assertEquals(listOf(dice), Skill.pick(all, "Play Random Dice"))
+        assertEquals(emptyList<Skill>(), Skill.pick(all, "turn on bluetooth"))
+        // In a game the task itself may say little.
+        assertEquals(listOf(dice), Skill.pick(all, "win this one", "com.percent.royaldice"))
+        assertEquals(all - dice, Skill.forget(all, "how to play random dice")); assertEquals(all, Skill.forget(all, "my brother is called Ali"))
+        val said = Skill.describe(listOf(dice), all)
+        assertTrue("1. Open it" in said && "recall: Order food again on Foodpanda; Send a voice note" in said)
+        assertEquals(all, Skill.decode(Skill.encode(all)))
+    }
+
+    @Test fun learningKeepsNothingPrivate() {
+        val s = Skill.parse("""Here: {"skill":{"name":"Log in to the portal","when":"check my grades","steps":["Open \"Portal\"","Type the password hunter2","Tap \"Grades\""],"tips":["Card 4111 1111 1111 1111"]}}""", "a.b", false, 5)!!
+        assertEquals(listOf("Open \"Portal\"", "Tap \"Grades\""), s.steps); assertEquals(emptyList<String>(), s.tips); assertEquals("a.b", s.app)
+        assertNull(Skill.parse("""{"skill":null}""", "", false, 0)); assertNull(Skill.parse("sorry", "", false, 0))
+    }
+
+    @Test fun shownSkillsStay() {
+        val old = skill("Say good night", "good night", shown = true)
+        assertTrue(Skill.add(listOf(old), skill("say good night", "else")).single().let { it.shown && it.whenever == "good night" })
+        var all = listOf(old)
+        repeat(Skill.MAX + 5) { all = Skill.add(all, skill("Number $it", "n", at = 1L + it)) }
+        assertEquals(Skill.MAX, all.size); assertTrue(old in all); assertTrue(all.none { it.name == "Number 0" })
+    }
+
+    @Test fun hearsThatItIsBeingShown() {
+        assertEquals("", Skill.shows("Watch me")); assertEquals("", Skill.shows("watch what I do.")); assertEquals("", Skill.shows("learn this")); assertEquals("", Skill.shows("let me show you something"))
+        assertEquals("play random dice", Skill.shows("Let me show you how to play random dice")); assertEquals("order biryani", Skill.shows("I'll show you how to order biryani"))
+        assertEquals("good night", Skill.shows("When I say \"good night\", do this")); assertEquals("good night", Skill.shows("whenever i say good night do what i do"))
+        for (t in listOf("show me the battery page", "watch the new video on YouTube", "learn Spanish on Duolingo", "when is my flight")) assertNull(t, Skill.shows(t))
+        assertTrue(Skill.keeps("Remember how you did that")); assertFalse(Skill.keeps("remember that my brother is Ali"))
+    }
+
+    @Test fun severalMovesInAGame() {
+        val steps = Protocol.parseAll("""{"steps":[{"action":"tap","x":360,"y":1400,"times":3},{"action":"drag","x":100,"y":900,"to_x":200,"to_y":900},{"action":"tap","x":5,"y":6},{"action":"tap","id":3}]}""")
+        assertEquals(listOf(Action.Tap(null, 360, 1400, false, null, 3), Action.Drag(100, 900, 200, 900), Action.Tap(null, 5, 6, false)), steps.map { it.action })
+        // After a step that leads elsewhere, a place no longer means anything.
+        assertEquals(1, Protocol.parseAll("""{"steps":[{"action":"open_app","name":"Dice"},{"action":"tap","x":5,"y":6}]}""").size)
+        assertEquals(Action.Drag(150, 1350, 300, 1350), Protocol.unscale(steps[1], 720f / 1080).action)
+        assertEquals(Action.Tap(3, null, null, false), Protocol.unscale(Step(Action.Tap(3, null, null, false), "", false), 0.5f).action)
+        assertThrows(IllegalArgumentException::class.java) { Protocol.parseAll("""{"steps":[{"action":"drag","x":1,"y":2}]}""") }
+        // Sliding to pay asks as pressing does.
+        assertEquals(Policy.Level.ASK, Policy.level(steps[1], "Slide to pay", false)); assertEquals(Policy.Level.GO, Policy.level(steps[1], "", false))
+    }
+
+    @Test fun seesWhatAMoveDid() {
+        val a = IntArray(100 * 200) { 80 }; val b = a.copyOf()
+        for (y in 95..105) for (x in 45..55) b[y * 100 + x] = 200
+        assertTrue(Scene.change(a, b, 100, 50, 100, 6) > Scene.CLEAR); assertEquals(0f, Scene.change(a, b, 100, 10, 20, 6)); assertEquals(0f, Scene.change(a, a, 100, 99, 199, 6))
+        assertEquals(listOf(1, 3, 5), Watch.thin(listOf(0, 1, 2, 3, 4, 5))); assertEquals(listOf(0, 2, 4), Watch.thin(listOf(0, 1, 2, 3, 4)))
+    }
+
     @Test fun aCircleSitsAroundTheLens() {
         // The camera hole of a POCO X3 Pro.
         val c = Notch.Place(Notch.Hole(504, 0, 576, 91), 1080).shape(Notch.Fitting(), 2.75f).of(NotchStyle.CIRCLE, 2.75f)

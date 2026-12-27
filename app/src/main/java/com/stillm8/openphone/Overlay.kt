@@ -65,6 +65,9 @@ class Overlay(private val context: Context, private val host: Host) {
         /** Whether there is anything to look back at, and showing the last of it again. */
         fun hasPast(): Boolean
         fun onLast()
+        /** The user wants to show how something is done, and has finished or given that up. */
+        fun onShow(goal: String = "")
+        fun onWatched(done: Boolean)
         /** Android has cut the service off, so nothing can be shown any more. */
         fun onLost() {}
         /** The user dropped the bubble on the ×. */
@@ -730,7 +733,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { showListening(false) },
             )
             addView(head)
-            val chips = listOfNotNull(chip("Last result") { host.onLast() }.takeIf { host.hasPast() }, thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
+            val chips = listOfNotNull(chip("Last result") { host.onLast() }.takeIf { host.hasPast() }, chip("Show it how") { host.onShow() }, thinkingChip(), fastChip().takeIf { ChatGpt(context).signedIn }) + config.recentTasks.map { t -> chip(t) { host.onTask(t) } }
             addView(HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false; isHorizontalFadingEdgeEnabled = true; setFadingEdgeLength(dp(20))
                 layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, top = 6, right = 2)
@@ -978,6 +981,24 @@ class Overlay(private val context: Context, private val host: Host) {
             fill(fresh = true); status.text = counted(lastStatus)
         }
     }
+
+    private var watching: TextView? = null
+
+    /** While the user shows how something is done. It stays small and can be moved out of the way. */
+    fun showWatching() {
+        adding = false
+        parts = emptyList()
+        val words = label("Watching. Do it now", 1).apply { maxWidth = dp(170); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
+        val view = box().apply {
+            addView(bar(words, ui.round(R.drawable.ic_close, "Cancel") { host.onWatched(false) },
+                ui.button("Done", true, 36) { host.onWatched(true) }.apply { setPadding(dp(16), 0, dp(16), 0); layoutParams = ui.lp(WRAP, WRAP, left = 6) }))
+        }
+        open(view)
+        watching = words
+        movable(words, anchor = true)
+    }
+
+    fun watched(count: Int) { if (count > 0) watching?.text = if (count == 1) "Watching, 1 step" else "Watching, $count steps" }
 
     // ---- the steps of a longer task
 

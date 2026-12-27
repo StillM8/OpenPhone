@@ -57,9 +57,9 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
 
     private fun Rect.sides() = intArrayOf(left, top, right, bottom)
 
-    /** Positions are only useful next to a screenshot; leaving them out keeps requests small. */
-    fun describe(positions: Boolean): String = elements.mapIndexed { i, e ->
-        if (!positions) "$i. ${e.kind} \"${e.label}\"" else "$i. ${e.kind} \"${e.label}\" [${e.bounds.left},${e.bounds.top},${e.bounds.right},${e.bounds.bottom}]"
+    /** Positions are only useful next to a screenshot; leaving them out keeps requests small. In pixels of a picture [scale] times as large. */
+    fun describe(scale: Float?): String = elements.mapIndexed { i, e ->
+        "$i. ${e.kind} \"${e.label}\"" + if (scale == null) "" else e.bounds.sides().joinToString(",", " [", "]") { (it * scale).toInt().toString() }
     }.joinToString("\n")
 
     companion object {

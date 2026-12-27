@@ -23,7 +23,7 @@ abstract class Model {
     @Volatile var onSlow: () -> Unit = {}
 
     /** [onText] gets everything written so far, each time more arrives. */
-    abstract fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit = {}): String
+    abstract fun ask(prompt: String, pictures: List<String> = emptyList(), system: String = Protocol.SYSTEM, onText: (String) -> Unit = {}): String
 
     /** Opens the connection ahead of time. */
     open fun warmUp() = Unit
@@ -86,19 +86,17 @@ class PlanModel(
     }
 
     /** Not every model or plan has the fast lane. Then it goes on at normal speed instead of failing. */
-    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String = try { send(prompt, jpegBase64, onText) } catch (e: Refused) {
+    override fun ask(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String = try { send(prompt, pictures, system, onText) } catch (e: Refused) {
         if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
         Log.w("OpenPhone", "Fast mode refused for $model: ${OAuth.reason(e.body)}")
         fast = false; onNoFast()
-        send(prompt, jpegBase64, onText)
+        send(prompt, pictures, system, onText)
     }
 
-    private fun send(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
+    private fun send(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String {
         val content = JSONArray().put(JSONObject().put("type", "input_text").put("text", prompt))
-        if (jpegBase64 != null) content.put(
-            JSONObject().put("type", "input_image").put("image_url", "data:image/jpeg;base64,$jpegBase64"),
-        )
-        val body = JSONObject().put("model", model).put("instructions", Protocol.SYSTEM)
+        for (p in pictures) content.put(JSONObject().put("type", "input_image").put("image_url", "data:image/jpeg;base64,$p"))
+        val body = JSONObject().put("model", model).put("instructions", system)
             .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", content)))
             .put("store", false).put("stream", true)
             .put("reasoning", JSONObject().put("effort", effort))
@@ -130,17 +128,14 @@ class Provider(
     private val apiKey: String,
     private val effort: String?,
 ) : Model() {
-    override fun ask(prompt: String, jpegBase64: String?, onText: (String) -> Unit): String {
+    override fun ask(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String {
         require(Policy.endpointAllowed(baseUrl)) { "Use an https address (http only for local models)" }
         val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))
-        if (jpegBase64 != null) content.put(
-            JSONObject().put("type", "image_url")
-                .put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$jpegBase64")),
-        )
+        for (p in pictures) content.put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", "data:image/jpeg;base64,$p")))
         val body = JSONObject().put("model", model).put(
             "messages",
             JSONArray()
-                .put(JSONObject().put("role", "system").put("content", Protocol.SYSTEM))
+                .put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", content)),
         )
         if (effort != null) body.put("reasoning_effort", effort)

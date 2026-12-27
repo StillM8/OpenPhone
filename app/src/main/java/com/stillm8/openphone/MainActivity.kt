@@ -36,7 +36,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -91,7 +91,7 @@ class MainActivity : Activity() {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE -> came[page] ?: Page.HOME
         Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -235,6 +235,7 @@ class MainActivity : Activity() {
             Page.ASK -> askBefore()
             Page.PERMISSIONS -> permissions()
             Page.MEMORY -> memory()
+            Page.SKILLS -> skills()
             Page.PAST -> past()
             Page.VOICE -> voice()
             Page.WAYS -> ways()
@@ -561,6 +562,9 @@ class MainActivity : Activity() {
             tile(Glyph(context, Glyph.Kind.MEMORY, known, config.remembers), "Memory", if (!config.remembers) "Off" else if (known == 0) "Nothing yet" else if (known == 1) "1 thing" else "$known things") { open(Page.MEMORY) },
             tile(Glyph(context, Glyph.Kind.TRAIL, done.size), "History", done.lastOrNull()?.task ?: "Nothing yet") { open(Page.PAST) },
         ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
+        val able = config.skills
+        addView(ui.row(tile(Glyph(context, Glyph.Kind.SKILL, able.size, config.learns), "Skills", able.lastOrNull()?.name ?: if (config.learns) "Learns from what works, and from you" else "Off") { open(Page.SKILLS) })
+            .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
     }
 
     /** One of several choices, or something that is on or off. Lit when chosen. */
@@ -652,7 +656,7 @@ class MainActivity : Activity() {
             val effort = m.efforts.first()
             val ms = (1..2).map {
                 val start = System.currentTimeMillis()
-                runCatching { PlanModel(chatGpt, m.slug, effort).ask(prompt, null) }.fold({ System.currentTimeMillis() - start }, { Long.MAX_VALUE })
+                runCatching { PlanModel(chatGpt, m.slug, effort).ask(prompt) }.fold({ System.currentTimeMillis() - start }, { Long.MAX_VALUE })
             }.max()
             Log.i("OpenPhone", "Speed ${m.slug} $effort: ${if (ms == Long.MAX_VALUE) "failed" else "$ms ms"}")
             if (ms == Long.MAX_VALUE) null else m.slug to ms
@@ -666,7 +670,7 @@ class MainActivity : Activity() {
             var refused = false
             val said = runCatching {
                 val model = PlanModel(chatGpt, config.chatModel.ifEmpty { chatGpt.models().first().slug }, config.effort, true) { refused = true }
-                model.ask("Task: Go back\nApp: test\nPast actions:\nElements:", null)
+                model.ask("Task: Go back\nApp: test\nPast actions:\nElements:")
             }
             runOnUiThread {
                 if (refused) { config.fast = false; if (!isDestroyed) render() }
@@ -904,6 +908,28 @@ class MainActivity : Activity() {
         addView(warn)
         addView(hint("Kept encrypted on this phone and sent to your AI with each task.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 14) })
         if (list.size > 1) addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
+    }
+
+    private fun skills() = plain("Skills").apply {
+        addView(Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.learns) "learns" else "doesn’t learn") { config.learns = !config.learns }, " from what worked, so next time it goes there directly.") })
+        val list = config.skills.reversed()
+        list.forEach { s ->
+            var open = false
+            val steps = ui.column(*s.steps.mapIndexed { i, l -> ui.text("${i + 1}. $l", 14, Tone.TEXT2) }.toTypedArray(), *s.tips.map { ui.text(it, 14, Tone.ICE) }.toTypedArray(),
+                careful("Forget this", "", "Tap again to forget it") { config.skills = config.skills.filterNot { it.name == s.name }; render() }).apply { visibility = View.GONE; setPadding(0, ui.dp(10), 0, 0) }
+            for (i in 0 until steps.childCount - 1) steps.getChildAt(i).setPadding(0, ui.dp(3), 0, ui.dp(3))
+            val how = (if (s.shown) "You showed it" else "Worked it out") + (if (s.failed > 0) ", didn’t work last time" else if (s.used > 0) ", used ${if (s.used == 1) "once" else "${s.used} times"}" else "")
+            addView(ui.column(ui.text(s.name, 17, strong = true), ui.text(how, 13, if (s.failed > 0) Tone.WARN else Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, top = 2) }, steps).apply {
+                background = ui.pressable(glass(), 24); setPadding(ui.dp(16), ui.dp(14), ui.dp(16), ui.dp(14)); layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12)
+                layoutTransition = android.animation.LayoutTransition().apply { enableTransitionType(android.animation.LayoutTransition.CHANGING) }
+            }.springy { open = !open; steps.visibility = if (open) View.VISIBLE else View.GONE })
+        }
+        addView(ui.button("Show it something", true, 48) {
+            val service = AgentService.running
+            if (service == null) toast("Turn on See and tap first") else { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); holder.postDelayed({ service.onShow("") }, 500) }
+        }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 24) })
+        addView(hint("Do it once yourself, then press Done. Or say “watch me”, or “when I say good night, do this”. What you tap and type, and pictures of apps without text, go to your AI. Passwords never do.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
+        addView(hint("Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
     }
 
     private fun past() = plain("History").apply {

@@ -69,7 +69,7 @@ object Policy {
     ): Level {
         val a = step.action
         if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look || a is Action.Ask ||
-            a is Action.Remember || a is Action.Forget) return Level.GO
+            a is Action.Remember || a is Action.Forget || a is Action.Recall) return Level.GO
         if (askEveryTime) return Level.ASK
         // Opening, going back and going home change nothing by themselves.
         if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return if (step.risky) Level.ASK else Level.GO
@@ -81,6 +81,8 @@ object Policy {
             else if (kind?.startsWith("switch") == true) change(said, name, title) else Level.ASK
         // Enter can send a message, so only searching goes through at once.
         if (a == Action.Enter) return if (SEARCH.containsMatchIn(hint)) Level.GO else send
+        // Sliding can pay or order as well.
+        if (a is Action.Drag) return if (says(COSTLY, name)) Level.ASK else if (says(SENDS, name)) send else Level.GO
         if (a !is Action.Tap) return Level.GO
         if (kind == "input") return Level.GO
         if (says(COSTLY, name) || says(COSTLY, hint)) return Level.ASK
