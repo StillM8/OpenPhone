@@ -1185,6 +1185,12 @@ class Overlay(private val context: Context, private val host: Host) {
         cursor?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
+    /** Whether our own panel lies over any of these places. */
+    fun covers(places: List<Pair<Int, Int>>): Boolean {
+        val b = around(panel ?: return false)
+        return places.any { (x, y) -> x in b.left..b.left + b.width && y in b.top..b.top + b.height }
+    }
+
     /** Lets an injected gesture pass through our own panel. */
     fun setTouchable(touchable: Boolean) {
         val view = panel ?: return

@@ -1090,16 +1090,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // Pressing the control itself is quicker than a finger gesture and cannot land on our own panel.
             val clicked = !a.long && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
             if (clicked) { repeat(a.times - 1) { Thread.sleep(150); onMain { e!!.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) } }; true }
-            else if (a.times > 1 && !a.long) touch(List(a.times) { GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, it * 170L, 60) })
+            else if (a.times > 1 && !a.long) touch(x to y, List(a.times) { GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, it * 170L, 60) })
             else gesture(x, y, x, y, if (a.long) a.hold.toLong() else 60)
         }
         is Action.Drag -> {
             if (guide) main.postDelayed({ overlay.cursorTo(a.toX.toFloat(), a.toY.toFloat()) }, if (a.how == Action.How.HOLD) 750 else 110)
             when (a.how) {
-                Action.How.DRAG -> touch(listOf(GestureDescription.StrokeDescription(carry(a), 0, DRAG_MS)))
+                Action.How.DRAG -> touch(a.x to a.y, listOf(GestureDescription.StrokeDescription(carry(a), 0, DRAG_MS)))
                 // As in a real hand, letting go while still moving is what throws it.
-                Action.How.FLICK -> touch(listOf(GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }, 0, 110)))
-                Action.How.HOLD -> touch(listOf(GestureDescription.StrokeDescription(carry(a, 2f, 0.9f), 0, HOLD_MS)))
+                Action.How.FLICK -> touch(a.x to a.y, listOf(GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }, 0, 110)))
+                Action.How.HOLD -> touch(a.x to a.y, listOf(GestureDescription.StrokeDescription(carry(a, 2f, 0.9f), 0, HOLD_MS)))
             }
         }
         is Action.Pinch -> {
@@ -1107,7 +1107,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             fun finger(side: Int) = Path().apply {
                 moveTo((a.x + side * if (a.apart) near else far).coerceIn(1f, w - 1f), a.y.toFloat()); lineTo((a.x + side * if (a.apart) far else near).coerceIn(1f, w - 1f), a.y.toFloat())
             }
-            touch(listOf(GestureDescription.StrokeDescription(finger(-1), 0, 350), GestureDescription.StrokeDescription(finger(1), 0, 350)))
+            touch(a.x to a.y, listOf(GestureDescription.StrokeDescription(finger(-1), 0, 350), GestureDescription.StrokeDescription(finger(1), 0, 350)))
         }
         is Action.Type -> onMain {
             if (guide) overlay.cursorClick()
@@ -1300,12 +1300,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
         tremble(a.toX.toFloat(), a.toY.toFloat(), after)
     }
 
+    /** Lets the next touch through our own panel. Where that lies right over it, Android gets time to notice; a slow phone needs it. */
+    private fun stepAside(vararg places: Pair<Int, Int>) {
+        val over = onMain { overlay.setTouchable(false); overlay.covers(places.toList()) }
+        Thread.sleep(if (over) 180 else 50)
+    }
+
     /** Touches the screen with our own panel out of the way. */
-    private fun touch(strokes: List<GestureDescription.StrokeDescription>): Boolean {
+    private fun touch(from: Pair<Int, Int>, strokes: List<GestureDescription.StrokeDescription>): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
-        onMain { overlay.setTouchable(false) }
-        Thread.sleep(50)
+        stepAside(from)
         main.post {
             val sent = runCatching {
                 dispatchGesture(GestureDescription.Builder().apply { strokes.forEach { addStroke(it) } }.build(), object : GestureResultCallback() {
@@ -1324,8 +1329,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (minOf(x1, y1, x2, y2) < 0) return false
         val latch = CountDownLatch(1)
         var ok = false
-        onMain { overlay.setTouchable(false) }
-        Thread.sleep(50)
+        stepAside(x1 to y1)
         main.post {
             val path = Path().apply { moveTo(x1.toFloat(), y1.toFloat()); lineTo(x2.toFloat(), y2.toFloat()) }
             val g = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, ms)).build()
