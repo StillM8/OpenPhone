@@ -68,6 +68,8 @@ class CoreTest {
         repeat(3) { all = Skill.ran(all, "Order", false) }; assertEquals(listOf("Other"), all[0].scripts.map { it.name })
         listOf("stop", "Stop it.", "hey Jarvis, stop", "never mind", "please cancel that").forEach { assertTrue(it, Past.stops(it)) }
         listOf("stop the music", "cancel my order", "no", "don't stop", "add milk").forEach { assertFalse(it, Past.stops(it)) }
+        mapOf("open openphone app" to "home", "Open OpenPhone" to "home", "show me OpenPhone's skills" to "skills", "open openphone and show skills" to "skills", "open open phone settings" to "home",
+            "open openphone app and find its skill how its saved" to null, "open phone" to null, "open chrome" to null).forEach { (said, page) -> assertEquals(said, page, Own.asked(said)) }
         // Looked at afterwards and found wrong: put right when that is known, otherwise counted as a failure.
         assertEquals(Routine("Other", "", "open('Shop'); tap('Orders')"), Skill.wrong(listOf(s), "other", "open('Shop'); tap('Orders')")[0].scripts[1]); assertEquals(1, Skill.wrong(listOf(s), "Order", "")[0].scripts[0].failed)
         assertTrue(Skill.plain("""{"what":"rice"}""", "Order Rice")); assertFalse(Skill.plain("""{"day":"2026-12-28"}""", "book it for tomorrow")); assertTrue(Skill.plain("{}", "x"))

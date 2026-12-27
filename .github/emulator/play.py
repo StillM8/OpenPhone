@@ -366,6 +366,13 @@ time.sleep(5)
 shot("after-question")
 expect("no microphone when it is done", not heard())
 
+settings("open openphone app and find its skill how its saved", {"steps": [{"action": "own", "page": "skills", "say": "Skills are kept encrypted in the app"}]})
+expect("it knows its own app", until(lambda: "Own page: skills" in steps_done(), 30) and "You are yourself an app on this phone: OpenPhone" in asked[0][0])
+time.sleep(3)
+shot("own-skills")
+settings("open openphone app")
+expect("and opens it without AI", until(lambda: "Own page: home" in steps_done(), 20) and not asked)
+
 GIVE_UP = {"steps": [{"action": "done", "ok": False, "summary": "The page wants a code."}]}
 settings("open the secret page", GIVE_UP, GIVE_UP, {"steps": [{"action": "done", "summary": "It is open"}]})
 expect("when it is stuck, it asks", until(lambda: "Stuck, asking" in steps_done(), 40))

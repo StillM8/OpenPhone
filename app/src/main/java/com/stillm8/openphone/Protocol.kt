@@ -44,6 +44,8 @@ sealed class Action {
 
     /** Waits for the user's answer, then the same task goes on. */
     data class Ask(val question: String) : Action()
+    /** One of our own pages, which ends the task. */
+    data class Own(val page: String, val say: String) : Action()
     data class Remember(val fact: String) : Action()
     data class Forget(val fact: String) : Action()
 }
@@ -136,6 +138,7 @@ Actions:
  look: get a screenshot next turn. Slow, so only when the element list is not enough
  point {id,caption}: only when the user asks to be shown how; ends the turn
  ask {question}: see above; put it last
+ own {page,say}: opens a page of OpenPhone, your own app, and tells the user what they wanted to know about it; ends the task
  drag {id,to_id} or {label,to_label} or {x,y,to_x,to_y}: takes one thing to another place, or moves a slider. "hold": true when it
    has to be long-pressed first, as for app icons and lists that can be sorted
  flick {x,y,to_x,to_y}: a quick stroke of a finger, to throw, slice, turn a page or swipe a card or a row away
@@ -344,6 +347,7 @@ Never enter passwords, PINs or one-time codes: use ask so the user can do it, th
             "wait" -> Action.Wait
             "done" -> Action.Done(o.optString("summary", "Done"), o.optBoolean("ok", true))
             "ask" -> Action.Ask(str("question"))
+            "own" -> Action.Own(str("page").trim().lowercase(), o.optString("say"))
             "remember" -> Action.Remember(str("text"))
             "forget" -> Action.Forget(str("text"))
             else -> throw IllegalArgumentException("Unknown action \"$name\"")

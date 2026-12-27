@@ -278,8 +278,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onAnswer() { wake?.look() }
     /** Not on a dark or locked phone, and not during a call. */
     override fun mayListen() = getSystemService(PowerManager::class.java).isInteractive && !locked() && getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL
-    override fun onReport() {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("page", "report"))
+    override fun onReport() = showOwn("report")
+    private fun showOwn(page: String) {
+        Log.i("OpenPhone", "Own page: $page")
+        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("page", Own.PAGES[page] ?: "HOME"))
     }
     override fun appNames() = apps.map { it.first }
 
@@ -311,6 +313,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     /** Something was typed outside a search field and may not have been sent yet. */
     private var draft: String? = null
+
+    private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
 
     override fun onStop() = stop()
     override fun onOpen() = warmUp()
@@ -373,6 +377,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private fun answer(task: String): String? {
         if (Past.asksLast(task)) return Config(this).past.lastOrNull()?.again(System.currentTimeMillis()) ?: "Nothing yet."
         val app = Past.asksApp(task) ?: return null
+        if (Own.isMe(app)) return "Yes, that’s me."
         val all = loadApps().map { it.first }
         AppNames.find(app, all)?.let { return "Yes, $it is on this phone." }
         val near = AppNames.similar(app, all)
@@ -433,6 +438,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 answer(task)?.let { text ->
                     working = false
                     main.post { if (id == run) overlay.showResult(text, stay = true) }
+                    return@execute
+                }
+                Own.asked(task)?.let { page ->
+                    working = false
+                    remember(task, "Opened my $page page")
+                    main.post { if (id == run) { overlay.showBubble(); showOwn(page) } }
                     return@execute
                 }
                 config.addRecent(task)
@@ -688,7 +699,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // Only what has to do with it. The rest is there to be looked up.
             val known = Notebook.relevant(all, goal)
             val label = appLabel(screen.pkg)
-            val prompt = "Apps on this phone: ${launchable().map { it.first }.distinct().sortedBy(String::lowercase).take(250).joinToString(", ")}\n" + defaults().let { if (it.isEmpty()) "" else "The user's default apps: $it\n" } + "\n" + (if (config.name == Names.DEFAULT) "" else "The user calls you ${config.name}.\n") + (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + (if (all.size > known.size) "\n(${all.size - known.size} more; use search)" else "") + "\n\n") +
+            val prompt = "Apps on this phone: ${launchable().map { it.first }.distinct().sortedBy(String::lowercase).take(250).joinToString(", ")}\n" + defaults().let { if (it.isEmpty()) "" else "The user's default apps: $it\n" } + Own.about(version, config.skills.size, config.notebook.size) + "\n" + (if (config.name == Names.DEFAULT) "" else "The user calls you ${config.name}.\n") + (if (known.isEmpty()) "" else "What you know about the user:\n" + known.joinToString("\n") { "- $it" } + (if (all.size > known.size) "\n(${all.size - known.size} more; use search)" else "") + "\n\n") +
                 (if (before.isEmpty()) "" else "What you did before, only for when the new task refers to it:\n" +
                 before.joinToString("\n") { "- ${Past.ago(it.at, System.currentTimeMillis())}: ${it.task} -> ${it.result.take(200)}" } + "\n" + before.last().let { last ->
                     (if (last.did.isEmpty()) "" else "Steps of the last one:\n" + last.did.joinToString("\n") { "  $it" } + "\n") +
@@ -772,6 +783,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     if (skill == null) history.add("Nothing learned under that name") else if (loaded.none { it.name == skill.name }) loaded = loaded + skill
                     ready = now
                     break
+                }
+                val own = step.action as? Action.Own ?: (step.action as? Action.OpenApp)?.takeIf { Own.isMe(it.name) }?.let { Action.Own("home", "") }
+                if (own != null) {
+                    main.post { if (id == run) showOwn(own.page) }
+                    finish(id, own.say.ifBlank { "This is my ${own.page} page." })
+                    return
                 }
                 if (step.action is Action.Ask) {
                     record = null
@@ -1339,6 +1356,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             is Action.Point -> a.caption
             is Action.Done -> a.summary
             is Action.Ask -> a.question
+            is Action.Own -> "Open OpenPhone, ${a.page}"
             is Action.Remember, is Action.Forget -> "Memory"
             is Action.Script -> what.ifEmpty { "Run a script" }
             is Action.Search -> "Look up ${a.query}"
