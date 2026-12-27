@@ -72,7 +72,7 @@ OpenPhone can also remember things you tell it to.
 - **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
 
 - **As scripts.** When a task goes much the same way each time, its skill gets a script. Next time that runs in one go, and if you ask in the same words, without waiting for the AI at all. If an app has changed, it goes on step by step and puts the script right.
-- **It keeps order.** Once a week while charging, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never touched.
+- **It keeps order.** While your phone charges, at most once a day, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never touched.
 - **In a notebook of its own.** It decides what to write down about an app, a gesture or a way that failed. Only the titles for the app in front go with a task; it looks up the rest when it needs it.
 
 Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
@@ -93,7 +93,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | **Bubble** | Tap to ask, hold to talk |
 | **Notch** | Choose a style under **Ways to open > Notch**. Tap to ask, hold to talk |
 | **Notification** | Talk, Type and Open, always one swipe away. Off by default |
-| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on under **Voice**. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or switch to "say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
+| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on under **Voice**. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or switch to "say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen, while a task runs or while an answer is open, unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |
@@ -141,12 +141,13 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 
 ## Your data
 
-- **Screen:** the text on your screen goes to the AI you chose while a task runs. A picture is sent only when the text isn't enough,
+- **Screen:** the text on your screen goes to the AI you chose while a task runs. While it works, a picture is sent only when the text isn't enough,
   never while a password field is showing, and you can turn pictures off. Either can include private content.
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
 - **Skills:** made from the steps of your tasks, and from what you tap and type while you show it something, which goes to your AI then. Passwords are left out.
+- **Pictures to learn from:** after a task with something new in it, up to four pictures of the pages it passed go to your AI, and one of the last page the first few times a script runs by itself. Never of banking or password apps or password fields. Turning pictures off, or learning, stops this.
 - **Notebook:** written by the AI about apps and gestures. Notes that look like passwords, PINs or card numbers are refused.
 - **Sign-in, keys, memory, notebook and skills** are encrypted on the phone with the Android Keystore.
 
@@ -169,7 +170,7 @@ The quickest way is **More > Tell us how it runs** in the app. It fills in your 
 
 ## Battery
 
-Without a wake phrase, OpenPhone does nothing until you open it. With one, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked.
+Without a wake phrase, OpenPhone does nothing until you open it. When a task has a question, the microphone opens for your answer, unless you switch that off under **Voice**. With a wake phrase, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked.
 The shorter the time it listens under **Voice**, the less it uses.
 
 ## Build it

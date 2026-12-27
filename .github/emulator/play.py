@@ -7,6 +7,7 @@ os.makedirs("out", exist_ok=True)
 asked, notes, problems = [], [], []
 plan = []  # answers for the next turns, when a test wants its own
 lessons = []  # and for the next notes to write
+checks, verdicts = [], []  # looks at what a script did, and what to say about them
 
 
 def pieces(prompt):
@@ -29,6 +30,9 @@ class FakeAI(BaseHTTPRequestHandler):
             shown = "has just shown it" in system
             reply = lessons.pop(0) if lessons else {"skill": {"name": "Say good night" if shown else "Play Dice Test", "when": "bedtime" if shown else "play the dice game",
                                "steps": ["Open \"Dice Test\"", "Tap the green button at 360,1300 until there are two dice", "Drag one onto the other"], "tips": ["Tapping the sky does nothing"]}}
+        elif system.startswith("You check"):
+            checks.append((text, pictures))
+            reply = verdicts.pop(0) if verdicts else {"ok": True}
         else:
             asked.append((text, pictures))
             reply = plan.pop(0) if plan else self.play(text, len(pictures))
@@ -151,7 +155,7 @@ sh(f"settings put secure enabled_accessibility_services {PKG}/.AgentService; set
 expect("the service runs", until(lambda: "AgentService" in sh("dumpsys activity services " + PKG), 40))
 time.sleep(4)
 sh(f"input keyevent 3; cmd package resolve-activity {GAME}")
-adb("logcat", "-G", "8M"); adb("logcat", "-c")
+sh("dumpsys battery set ac 1; dumpsys battery set status 2"); adb("logcat", "-G", "8M"); adb("logcat", "-c")
 
 say("play the dice game")
 expect("it played to the end", until(lambda: len(asked) >= 5, 60))
@@ -303,15 +307,23 @@ USE = {"steps": [{"action": "run", "what": "Read the page", "saved": "Read batte
 lessons[:] = [lesson("Look at the battery row", "battery row, power line", {"name": "Read battery row", "args": "", "from": 1})]
 settings("check my battery row", {"steps": [{"action": "run", "what": "Read the page", "code": READ, "then": "You are in {result}"}]})
 expect("a script can end the task by itself", until(lambda: "Script ended" in steps_done(), 60) and until(lambda: notes, 30) and len(asked) == 1)
+expect("pictures of the pages are there to learn from", bool(notes) and len(notes[0][2]) >= 1)
 expect("the script is there to learn from", bool(notes) and "Script 1 that it ran" in notes[0][1] and "No battery row" in notes[0][1] and "You are in Settings" in notes[0][1])
 expect("it is kept with the skill", until(lambda: "1 scripts" in steps_done(), 20))
 time.sleep(5)
 settings("show the battery row please", USE)
 expect("other words lead to the script", until(lambda: "ok=true" in steps_done() and "Script ended" in steps_done(), 60) and len(asked) == 1)
 expect("it sees the script but not its code", bool(asked) and '{"saved":"Read battery row"}' in asked[0][0] and "worked 1 times" in asked[0][0] and "No battery row" not in asked[0][0])
+expect("what it did is looked at", until(lambda: checks, 20) and "show the battery row please" in checks[0][0] and "You are in Settings" in checks[0][0] and len(checks[0][1]) == 1)
 time.sleep(6)
+verdicts[:] = [{"ok": False, "why": "This is the wrong page.", "code": READ + " // better"}]
 settings("show the battery row please")
 expect("the same words need no AI", until(lambda: "without the model" in steps_done(), 60) and not asked)
+expect("a wrong one is noticed", until(lambda: "Script checked, ok=false" in steps_done(), 20))
+time.sleep(2)
+shot("noticed")
+settings("show the battery row please", USE)
+expect("and put right, and not run blindly again", until(lambda: "Script ended" in steps_done(), 60) and len(asked) == 1 and "not tried yet" in asked[0][0])
 time.sleep(5)
 
 # One that no longer fits: it goes on by itself, and the script is put right.
@@ -336,26 +348,50 @@ expect("a third skill", until(lambda: "1 scripts" in steps_done(), 60))
 time.sleep(5)
 
 
-def press_text(text):
-    for _ in range(5):
-        xml = sh("uiautomator dump /sdcard/ui.xml >/dev/null; cat /sdcard/ui.xml")
-        m = re.search(rf'text="{text}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', xml)
-        if m:
-            a, b, c, d = map(int, m.groups())
-            sh(f"input tap {(a + c) // 2} {(b + d) // 2}")
-            return True
-        sh("input swipe 500 1600 500 800 300")
-        time.sleep(1)
-    return False
+# Questions: the microphone opens for them, and only for them.
+def heard():
+    return "listening for an answer" in steps_done()
 
+
+sh(f"pm grant {PKG} android.permission.RECORD_AUDIO")
+speech = "speech.RecognitionService" in sh("dumpsys package") or "RecognitionService" in sh("cmd package query-services -a android.speech.RecognitionService")
+settings("send the photo to sam", {"steps": [{"action": "ask", "question": "Which Sam do you mean?"}]}, {"steps": [{"action": "done", "summary": "Sent to Sam Khan"}]})
+expect("a question opens the microphone", until(heard, 25) or not speech)
+print("speech service:", speech, flush=True)
+shot("question")
+say("the second one")
+expect("the answer goes on with the same task", until(lambda: len(asked) >= 2, 30) and "Which Sam do you mean?" in asked[1][0] and "the second one" in asked[1][0])
+adb("logcat", "-c")
+time.sleep(5)
+shot("after-question")
+expect("no microphone when it is done", not heard())
+
+GIVE_UP = {"steps": [{"action": "done", "ok": False, "summary": "The page wants a code."}]}
+settings("open the secret page", GIVE_UP, GIVE_UP, {"steps": [{"action": "done", "summary": "It is open"}]})
+expect("when it is stuck, it asks", until(lambda: "Stuck, asking" in steps_done(), 40))
+time.sleep(3)
+shot("stuck")
+say("the code is on the fridge")
+expect("and goes on with what you say", until(lambda: len(asked) >= 3, 30) and "You were stuck: The page wants a code." in asked[2][0] and "on the fridge" in asked[2][0])
+time.sleep(4)
+
+# Added in the middle, and stopped with a word.
+settings("wait for me", *[{"steps": [{"action": "wait"}]}] * 12)
+until(lambda: len(asked) >= 2, 30)
+say("and read the battery row")
+expect("something can be added while it works", until(lambda: "the user added: and read the battery row" in (asked[-1][0] if asked else ""), 30))
+say("stop it")
+time.sleep(3)
+n = len(asked)
+time.sleep(4)
+expect("saying stop stops it", len(asked) == n and n < 12)
+plan.clear()
 
 # The curator.
 notes.clear()
 lessons[:] = [{"merge": [{"from": ["Look at the battery row", "See the network row", "Read the display row"], "name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"], "tips": []}]}]
+expect("three skills became one, by itself", until(lambda: "merged: 3" in steps_done(), 100) and bool(notes) and "put them in order" in notes[0][0] and "Look at the battery row" in notes[0][1])
 sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page skills")
-time.sleep(3)
-expect("the button to tidy up", press_text("Tidy up now"))
-expect("three skills became one", until(lambda: "merged: 3" in steps_done(), 30) and bool(notes) and "put them in order" in notes[0][0] and "Look at the battery row" in notes[0][1])
 time.sleep(3)
 shot("tidied")
 sh("input swipe 500 1700 500 500 300")

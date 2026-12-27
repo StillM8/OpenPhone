@@ -137,16 +137,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     may = if (!usable()) { unlocked = 0; false } else {
                         if (unlocked == 0L) unlocked = now
                         val fresh = now - unlocked < Config(this).listenSeconds * 1000L
-                        audio.mode == AudioManager.MODE_NORMAL && when (Config(this).listens) {
+                        audio.mode == AudioManager.MODE_NORMAL && (overlay.following || working && !overlay.asking || when (Config(this).listens) {
                             Config.Listens.HOME -> atHome
                             Config.Listens.UNLOCK -> fresh
                             Config.Listens.BOTH -> atHome || fresh
                             Config.Listens.ALWAYS -> true
-                        }
+                        })
                     }
                 }
                 may && !overlay.hearing && !Learn.recording
-            }, { if (!usable()) 60_000 else if (may) 400 else 3000 }, object : Wake.Events {
+            }, { if (!usable()) 60_000 else if (may || overlay.following || working) 400 else 3000 }, object : Wake.Events {
                 private fun buzz() = getSystemService(Vibrator::class.java).vibrate(VibrationEffect.createPredefined(VibrationEffect.EFFECT_CLICK))
                 override fun onName() { main.post { buzz(); warmUp(); overlay.assist(Ways.TALK) } }
                 override fun onBreath() { main.post { buzz(); warmUp(); overlay.breath() } }
@@ -267,10 +267,17 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     override fun onTask(text: String, others: List<String>) {
         // While a question is open, whatever the user says next is the answer.
-        if (waiting) { overlay.showStatus("Working…"); notes.add(spoken(text, others)); return }
         val shows = Skill.shows(text)
+        if (waiting && shows == null) {
+            if (Past.stops(text)) return stop()
+            overlay.showStatus("Working…"); notes.add(spoken(text, others)); return
+        }
         if (shows != null) onShow(shows) else start(text, others)
     }
+    /** An answer is open, so "Hey OpenPhone" works in any app until it closes. */
+    override fun onAnswer() { wake?.look() }
+    /** Not on a dark or locked phone, and not during a call. */
+    override fun mayListen() = getSystemService(PowerManager::class.java).isInteractive && !locked() && getSystemService(AudioManager::class.java).mode == AudioManager.MODE_NORMAL
     override fun onReport() {
         startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP).putExtra("page", "report"))
     }
@@ -282,8 +289,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** True while the running task has asked the user something. */
     @Volatile private var waiting = false
 
-    /** Asks and waits. Null when the user stopped the task or never answered. */
-    private fun askUser(id: Int, question: String): String? {
+    /** Asks and waits. Null when the user stopped the task or never answered, which ends it with [otherwise]. */
+    private fun askUser(id: Int, question: String, otherwise: String? = null): String? {
+        // Not over something the user is just saying.
+        if (!checkpoint(id)) return null
         waiting = true
         try {
             main.post { if (id == run) overlay.showQuestion(question) }
@@ -293,7 +302,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 Thread.sleep(100)
             }
         } finally { waiting = false }
-        finish(id, "Stopped, because this had no answer: $question")
+        finish(id, otherwise ?: "Stopped, because this had no answer: $question", ok = otherwise == null)
         return null
     }
 
@@ -309,6 +318,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onAdd(text: String, others: List<String>) {
         // "Watch me", in the middle of something that isn't working.
         Skill.shows(text)?.let { paused = false; return onShow(it) }
+        if (Past.stops(text)) return stop()
+        // It was over just before the user had finished talking.
+        if (!working) return start(text, others)
         notes.add(spoken(text, others)); paused = false
     }
     override fun onVoiceHelp(ask: Boolean) {
@@ -400,12 +412,15 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val config = Config(this)
             current = task
             working = id == run
+            // From now on the name is heard in every app, to add something.
+            wake?.look()
             said = task
             draft = null
             record = null
             did = CopyOnWriteArrayList()
             found = CopyOnWriteArraySet()
             setbacks = 0; steps = 0; moves = 0; scene = null
+            album.clear(); lastPage = ""
             loaded = emptyList(); if (ran.isNotEmpty()) ranBefore = ran.toList(); ran = CopyOnWriteArrayList()
             wishes = emptyList()
             corrected = if (Skill.corrects(task)) recentTurns().lastOrNull() else null
@@ -467,10 +482,14 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (step.action is Action.Script) {
                 loaded = listOfNotNull(Skill.script(config.skills, step.action.saved)?.first)
                 val out = script(id, step, step.action, "", config, history) ?: return true
+                if (!checkpoint(id)) return true
+                if (notes.isNotEmpty()) return false
                 val text = out.takeIf { it.ok }?.told(step.action.then)
                 if (text == null) { Log.i("OpenPhone", "Known script no longer fits, asking the model"); return false }
                 Log.i("OpenPhone", "Repeated a known script without the model")
-                judge(true); finish(id, text)
+                judge(true)
+                check(config, step.action, text, readScreen())
+                finish(id, text)
                 return true
             }
             when (act(id, step, now, false, config, history)) {
@@ -483,6 +502,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 }
             }
         }
+        if (!checkpoint(id)) return true
+        if (notes.isNotEmpty()) return false
         Log.i("OpenPhone", "Repeated a known task without the model")
         finish(id, "Done")
         return true
@@ -596,6 +617,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
         var looks = 0
         loaded = Skill.pick(config.skills, task)
         val fetched = LinkedHashMap<String, String>()
+        // Once, before giving up, the user is asked for a way on.
+        var stuck = false
+        fun unstuck(why: String): Boolean {
+            stuck = true
+            Log.i("OpenPhone", "Stuck, asking the user")
+            record = null
+            val reply = askUser(id, "I’m stuck. ${why.trim()} What should I do?", why) ?: return false
+            goal += "\nYou were stuck: $why\nThe user said: $reply"
+            said += "\n$reply"
+            wishes = wishes + reply
+            pushed = false; useless = 0; rounds.clear(); dead.clear()
+            return true
+        }
         turn@ while (turns < MAX_TURNS && looks < MAX_LOOKS) {
             if (!checkpoint(id)) return
             val screen = ready ?: settle()
@@ -642,6 +676,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 }
                 if (whole < 0.01f && effects.all { maxOf(it.first, it.second ?: 0f) <= Scene.STILL }) { useless++; setbacks++ } else useless = 0
                 if (useless == 3) seen += "\nNothing you did has had any effect for three turns. Look at the picture afresh: is there a message, a tutorial or a menu in the way? Is it another place, or a drag?"
+                if (useless >= 7 && !stuck) { if (!unstuck("Nothing I try here has any effect.")) return; made.clear(); sight = null; continue@turn }
                 if (useless >= 7) return finish(id, "Nothing I try here has any effect. Say “watch me” and show me how it’s done, and I’ll do it like that.", ok = false)
             }
             val shown = made.toList()
@@ -715,10 +750,13 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     delicate = false
                     val out = script(id, step, step.action, label, config, history) ?: return
                     if (step.part > 0 && out.ok) showParts(id)
+                    // The user may be in the middle of adding something.
+                    if (!checkpoint(id)) return
                     val text = if (out.ok && notes.isEmpty()) out.told(step.action.then) else null
                     // How a game ended has to be seen first.
                     if (text == null || readScreen().unreadable) break
                     if (alone && !delicate && Skill.script(config.skills, step.action.saved)?.second?.let { it.runs > 0 && "open(" in it.code } == true) config.savePlan(task, listOf(step))
+                    if (step.action.code.isBlank()) check(config, step.action, text, readScreen())
                     act(id, Step(Action.Done(text, true), "", false), readScreen(), false, config, history)
                     return
                 }
@@ -749,6 +787,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     history.add("You wanted to give up: ${step.action.summary}. Try a different route first.")
                     break
                 }
+                if (step.action is Action.Done && !step.action.ok && !stuck) { if (!unstuck(step.action.summary)) return; break }
                 if (step.part > 0) { parts.begin(step.part); showParts(id) }
                 // Once only: the AI may have finished a part without saying which steps belonged to it.
                 if (step.action is Action.Done && step.action.ok && !checked && parts.untouched.isNotEmpty()) {
@@ -763,6 +802,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (!visual && i == 0 && step.action !is Action.Done && step.action != Action.Wait) {
                     val times = rounds.merge("${now.outline()} ${step.action}", 1, Int::plus)!!
                     if (times >= 3) Log.i("OpenPhone", "Same step from the same page, time $times")
+                    if (times >= 4 && !stuck) { if (!unstuck("I keep going round in circles.")) return; break }
                     if (times >= 4) return finish(id, "I kept going round in circles, so I stopped. Try saying it another way.", ok = false)
                     if (times == 3) {
                         record = null
@@ -786,6 +826,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 }
                 val before = lastOutline
                 now = settle(leaving = now.pkg.takeIf { step.action is Action.OpenApp })
+                snap(now, config)
                 // A slow phone can take a moment to open a page. Waiting for it is quicker than asking again.
                 if (step.action is Action.Tap && now.outline() == before) now = change(id, before) ?: now
                 val label = scrolledTo
@@ -1187,7 +1228,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             if (next == Next.ASK_AGAIN) error(log.lastOrNull() ?: "That didn't work")
             count++
             // A page needs to come to rest before the next look at it. A game doesn't.
-            if (!now.unreadable || a is Action.OpenApp || a == Action.Back || a == Action.Home) settle(leaving = now.pkg.takeIf { a is Action.OpenApp })
+            if (!now.unreadable || a is Action.OpenApp || a == Action.Back || a == Action.Home) snap(settle(leaving = now.pkg.takeIf { a is Action.OpenApp }), config)
             return null
         }
 
@@ -1665,7 +1706,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private val learning get() = lessons.get()
 
     /** A short task that went well needs no notes, and neither does one that went by them. */
-    private fun worthKeeping() = steps > 0 && (corrected != null || wishes.isNotEmpty()) || moves >= GAME_MOVES || steps >= 2 && setbacks > 0 || steps >= 5 && loaded.none { it.scripts.isNotEmpty() } ||
+    private fun worthKeeping() = (setbacks > 0 || corrected != null || wishes.isNotEmpty() || current.trim().lowercase() !in Config(this).dull) && worthy()
+
+    private fun worthy() = steps > 0 && (corrected != null || wishes.isNotEmpty()) || moves >= GAME_MOVES || steps >= 2 && setbacks > 0 || steps >= 2 && loaded.none { it.scripts.isNotEmpty() } ||
         // A script that did it and isn't kept yet.
         steps >= 2 && ran.any { r -> r.ok && Config(this).skills.none { s -> s.scripts.any { it.same(r.code) } } }
 
@@ -1687,17 +1730,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val picture = scene?.takeIf { moves > 0 }
         val inUse = loaded.map { it.name }
         val scripts = ran.toList()
+        val pages = album.toList()
         val wanted = wishes.joinToString("") { "\nWhile it worked, the user said: $it" } + (corrected?.let { "\nThis set right the task before: ${it.task} -> ${it.result.take(200)}\nWhat it had done then:\n" + it.did.joinToString("\n") { s -> "- $s" } }.orEmpty())
         val app = runCatching { readScreen().pkg }.getOrDefault("")
         lessons.incrementAndGet(); boost()
         Thread {
             try {
-                study(config, past, picture, app, wanted, inUse, scripts)?.let { s -> main.post { Toast.makeText(this, "I’ll remember how to do this: ${s.name}" + if (s.scripts.isEmpty()) "" else ", with a script", Toast.LENGTH_LONG).show() } }
+                val skill = study(config, past, picture, app, wanted, inUse, scripts, pages)
+                if (skill == null || skill.scripts.isEmpty()) config.dull += past.task.trim().lowercase()
+                main.post { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) }
             } catch (e: Exception) { Log.w("OpenPhone", "Nothing learned: ${e.javaClass.simpleName}") } finally { lessons.decrementAndGet() }
         }.start()
     }
 
-    private fun study(config: Config, past: Past, picture: Scene?, app: String, wanted: String = "", inUse: List<String> = emptyList(), scripts: List<Ran> = emptyList()): Skill? {
+    private fun study(config: Config, past: Past, picture: Scene?, app: String, wanted: String = "", inUse: List<String> = emptyList(), scripts: List<Ran> = emptyList(), pages: List<Scene> = emptyList()): Skill? {
         val last = scripts.takeLast(4)
         // The notes it went by come first: when they were lacking, those are the ones to improve.
         val near = (config.skills.filter { it.name in inUse } + Skill.pick(config.skills, past.task, if (picture != null) app else "", 2)).distinctBy { it.name }.take(3)
@@ -1706,7 +1752,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             (if (picture == null) "" else "\nx,y are pixels of a picture of ${picture.width}x${picture.height}. The one you get is the last.") +
             (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) }) +
             last.mapIndexed { i, r -> "\n\nScript ${i + 1} that it ran, \"${r.name}\", with args ${r.args}: ${if (r.ok) "it worked and returned" else "it stopped with"} ${r.result.take(300)}\n${r.code.take(Skill.LONGEST)}" }.joinToString("")
-        return keep(config, Skill.parse(persist { brain(config).ask(prompt, listOfNotNull(picture?.jpeg(60)), Skill.LEARN) }, if (packageManager.getLaunchIntentForPackage(app) == null) "" else app, false, System.currentTimeMillis(), last))
+        return keep(config, Skill.parse(persist { brain(config).ask(prompt, if (picture != null) listOf(picture.jpeg(60)) else pages.map { it.jpeg(45) }, Skill.LEARN) }, if (packageManager.getLaunchIntentForPackage(app) == null) "" else app, false, System.currentTimeMillis(), last))
     }
 
     private fun keep(config: Config, skill: Skill?): Skill? {
@@ -1719,32 +1765,70 @@ class AgentService : AccessibilityService(), Overlay.Host {
         return skill
     }
 
-    /** Puts what it learned in order. Only once a week and while charging, or when the user asks. True when notes were merged. */
-    fun tidy(done: (String) -> Unit = {}) {
+    /** Pictures of the pages a task went through, to learn from how the app looks. Kept in memory until the next task. */
+    private val album = CopyOnWriteArrayList<Scene>()
+    private var lastPage = ""
+
+    private fun mayLook(now: Screen, config: Config) = config.learns && config.sendScreenshots && !now.hasPassword && now.pkg != packageName && !Policy.blockedApp(now.pkg) && !Policy.moneyApp(now.pkg)
+
+    /** Takes a picture of [now] on the side, without holding up the task. */
+    private fun snap(now: Screen, config: Config) {
+        if (!mayLook(now, config) || now.unreadable || album.size >= PAGES || loaded.any { it.scripts.isNotEmpty() } || now.outline() == lastPage) return
+        lastPage = now.outline()
+        val into = run
+        Thread { runCatching {
+            val picture = capture(hidden = false)
+            // By now another page may be open, one that must not be in it.
+            if (picture != null && into == run && mayLook(readScreen(), config) && album.size < PAGES) album += Scene.of(picture, PICTURE)
+        } }.start()
+    }
+
+    /** Looks at what a script left on the screen, the first few times it runs without the AI looking, and puts it right when it was wrong. */
+    private fun check(config: Config, a: Action.Script, told: String, now: Screen) {
+        val r = Skill.script(config.skills, a.saved)?.second ?: return
+        if (r.runs > Skill.CHECKS || !mayLook(now, config)) return
+        val picture = capture(hidden = false)?.let { Scene.of(it, PICTURE) } ?: return
+        val task = current
+        lessons.incrementAndGet(); boost()
+        Thread {
+            try {
+                val reply = persist { brain(config).ask("The task: $task\nWhat the user was told: $told\nThe script, with args ${a.args}:\n${r.code}", listOf(picture.jpeg(55)), Skill.CHECK) }
+                val o = org.json.JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
+                val ok = o.optBoolean("ok", true)
+                Log.i("OpenPhone", "Script checked, ok=$ok")
+                if (!ok) {
+                    synchronized(skillLock) { config.skills = Skill.wrong(config.skills, a.saved, o.optString("code")) }
+                    config.dropPlan(a.saved)
+                    // The user was told something else, so this can't stay unsaid.
+                    val why = o.optString("why").trim().take(200)
+                    main.post { if (!working && current == task) overlay.showResult("That may not have worked. $why", failed = true) }
+                }
+            } catch (e: Exception) { Log.w("OpenPhone", "Script not checked: ${e.javaClass.simpleName}") } finally { lessons.decrementAndGet() }
+        }.start()
+    }
+
+    /** Puts what it learned in order, by itself: at most once a day, while charging, and only when there is something new. */
+    private fun tidy() {
         val config = Config(this)
-        config.tidied = System.currentTimeMillis()
         lessons.incrementAndGet()
         Thread {
-            val text = try {
+            try {
                 synchronized(skillLock) { config.skills = Curator.sweep(config.skills, System.currentTimeMillis()) }
-                val some = Curator.cluster(config.skills)
+                val some = Curator.cluster(config.skills).takeIf { l -> l.joinToString("\n") { it.name } != config.curated }.orEmpty()
                 val m = if (some.isEmpty()) null else Curator.parse(persist { brain(config).ask("The notes:\n\n" + some.joinToString("\n\n") { it.write() }, emptyList(), Curator.PROMPT) }, some, System.currentTimeMillis())
+                if (some.isNotEmpty()) { config.curated = some.joinToString("\n") { it.name }; config.tidied = System.currentTimeMillis() }
                 val fits = m != null && synchronized(skillLock) {
                     // Something may have been learned in the meantime.
                     val now = config.skills
                     (m.old.all { it in now } && Curator.apply(now, m) != now).also { if (it) { config.skills = Curator.apply(now, m); config.merged = m } }
                 }
                 Log.i("OpenPhone", "Skills put in order, merged: ${if (fits) m!!.old.size else 0}")
-                if (fits) "${m!!.old.size} skills became ${m.made.size}" else "Everything is in order"
-            } catch (e: Exception) { Log.w("OpenPhone", "Not tidied: ${e.javaClass.simpleName}"); "That didn’t work. Check your connection and try again" } finally { lessons.decrementAndGet() }
-            main.post { done(text) }
+            } catch (e: Exception) { Log.w("OpenPhone", "Not tidied: ${e.javaClass.simpleName}") } finally { lessons.decrementAndGet() }
         }.start()
     }
 
     private val tidyUp = Runnable {
         val config = Config(this); val now = System.currentTimeMillis()
-        // The first week begins now, so nothing is touched right after installing.
-        if (config.tidied == 0L) config.tidied = now
         if (config.learns && !working && learning == 0 && now - config.tidied > Curator.EVERY && getSystemService(BatteryManager::class.java).isCharging) tidy()
     }
 
@@ -1863,6 +1947,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         const val SEE_MS = 2500L
         /** Seconds to stop something the user asked to send. */
         const val COUNTDOWN = 4
+        /** How many pages of a task are looked at afterwards. */
+        private const val PAGES = 4
         const val ANSWER_MS = 3 * 60_000L
         const val FOLLOW_UP_MS = 10 * 60_000L
         const val BLOCKED = "I don't operate password or authenticator apps. Please do that part yourself."

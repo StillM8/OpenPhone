@@ -10,7 +10,7 @@ import org.json.JSONObject
  */
 object Curator {
     private const val DAY = 86_400_000L
-    const val EVERY = 7 * DAY
+    const val EVERY = DAY
     private const val UNUSED = 30 * DAY
     /** Fewer on one app are no trouble. */
     private const val ENOUGH = 3

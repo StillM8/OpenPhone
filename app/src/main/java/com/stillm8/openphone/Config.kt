@@ -184,6 +184,11 @@ class Config(context: Context) {
         get() = runCatching { JSONArray(secret("memory")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())
         set(v) = setSecret("memory", if (v.isEmpty()) "" else JSONArray(v).toString())
 
+    /** When a task has a question, the microphone opens by itself. */
+    var answersByVoice: Boolean
+        get() = prefs.getBoolean("answersByVoice", true)
+        set(v) = prefs.edit().putBoolean("answersByVoice", v).apply()
+
     /** Google's online recognition hears far better; the small one on the phone keeps the voice on the phone. */
     var speechOnPhone: Boolean
         get() = prefs.getBoolean("speechOnPhone", false)
@@ -206,6 +211,12 @@ class Config(context: Context) {
     /** Steps that completed this task before, so it can be repeated without a model. */
     fun plan(task: String): List<Step>? = plans().optString(task.trim().lowercase()).takeIf { it.isNotEmpty() }
         ?.let { runCatching { Protocol.parseAll(it, 12) }.getOrNull() }
+
+    /** Tasks that ran [script] by themselves go by the AI again. */
+    fun dropPlan(script: String) = plans().let { all ->
+        all.keys().asSequence().toList().filter { k -> runCatching { Protocol.parseAll(all.getString(k), 12).any { (it.action as? Action.Script)?.saved.equals(script, true) } }.getOrDefault(false) }.forEach { all.remove(it) }
+        setSecret("plans", if (all.length() == 0) "" else all.toString())
+    }
 
     fun savePlan(task: String, steps: List<Step>) {
         // It has to start by opening an app; otherwise it depends on whatever happened to be on screen.
@@ -231,6 +242,16 @@ class Config(context: Context) {
         get() = Skill.decode(secret("skills"))
         set(v) = setSecret("skills", if (v.isEmpty()) "" else Skill.encode(v))
 
+    /** Tasks there is nothing to learn from, so that isn't asked every time. */
+    var dull: List<String>
+        get() = secret("dull").lines().filter { it.isNotEmpty() }
+        set(v) = setSecret("dull", v.distinct().takeLast(60).joinToString("\n"))
+
+    /** The skills that were looked through the last time. Without new ones there is nothing to put in order. */
+    var curated: String
+        get() = secret("curated")
+        set(v) = setSecret("curated", v)
+
     /** When what it learned was last put in order, and what was merged then. */
     var tidied: Long
         get() = prefs.getLong("tidied", 0)
@@ -244,7 +265,7 @@ class Config(context: Context) {
         get() = Notebook.decode(secret("notebook"))
         set(v) = setSecret("notebook", if (v.isEmpty()) "" else Notebook.encode(v))
 
-    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("notebook").apply()
+    fun forget() = prefs.edit().remove("plans").remove("recent").remove("past").remove("skills").remove("merged").remove("dull").remove("curated").remove("notebook").apply()
 
     /** Random ID for this installation, required by Sign in with ChatGPT. */
     val hostId: String

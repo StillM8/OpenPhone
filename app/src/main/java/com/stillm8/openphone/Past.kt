@@ -15,10 +15,15 @@ data class Past(val at: Long, val task: String, val result: String, val did: Lis
             "what did (?:you|it) (?:find|say)(?: again)?|show (?:me )?(?:the |your )?last (?:result|answer|task)(?: again)?|show (?:me )?(?:that|it) again)$", I)
         private val HAVE = Regex("^(?:is (?:the )?(.+?)(?: app)? (?:installed|on (?:my|this|the) phone)|do i have (?:the )?(.+?)(?: app)?(?: installed| on (?:my|this) phone))$", I)
 
+        private val STOP = Regex("^(?:(?:hey|hi|ok|okay)[ ,]+\\S+[ ,]+)?(?:please )?(?:stop|cancel|abort|never ?mind|forget it)(?: (?:it|that|this|now|please|the task|right now))*$", I)
+
         private fun plain(task: String) = task.trim().trimEnd('.', '!', '?').trim()
 
         /** Only plain questions about the last task. "Show me the last message" is for the AI. */
         fun asksLast(task: String) = LAST.matches(plain(task))
+
+        /** Said while it works, or as the answer to a question. "Stop the music" is something to do. */
+        fun stops(words: String) = STOP.matches(plain(words))
 
         /** The app somebody wants to know about, or null. */
         fun asksApp(task: String) = HAVE.find(plain(task))?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }

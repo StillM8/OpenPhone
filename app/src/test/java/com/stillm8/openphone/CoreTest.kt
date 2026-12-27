@@ -66,6 +66,10 @@ class CoreTest {
         var all = Skill.ran(listOf(s), "order", false); assertEquals(1, all[0].scripts[0].failed)
         all = Skill.ran(all, "Order", true); assertEquals(0, all[0].scripts[0].failed); assertEquals(2, all[0].scripts[0].runs)
         repeat(3) { all = Skill.ran(all, "Order", false) }; assertEquals(listOf("Other"), all[0].scripts.map { it.name })
+        listOf("stop", "Stop it.", "hey Jarvis, stop", "never mind", "please cancel that").forEach { assertTrue(it, Past.stops(it)) }
+        listOf("stop the music", "cancel my order", "no", "don't stop", "add milk").forEach { assertFalse(it, Past.stops(it)) }
+        // Looked at afterwards and found wrong: put right when that is known, otherwise counted as a failure.
+        assertEquals(Routine("Other", "", "open('Shop'); tap('Orders')"), Skill.wrong(listOf(s), "other", "open('Shop'); tap('Orders')")[0].scripts[1]); assertEquals(1, Skill.wrong(listOf(s), "Order", "")[0].scripts[0].failed)
         assertTrue(Skill.plain("""{"what":"rice"}""", "Order Rice")); assertFalse(Skill.plain("""{"day":"2026-12-28"}""", "book it for tomorrow")); assertTrue(Skill.plain("{}", "x"))
         val step = Protocol.parse("""{"action":"run","what":"Order it","saved":"Order","args":{"what":"rice"},"then":"Ordered: {result}"}""")
         assertEquals(step, Protocol.parseAll(Protocol.encode(listOf(step))).single())

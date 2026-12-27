@@ -75,6 +75,9 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onWatched(done: Boolean)
         /** The user wants to tell the makers that something went wrong. */
         fun onReport()
+        fun onAnswer()
+        /** Whether the microphone may open by itself right now. */
+        fun mayListen(): Boolean
         /** Android has cut the service off, so nothing can be shown any more. */
         fun onLost() {}
         /** The user dropped the bubble on the ×. */
@@ -84,7 +87,7 @@ class Overlay(private val context: Context, private val host: Host) {
     private val wm = context.getSystemService(WindowManager::class.java)
     private val config = Config(context)
     private val ui = Style(context)
-    private var panel: View? = null
+    @Volatile private var panel: View? = null
     private var mark: View? = null
     private var answer: ((Boolean) -> Unit)? = null
     private var recognizer: SpeechRecognizer? = null
@@ -629,6 +632,13 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun hideBin() { bin?.let { drop(it) }; bin = null }
 
+    /** True while something waits for Allow or Stop. */
+    val asking get() = answer != null
+
+    /** True while an answer is open that the user can go on from. */
+    @Volatile private var followed: View? = null
+    val following get() = followed != null && followed === panel
+
     /** True while nothing is going on, whether or not the bubble shows. */
     private var idle = false
 
@@ -916,7 +926,6 @@ class Overlay(private val context: Context, private val host: Host) {
         if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
         val (view, heard, wave) = listeningPanel(add, if (again) "Say that again" else "Listening…")
         var ready = false
-        var last = ""
         fun fallBack(why: String) {
             if (panel !== view) return
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
@@ -937,30 +946,37 @@ class Overlay(private val context: Context, private val host: Host) {
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         // A speech service that starts and then goes quiet would otherwise hold the microphone for good.
         view.postDelayed({ if (panel === view) { Log.w("OpenPhone", "Voice: never finished"); dismiss(add) } }, 60_000)
+        recognise(service, view, { heard.text = it }, wave, { ready = true }, { said, others -> send(said, add, others) }, ::nothing, ::fallBack)
+    }
+
+    /** Listens for [view], for as long as that is what is open. [onSaid] also gets what else it may have been. */
+    private fun recognise(service: android.content.ComponentName?, view: View, onWords: (String) -> Unit, wave: WaveView, onReady: () -> Unit, onSaid: (String, List<String>) -> Unit, nothing: () -> Unit, fallBack: (String) -> Unit) {
+        var last = ""
+        recognizer?.destroy()
         recognizer = (if (service != null) SpeechRecognizer.createSpeechRecognizer(context, service) else SpeechRecognizer.createSpeechRecognizer(context)).apply {
             setRecognitionListener(object : RecognitionListener {
                 fun words(b: Bundle?) = b?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
-                override fun onPartialResults(partial: Bundle?) { Speech.soFar(words(partial).firstOrNull(), partial?.getString("android.speech.extra.UNSTABLE_TEXT")).let { if (it.isNotEmpty()) { last = it; heard.text = it } } }
+                override fun onPartialResults(partial: Bundle?) { Speech.soFar(words(partial).firstOrNull(), partial?.getString("android.speech.extra.UNSTABLE_TEXT")).let { if (it.isNotEmpty() && panel === view) { last = it; onWords(it) } } }
                 override fun onResults(results: Bundle?) {
                     if (panel !== view) return
-                    ready = true
+                    onReady()
                     val final = words(results)
                     Log.i("OpenPhone", "Voice: final=${final.isNotEmpty()}, on screen=${last.isNotEmpty()}")
                     // Google sometimes ends with an empty answer after showing the words, so those count then.
                     when {
-                        final.isNotEmpty() -> send(final.first(), add, final.drop(1))
-                        last.isNotEmpty() -> send(last, add, emptyList())
+                        final.isNotEmpty() -> onSaid(final.first(), final.drop(1))
+                        last.isNotEmpty() -> onSaid(last, emptyList())
                         else -> nothing()
                     }
                 }
                 override fun onError(error: Int) {
                     if (panel !== view) return
                     if (error != SpeechRecognizer.ERROR_NO_MATCH && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) return fallBack("error $error")
-                    ready = true
-                    if (last.isNotEmpty()) send(last, add, emptyList()) else nothing()
+                    onReady()
+                    if (last.isNotEmpty()) onSaid(last, emptyList()) else nothing()
                 }
-                override fun onReadyForSpeech(params: Bundle?) { ready = true }
-                override fun onBeginningOfSpeech() { ready = true }
+                override fun onReadyForSpeech(params: Bundle?) { onReady() }
+                override fun onBeginningOfSpeech() { onReady() }
                 override fun onRmsChanged(rmsdB: Float) { wave.target = ((rmsdB + 2) / 12).coerceIn(0f, 1f) }
                 override fun onBufferReceived(buffer: ByteArray?) = Unit
                 override fun onEndOfSpeech() = Unit
@@ -970,6 +986,33 @@ class Overlay(private val context: Context, private val host: Host) {
             val language = if (service != null) Speech.language(context, config) else config.speechLanguage.ifEmpty { null }
             startListening(Speech.request(language, host.appNames()))
         }
+    }
+
+    /** Opens the microphone for a question that is already on screen. When that isn't possible, the question simply stays, with its field and its microphone button. */
+    private fun listenHere(view: View, words: TextView, wave: WaveView, hint: String, round: Int = 1, online: Boolean = !config.speechOnPhone) {
+        if (panel !== view) return
+        val service = if (online) Speech.online(context) else null
+        fun quiet() {
+            if (panel !== view) return
+            recognizer?.destroy(); recognizer = null
+            hearing = false
+            wave.visibility = View.GONE; words.text = hint; words.setTextColor(Tone.TEXT3)
+            // The name works from here on.
+            host.onAnswer()
+        }
+        if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return quiet()
+        Log.i("OpenPhone", "Voice: listening for an answer, round $round")
+        var ready = false; var over = false
+        fun next(run: () -> Unit) { if (!over && panel === view) { over = true; run() } }
+        fun fallBack(why: String) = next {
+            Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
+            if (service != null) listenHere(view, words, wave, hint, round, online = false) else quiet()
+        }
+        view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
+        view.postDelayed({ next(::quiet) }, 60_000)
+        // The question takes a moment to read, so it listens a second time before it leaves it to a tap.
+        recognise(service, view, { words.text = it; words.setTextColor(Tone.TEXT) }, wave, { ready = true }, { said, others -> next { send(said, false, others) } },
+            { next { if (round < 2) view.postDelayed({ listenHere(view, words, wave, hint, round + 1, online) }, 300) else quiet() } }, ::fallBack)
     }
 
     /** A slim pill: what is happening, plus Add and Stop. */
@@ -1112,29 +1155,43 @@ class Overlay(private val context: Context, private val host: Host) {
 
     private fun clearMark() { mark?.let { drop(it) }; mark = null }
 
-    /** The task waits for the answer, which goes through the same field and microphone. */
-    fun showQuestion(text: String) = showResult(text, stay = true, hint = "Answer…") { host.onStop() }.also { alert() }
+    /** The task waits for the answer, so the microphone opens by itself. It never does when a task is over. */
+    fun showQuestion(text: String) {
+        val listens = config.answersByVoice && host.mayListen() && context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        showResult(text, stay = true, hint = "Answer…", listens = listens) { host.onStop() }
+        alert()
+    }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, onClose: () -> Unit = { showBubble() }) {
         adding = false
         val result = label(text, 6).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
             setLineSpacing(0f, 1.15f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
+        val words = field(if (listens) "Listening…" else hint) { host.onOpen(); showType(false) }
+        val wave = if (listens) WaveView(context).apply { layoutParams = ui.lp(dp(56), dp(26), left = 8, bottom = 8) } else null
         val view = box().apply {
             addView(bar(
-                field(hint) { host.onOpen(); showType(false) },
+                words,
                 ui.round(R.drawable.ic_close, "Close") { onClose() },
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { host.onOpen(); showListening(false) },
             ))
             addView(result)
+            wave?.let { addView(it) }
             if (lines.isNotEmpty()) addView(ui.column(*lines.map { row(it) }.toTypedArray()).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
             if (failed) addView(ui.row(chip("Report this") { showBubble(); host.onReport() }).apply { setPadding(dp(4), 0, 0, dp(6)) })
         }
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
         movable(result, anchor = true)
+        followed = view
+        host.onAnswer()
+        if (wave != null) {
+            hearing = true
+            // After the sound that asks for attention, and once the wake phrase has let go of the microphone.
+            view.postDelayed({ listenHere(view, words, wave, hint) }, 600)
+        }
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, 12_000L + text.length * 50L + lines.size * 1000L)
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L)
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */

@@ -918,6 +918,7 @@ class MainActivity : Activity() {
 
     private fun skills() = plain("Skills").apply {
         addView(Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.learns) "learns" else "doesn’t learn") { config.learns = !config.learns }, " from what worked, so next time it goes there directly.") })
+        addView(hint("It does this by itself: it looks at how a task went, writes scripts and checks them, and keeps everything in order while your phone charges."))
         val (away, list) = config.skills.reversed().partition { it.away }
         fun mono(code: String) = ui.text(code, 12, Tone.TEXT3).apply { typeface = android.graphics.Typeface.MONOSPACE }
         fun card(s: Skill) {
@@ -935,10 +936,6 @@ class MainActivity : Activity() {
         }
         list.forEach(::card)
         val merged = config.merged?.takeIf { m -> m.made.all { it.name in list.map(Skill::name) } }
-        if (list.size > 1) addView(item("Tidy up now", "Merges skills that belong together. It also does this once a week while charging", end = chevron()) {
-            val service = AgentService.running
-            if (service == null) toast("Turn on See and tap first") else { toast("Tidying up…"); service.tidy { if (!isDestroyed) { toast(it); if (page == Page.SKILLS) render() } } }
-        }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
         if (merged != null) addView(careful("Undo the last tidy-up", merged.old.joinToString(", ") { it.name }, "Tap again to undo it") { config.skills = Curator.undo(config.skills, merged); config.merged = null; render() })
         if (away.isNotEmpty()) {
             addView(ui.text("Put away", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
@@ -962,7 +959,7 @@ class MainActivity : Activity() {
             if (service == null) toast("Turn on See and tap first") else { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); holder.postDelayed({ service.onShow("") }, 500) }
         }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 24) })
         addView(hint("Do it once yourself, then press Done. Or say “watch me”, or “when I say good night, do this”. What you tap and type, and pictures of apps without text, go to your AI. Passwords never do.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) })
-        addView(hint("Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
+        addView(hint("To learn, it also sends your AI up to four pictures of the pages a task went through, never of banking or password apps. Turn pictures off under Safety to stop that. Skills are kept encrypted on this phone. Sending, paying and other things that matter are still asked about."))
     }
 
     /** Everything a report needs to be of use, without anything the user said or had on screen. */
@@ -1021,14 +1018,14 @@ class MainActivity : Activity() {
                 if (config.listens == Config.Listens.BOTH || config.listens == Config.Listens.UNLOCK) all += listOf(if (config.listens == Config.Listens.BOTH) ", and " else ", ", Word("${config.listenSeconds} seconds", seconds), " after I unlock")
                 all += listOf(".\n\nI’ll ", Word(if (config.oneBreath) "say it all in one go" else "pause after the name") { startBreath(!config.oneBreath) }, ". ", Word("Stop listening for it") { config.wake = false; changed() }, ".\n\n")
             } else all += listOf("It listens only when I open it. ", Word("Let me call it by name") { startWake() }, ".\n\n")
-            all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { config.speechOnPhone = !config.speechOnPhone }, " writes it down.")
+            all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { config.speechOnPhone = !config.speechOnPhone }, " writes it down.\n\nWhen it has a question, it ", Word(if (config.answersByVoice) "opens the microphone" else "waits for my tap") { config.answersByVoice = !config.answersByVoice }, ".")
             all
         }
         addView(WaveView(context).apply { target = if (config.wake) 0.35f else 0.05f; layoutParams = ui.lp(FILL_WIDTH, ui.dp(64), bottom = 14) })
         addView(line)
         addView(hint(listOfNotNull(
             "Your phone is giving it silence instead of sound right now.".takeIf { config.wake && Wake.muted },
-            "The name is heard on this phone only. Android shows a green microphone while it listens.".takeIf { config.wake },
+            "It also works while a task runs, to add something or say stop, and while an answer is open. The name is heard on this phone only. Android shows a green microphone while it listens.".takeIf { config.wake },
             "“All in one go” is English only and makes more mistakes.".takeIf { config.wake },
             if (config.speechOnPhone) "Your phone’s own service usually keeps your voice here, but makes more mistakes." else "Google understands best. What you say to it goes to Google.",
         ).joinToString(" ")).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22) })
