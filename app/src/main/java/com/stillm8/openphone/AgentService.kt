@@ -419,6 +419,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     loop(id, task, others, null, null, history)
                 }
             } catch (e: Exception) {
+                if (e is IOException) loaded = emptyList() // not the fault of what it knew
                 finish(id, if (e is IOException) "The internet connection kept dropping. Say “carry on” to continue." else "Stopped: ${e.message ?: e.javaClass.simpleName}", ok = false)
             } finally { runCatching { follow(false) } }
         }
@@ -1095,7 +1096,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 Action.How.DRAG -> touch(listOf(GestureDescription.StrokeDescription(carry(a), 0, DRAG_MS)))
                 // As in a real hand, letting go while still moving is what throws it.
                 Action.How.FLICK -> touch(listOf(GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }, 0, 110)))
-                Action.How.HOLD -> lift(a)
+                Action.How.HOLD -> touch(listOf(GestureDescription.StrokeDescription(carry(a, 2f, 0.9f), 0, HOLD_MS)))
             }
         }
         is Action.Pinch -> {
@@ -1286,42 +1287,31 @@ class AgentService : AccessibilityService(), Overlay.Host {
      * A finger that picks something up, takes it along and drops it. A stroke runs at one speed all along, so trembling a pixel to and
      * fro at both ends is what makes it rest there. Many games miss a piece that leaves at once.
      */
-    private fun carry(a: Action.Drag) = Path().apply {
+    private fun carry(a: Action.Drag, before: Float = 0.25f, after: Float = 0.25f) = Path().apply {
         val far = hypot((a.toX - a.x).toFloat(), (a.toY - a.y).toFloat())
-        val rest = (far / 4).toInt().coerceIn(10, 400)
-        fun tremble(x: Float, y: Float) = repeat(rest / 2) { lineTo(x + 1, y); lineTo(x, y) }
+        // [before] and [after] are how long it rests, next to how long the way takes.
+        fun tremble(x: Float, y: Float, part: Float) = repeat((far * part / 2).toInt().coerceAtLeast(5)) { lineTo(x + 1, y); lineTo(x, y) }
         moveTo(a.x.toFloat(), a.y.toFloat())
-        tremble(a.x.toFloat(), a.y.toFloat())
+        tremble(a.x.toFloat(), a.y.toFloat(), before)
         lineTo(a.toX.toFloat(), a.toY.toFloat())
-        tremble(a.toX.toFloat(), a.toY.toFloat())
-    }
-
-    /** Holds until the thing is picked up, and then takes it along without the finger ever leaving the screen. */
-    private fun lift(a: Action.Drag): Boolean {
-        val hold = GestureDescription.StrokeDescription(Path().apply { moveTo(a.x.toFloat(), a.y.toFloat()) }, 0, 750, true)
-        return touch(listOf(hold), listOf(hold.continueStroke(Path().apply {
-            moveTo(a.x.toFloat(), a.y.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat())
-            // Places make room for it only once it rests over them.
-            repeat((hypot((a.toX - a.x).toFloat(), (a.toY - a.y).toFloat()) / 2).toInt().coerceIn(20, 600)) { lineTo(a.toX + 1f, a.toY.toFloat()); lineTo(a.toX.toFloat(), a.toY.toFloat()) }
-        }, 0, 1100, false)))
+        tremble(a.toX.toFloat(), a.toY.toFloat(), after)
     }
 
     /** Touches the screen with our own panel out of the way. */
-    private fun touch(vararg parts: List<GestureDescription.StrokeDescription>): Boolean {
+    private fun touch(strokes: List<GestureDescription.StrokeDescription>): Boolean {
         val latch = CountDownLatch(1)
         var ok = false
         onMain { overlay.setTouchable(false) }
         Thread.sleep(50)
-        fun send(n: Int) {
+        main.post {
             val sent = runCatching {
-                dispatchGesture(GestureDescription.Builder().apply { parts[n].forEach { addStroke(it) } }.build(), object : GestureResultCallback() {
-                    override fun onCompleted(d: GestureDescription?) { if (n < parts.lastIndex) send(n + 1) else { ok = true; latch.countDown() } }
+                dispatchGesture(GestureDescription.Builder().apply { strokes.forEach { addStroke(it) } }.build(), object : GestureResultCallback() {
+                    override fun onCompleted(d: GestureDescription?) { ok = true; latch.countDown() }
                     override fun onCancelled(d: GestureDescription?) = latch.countDown()
                 }, null)
             }.getOrDefault(false)
             if (!sent) latch.countDown()
         }
-        main.post { send(0) }
         latch.await(6, TimeUnit.SECONDS)
         onMain { overlay.setTouchable(true) }
         return ok
@@ -1350,7 +1340,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** The screen as it is, without our own panels when they are to be [hidden]. Android allows only so many a second, so it may take another try. */
     private fun capture(hidden: Boolean = true): Bitmap? {
         var result: Bitmap? = null
-        if (hidden) { onMain { overlay.setVisible(false) }; Thread.sleep(100) }
+        if (hidden) { onMain { overlay.setVisible(false) }; Thread.sleep(150) }
         for (attempt in 1..4) {
             val latch = CountDownLatch(1)
             var again = false
@@ -1539,6 +1529,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         /** The shorter side of a picture for the AI, in pixels. */
         const val PICTURE = 720
         const val DRAG_MS = 480L
+        /** Half of it is spent holding, which is long enough for a long press anywhere. */
+        const val HOLD_MS = 1500L
         /** From here on a game was really played, and there is something to learn from it. */
         const val GAME_MOVES = 6
         /** How long a page gets to show what a step should lead to. */

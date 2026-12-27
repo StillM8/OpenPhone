@@ -76,6 +76,8 @@ for touch in ((0.78, 0.33), None, (0.3, 0.62), None):
     time.sleep(2)
 film.wait()
 adb("pull", "/sdcard/film.mp4", "out/film.mp4")
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page home")
+time.sleep(3)
 sh("input swipe 500 1700 500 500 300")
 time.sleep(1)
 shot("home-below")

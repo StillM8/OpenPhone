@@ -15,6 +15,9 @@ class FakeAI(BaseHTTPRequestHandler):
         text = json.dumps(prompt, ensure_ascii=False)
         # A failed check names the word too, without it being on the page.
         text = re.sub(r"Check failed.{0,12}Brightness", "Check failed", text)
+        # Writing down what worked comes after the task and isn't part of it.
+        if prompt["messages"][0]["content"].startswith("You keep the notes"):
+            return self.answer('{"skill": null}')
         asked.append(text)
         turn = len(asked)
         if turn == 1:
@@ -31,6 +34,9 @@ class FakeAI(BaseHTTPRequestHandler):
             head = {"at": 4}
             steps = [{"action": "done", "part": 4, "summary": "Display settings are open"}]
         reply = json.dumps({**head, "steps": steps, "left": ""})
+        self.answer(reply)
+
+    def answer(self, reply):
         body = json.dumps({"choices": [{"message": {"role": "assistant", "content": reply}}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
