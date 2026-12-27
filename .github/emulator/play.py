@@ -134,7 +134,7 @@ def press_done():
 
 
 threading.Thread(target=ThreadingHTTPServer(("0.0.0.0", 8099), FakeAI).serve_forever, daemon=True).start()
-sh("settings put global hide_error_dialogs 1")
+sh("settings put secure stylus_handwriting_enabled 0; settings put global hide_error_dialogs 1")
 adb("install", "-r", "-g", sys.argv[1])
 adb("install", "-r", "-g", sys.argv[2])
 idle()

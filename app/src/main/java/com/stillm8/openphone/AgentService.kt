@@ -1047,7 +1047,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val name = step.what.ifEmpty { a.saved.ifEmpty { a.save.ifEmpty { "Running a script" } } }
         if (code.isBlank()) { history.add("There is no saved script \"${a.saved}\""); return true }
         main.post { if (id == run) overlay.showStatus(name) }
-        val screen = resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        // All of it, with the bars, as in the pictures and in what is touched.
+        val screen = getSystemService(android.view.WindowManager::class.java).maximumWindowMetrics.bounds.let { it.width() to it.height() }
         val s = minOf(1f, PICTURE.toFloat() / minOf(screen.first, screen.second))
         scale = s
         val hands = Hands(id, s, step, config)
