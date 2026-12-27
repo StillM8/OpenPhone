@@ -750,9 +750,10 @@ class MainActivity : Activity() {
         )
         if (barHelp && bars() == 0) {
             addView(ui.text("Your home screen didn’t add the bar", 17, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8) })
-            addView(hint("1. Hold an empty spot on your home screen\n2. Tap Widgets\n3. Find OpenPhone" + (if (XIAOMI) ". It may be under Android widgets, at the bottom" else "") + "\n4. Drag the bar to where you want it"))
+            addView(hint("1. Hold an empty spot on your home screen\n2. Tap Widgets\n3. " + (if (XIAOMI) "Scroll down to OpenPhone. On some phones it is under Android widgets, at the bottom\n4. Tap it, and the bar is added" else "Find OpenPhone\n4. Drag the bar to where you want it")))
             addView(item("Go to my home screen", "", end = chevron()) { startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) })
-            if (XIAOMI) addView(item("Or allow it and tap again", "Under Other permissions, switch on Home screen shortcuts", end = chevron()) {
+            addView(item(if (iconThere()) "Your Talk icon is there" else "Add a Talk icon instead", "One tap on it and it listens", end = chevron()) { addIcon() })
+            if (iconHelp) addView(item("The icon didn’t come either", "Your phone may block it. Switch on Home screen shortcuts under Other permissions, then try again", true, end = chevron()) {
                 openFirst(Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter").putExtra("extra_pkgname", packageName))
             })
         }
@@ -783,6 +784,7 @@ class MainActivity : Activity() {
         val name = Names.clean(typed)
         if (name == config.name) return
         config.name = name
+        OpenBar.refresh(this)
         Thread {
             val sounds = WakeModel.sounds(applicationContext, name)
             runOnUiThread {
@@ -890,9 +892,31 @@ class MainActivity : Activity() {
     /** How many of our bars are on the home screen. */
     private fun bars() = runCatching { getSystemService(android.appwidget.AppWidgetManager::class.java).getAppWidgetIds(bar).size }.getOrDefault(0)
     private var adding = false
+    private val ICON = "home_talk"
     private var barHelp = false
 
-    /** Some home screens, such as Xiaomi's, take the request and then neither ask nor add anything, so this looks whether the bar really came. */
+    private val shortcuts get() = getSystemService(android.content.pm.ShortcutManager::class.java)
+    private fun iconThere() = runCatching { shortcuts.pinnedShortcuts.any { it.id == ICON } }.getOrDefault(false)
+    private var iconHelp = false
+
+    /** Xiaomi's home screen takes icons from an app, though no bars. */
+    private fun addIcon() {
+        if (iconThere()) return toast("It is on your home screen already")
+        val icon = android.content.pm.ShortcutInfo.Builder(this, ICON).setShortLabel("Talk").setLongLabel("Talk to ${config.name}")
+            .setIcon(android.graphics.drawable.Icon.createWithResource(this, R.mipmap.ic_launcher)).setIntent(Ways.intent(this, Ways.TALK)).build()
+        val asked = runCatching { shortcuts.requestPinShortcut(icon, null) }.getOrDefault(false)
+        fun look(quiet: Int) {
+            if (isDestroyed) return
+            if (!iconThere() && quiet < 5 && asked) { holder.postDelayed({ look(if (hasWindowFocus()) quiet + 1 else 0) }, 500); return }
+            iconHelp = !iconThere()
+            Log.i("OpenPhone", "Icon added: ${!iconHelp}")
+            if (!iconHelp) toast("The icon is on your home screen")
+            if (page == Page.WAYS) render()
+        }
+        look(0)
+    }
+
+    /** Some home screens, such as Xiaomi's, close the request without asking or adding anything, so this looks whether the bar really came. */
     private fun addBar() {
         if (adding) return
         val manager = getSystemService(android.appwidget.AppWidgetManager::class.java)

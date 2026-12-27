@@ -3,7 +3,7 @@
         android:gravity="center_vertical" android:paddingStart="12dp" android:paddingEnd="8dp" android:background="@drawable/bar_back"
         android:contentDescription="Type a task for OpenPhone">
         <ImageView android:layout_width="32dp" android:layout_height="32dp" android:src="@drawable/logo" android:importantForAccessibility="no" />
-        <TextView android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp" android:paddingEnd="8dp"
+        <TextView android:id="@+id/ask" android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:paddingStart="12dp" android:paddingEnd="8dp"
             android:text="Ask OpenPhone…" android:textColor="#D9D3E3FA" android:textSize="15sp" android:maxLines="1" android:ellipsize="end" />
         <ImageView android:id="@+id/mic" android:layout_width="40dp" android:layout_height="40dp" android:padding="10dp" android:src="@drawable/ic_mic"
             android:background="@drawable/bar_mic" android:contentDescription="Talk to OpenPhone" />

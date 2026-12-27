@@ -85,9 +85,23 @@ class OpenTile : TileService() {
 class OpenBar : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         val views = RemoteViews(context.packageName, R.layout.bar).apply {
+            val name = Config(context).name
+            setTextViewText(R.id.ask, "Ask $name…")
+            setContentDescription(R.id.bar, "Type a task for $name")
+            setContentDescription(R.id.mic, "Talk to $name")
             setOnClickPendingIntent(R.id.bar, Ways.pending(context, Ways.TYPE))
             setOnClickPendingIntent(R.id.mic, Ways.pending(context, Ways.TALK))
         }
         ids.forEach { manager.updateAppWidget(it, views) }
+    }
+
+    companion object {
+        /** Puts a changed name on the bars that are out already. */
+        fun refresh(context: Context) {
+            runCatching {
+                val manager = AppWidgetManager.getInstance(context)
+                OpenBar().onUpdate(context, manager, manager.getAppWidgetIds(android.content.ComponentName(context, OpenBar::class.java)))
+            }
+        }
     }
 }
