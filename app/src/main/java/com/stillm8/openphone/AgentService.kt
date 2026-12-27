@@ -2051,12 +2051,24 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 reply = persist { brain(config).ask("$prompt\n\nYou wrote this, but each skill may be $max tokens long at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(12_000)}", pictures, Skill.REVIEWED) }
                 made = Skill.parseAll(reply, app, true, System.currentTimeMillis())
             }
+            // A rewrite easily loses what was hard to find out: where things are, and what it must not do.
+            val before = near.filter { o -> made.any { it.name.equals(o.name, true) } }
+            val lost = before.flatMap { Skill.lost(it, made) }
+            if (lost.isNotEmpty()) {
+                Log.i("OpenPhone", "The rewrite lost ${lost.size} lines, asking for them back")
+                val again = persist { brain(config).ask("$prompt\n\nYou wrote this:\n${reply.take(12_000)}\n\nIt leaves out these lines of the notes that existed:\n" + lost.joinToString("\n") { "- $it" } +
+                    "\nWrite it again with them in it, with their numbers, except for what the user or a picture shows to be wrong. Say the rest shorter if you need the room.", pictures, Skill.REVIEWED) }
+                val fuller = Skill.parseAll(again, app, true, System.currentTimeMillis()).mapNotNull { it.squeeze(max) }
+                if (fuller.isNotEmpty() && before.all { o -> fuller.any { it.name.equals(o.name, true) } } && before.sumOf { Skill.lost(it, fuller).size } < lost.size) made = fuller
+            }
             made = made.mapNotNull { it.squeeze(max) }
+            val old = synchronized(skillLock) { config.skills.filter { o -> made.any { it.name.equals(o.name, true) } } }
             made.forEach { m -> synchronized(skillLock) {
                 // It takes the place of what was known, also of when to use it, as this is what the user wants now.
                 config.skills = config.skills.map { if (it.name.equals(m.name, true)) it.copy(whenever = m.whenever, failed = 0, away = false) else it }
                 keep(config, m)
             } }
+            if (old.isNotEmpty()) synchronized(skillLock) { config.merged = Curator.Merge(config.skills.filter { s -> made.any { it.name.equals(s.name, true) } }, old) }
             Log.i("OpenPhone", "Went through ${all.size}, learned: ${made.size}")
             if (made.isEmpty()) return say("I went through ${all.size} commands but found nothing certain enough to keep. Tell me what I should do differently.")
             // These are dealt with now, so they aren't learned from a second time.

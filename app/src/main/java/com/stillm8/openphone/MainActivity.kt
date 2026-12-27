@@ -1015,7 +1015,7 @@ class MainActivity : Activity() {
         }
         list.forEach(::card)
         val merged = config.merged?.takeIf { m -> m.made.all { it.name in list.map(Skill::name) } }
-        if (merged != null) addView(careful("Undo the last tidy-up", merged.old.joinToString(", ") { it.name }, "Tap again to undo it") { config.skills = Curator.undo(config.skills, merged); config.merged = null; render() })
+        if (merged != null) addView(careful("Undo the last rewrite", merged.old.joinToString(", ") { it.name }, "Tap again to undo it") { config.skills = Curator.undo(config.skills, merged); config.merged = null; render() })
         if (away.isNotEmpty()) {
             addView(ui.text("Put away", 20, strong = true).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
             addView(hint("Merged into another skill, or not used for a month. It still looks here when nothing else fits."))
@@ -1095,7 +1095,10 @@ class MainActivity : Activity() {
 
     /** Says so when a change makes a difference to the battery, wherever it was made. */
     private var costs = emptyList<Cost.Item>()
-    private val costly = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
+    private val learnedNow = Runnable { if (page == Page.SKILLS && !isDestroyed) render() }
+    private val costly = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+        // It may learn something while this page is open.
+        if (page == Page.SKILLS && (key == "skills" || key == "reviewed")) { holder.removeCallbacks(learnedNow); holder.postDelayed(learnedNow, 300) }
         val now = Cost.of(config)
         Cost.change(costs, now)?.let(::toast)
         costs = now

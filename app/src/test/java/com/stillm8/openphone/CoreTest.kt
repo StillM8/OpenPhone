@@ -136,6 +136,9 @@ class CoreTest {
         assertEquals(3, Lesson.together(all, 130 * m).size); assertTrue(Lesson.together(emptyList(), 0).isEmpty())
         assertEquals(listOf(0, 1), Lesson.spread(2, 5)); assertEquals(listOf(2, 5, 9), Lesson.spread(10, 3))
         assertEquals(listOf("Merge high ones last"), Skill.learned("""{"skill":null,"learned":["Merge high ones last"]}""")); assertTrue("You keep" in Skill.REVIEWED)
+        val dice = Skill("Play dice", "", steps = listOf("Tap Summon near (360,1410)", "Merge equal dice", "Do not tap Hunt. Do not spend diamonds or money"))
+        assertEquals(listOf(dice.steps[0], dice.steps[2]), Skill.lost(dice, listOf(dice.copy(steps = listOf("Summon when there is room", "Merge equal dice", "Do not tap Hunt")))))
+        assertTrue(Skill.lost(dice, listOf(dice.copy(steps = listOf("Never spend diamonds or money, and do not tap Hunt", "Summon at 360,1410")))).isEmpty())
         assertEquals(Action.Review("dice"), Protocol.parse("""{"action":"review","about":"dice"}""").action)
     }
 

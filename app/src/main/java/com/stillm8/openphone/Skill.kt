@@ -172,6 +172,22 @@ data class Skill(
                 .mapNotNull { read(it, app, shown, now, ran) }.distinctBy { it.name.lowercase() }
         }.getOrDefault(emptyList())
 
+        private val PLACE = Regex("\\d{2,}")
+        private val BAN = Regex("\\b(?:do not|don['’]t|never|avoid|not allowed|only if|only when|unless)\\b", RegexOption.IGNORE_CASE)
+
+        /** The lines of [old] with places on the screen, or with something it must not do, that didn't make it into [new]. */
+        fun lost(old: Skill, new: List<Skill>): List<String> {
+            val text = new.joinToString("\n") { s -> (listOf(s.whenever) + s.steps + s.tips).joinToString("\n") }
+            val numbers = PLACE.findAll(text).map { it.value }.toSet()
+            val bans = text.split('\n', '.', ';').filter { BAN.containsMatchIn(it) }.map(::words)
+            fun gone(line: String): Boolean {
+                val places = PLACE.findAll(line).map { it.value }.toSet()
+                return places.size >= 2 && places.count { it in numbers } * 2 < places.size ||
+                    line.split('.', ';').filter { BAN.containsMatchIn(it) }.map(::words).any { w -> w.isNotEmpty() && bans.none { b -> w.count { it in b } * 2 >= w.size } }
+            }
+            return (old.steps + old.tips).filter(::gone)
+        }
+
         /** What the AI tells the user it learned. */
         fun learned(reply: String): List<String> = runCatching { lines(JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optJSONArray("learned")).take(6) }.getOrDefault(emptyList())
 
@@ -287,7 +303,9 @@ user said about it next. A later command is often the correction of the one befo
   the reason when it is known, not into a story of these commands.
 - Where they said different things, the later one counts. What worked goes in as it was done; what failed becomes what to do instead.
 - Check rules on places and looks against the pictures: where things are, what equal pieces look like, what a button does.
-- Improve the notes that exist, under the same name, and keep in them what is still right.
+- Improve the notes that exist, under the same name. Add to them and correct them; don't write them anew in general words. Places on the screen with
+  their numbers, exact names, amounts and times took work to find, so they stay, word for word. So does everything it must not do, such as spending
+  money. Only leave something out when the user or a picture shows that it is wrong.
 $FORM
 Next to "skill", add "learned":["..."]: up to 6 short sentences for the user, in their language, on what you will do differently. If something they
 wanted is still unclear, make the last one a question."""
