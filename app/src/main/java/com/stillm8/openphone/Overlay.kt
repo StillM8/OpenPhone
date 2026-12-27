@@ -956,7 +956,7 @@ class Overlay(private val context: Context, private val host: Host) {
         if (adding) return
         val words = counted(text)
         (panel?.tag as? TextView)?.let { if (it.text.toString() != words) { it.text = words; slide(it, 0f, dp(10).toFloat()) }; clearMark(); return }
-        folded = config.foldSteps || sideways
+        folded = slim || config.foldSteps || sideways
         val status = label(words, 1).apply { maxWidth = dp(150); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
         val busy = StatusDot(context, StatusDot.State.BUSY).apply { layoutParams = ui.lp(dp(18), dp(18), left = 4, right = 4) }
         val view = box().apply {
@@ -976,8 +976,8 @@ class Overlay(private val context: Context, private val host: Host) {
         movable(status, anchor = true) {
             if (parts.isEmpty()) return@movable
             folded = !folded
-            // Sideways there is little room, so that choice isn't kept.
-            if (!sideways) config.foldSteps = folded
+            // Sideways and in games there is little room, so that choice isn't kept.
+            if (!sideways && !slim) config.foldSteps = folded
             fill(fresh = true); status.text = counted(lastStatus)
         }
     }
@@ -1012,6 +1012,16 @@ class Overlay(private val context: Context, private val host: Host) {
         if (parts.isEmpty() || !folded) return text
         val now = parts.indexOfFirst { it.state != Parts.State.DONE }.let { if (it < 0) parts.size else it + 1 }
         return "$now/${parts.size}  $text"
+    }
+
+    /** One line only, as in a game every bit of the screen may be needed. */
+    private var slim = false
+    fun slim(on: Boolean) {
+        if (slim == on) return
+        slim = on
+        folded = on || config.foldSteps || sideways
+        fill(fresh = !on)
+        (panel?.tag as? TextView)?.text = counted(lastStatus)
     }
 
     fun showParts(lines: List<Parts.Line>) {

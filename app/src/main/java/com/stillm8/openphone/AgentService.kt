@@ -358,6 +358,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         notes.clear()
         parts = Parts()
         boost()
+        overlay.slim(false)
         overlay.showParts(emptyList())
         overlay.showStatus("Working…")
         worker.execute {
@@ -572,6 +573,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // A game, a map, or anything else without text to go by.
             val visual = shot != null && screen.unreadable
             if (visual) looks++ else turns++
+            main.post { if (id == run) overlay.slim(visual) }
             scale = shot?.scale ?: 1f
             val past = sight?.takeIf { shot != null && made.isNotEmpty() }
             var seen = ""
