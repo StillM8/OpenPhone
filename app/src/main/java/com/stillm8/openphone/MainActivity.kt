@@ -1025,7 +1025,7 @@ class MainActivity : Activity() {
         addView(hint(if (known.isEmpty()) "What the battery lost during a task shows up once one is long enough to measure, while not charging." else "The whole phone used about ${known.sumOf { it.used } / known.size} mAh per measured task, screen and the app it worked in included. Android doesn’t say what OpenPhone alone used. Tap a task under History to see its share."))
         addView(section("What your settings use"))
         Cost.of(config).sortedByDescending { it.level }.forEach { c ->
-            addView(item(c.title, c.why, end = ui.text(c.level.title, 13, if (c.level == Cost.Level.MORE) Tone.WARN else if (c.level == Cost.Level.LITTLE) Tone.TEXT else Tone.TEXT3, strong = true)) { open(Page.valueOf(c.page)) })
+            addView(item(c.title, c.why, end = ui.text(c.level.title, 13, if (c.level == Cost.Level.MORE) Tone.WARN else if (c.level == Cost.Level.LITTLE) Tone.TEXT else Tone.TEXT3, strong = true).apply { layoutParams = ui.lp(WRAP, WRAP, left = 14) }) { open(Page.valueOf(c.page)) })
         }
         addView(hint("These are estimates from how each part works, not measurements. A running task uses the most, because the screen and the internet are busy."))
         addView(item("What Android measured", "Opens the app’s page. Look under Battery", end = chevron()) { openFirst(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName"))) })

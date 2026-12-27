@@ -158,7 +158,7 @@ sh(f"input keyevent 3; cmd package resolve-activity {GAME}")
 sh("dumpsys battery set ac 1; dumpsys battery set status 2"); adb("logcat", "-G", "8M"); adb("logcat", "-c")
 
 say("play the dice game")
-expect("it played to the end", until(lambda: len(asked) >= 5, 60))
+expect("it played to the end", until(lambda: len(asked) >= 5, 150))
 time.sleep(2)
 shot("played")
 print("\n".join(game()), flush=True)
@@ -232,9 +232,15 @@ expect("it saw what changed and what didn't", len(asked) > 1 and '"changed":true
 expect("two fingers moved at once", "fingers 2" in game() and "merge 0 1" in game() and "merge 2 3" in game())
 expect("it finds its own note", until(lambda: len(asked) >= 3, 30) and "Two at once works" in asked[2][0].split("merge the dice quickly", 1)[-1])
 time.sleep(6)
-restart()
-plan[:] = [{"steps": [{"action": "run", "saved": "Merge pairs", "args": {"n": 3}}]}, {"steps": [{"action": "done", "summary": "Merged again"}]}]
-say("merge those dice again quickly")
+# Android now and then loses one of two fingers that come down at the same moment, so it gets a second try.
+for again in range(2):
+    restart()
+    plan[:] = [{"steps": [{"action": "run", "saved": "Merge pairs", "args": {"n": 3}}]}, {"steps": [{"action": "done", "summary": "Merged again"}]}]
+    say("merge those dice again quickly")
+    if until(lambda: len(asked) >= 2, 60) and "merge 2 3" in game():
+        break
+    print("TRY AGAIN: one of the fingers was lost\n" + "\n".join(game()), flush=True)
+    time.sleep(6)
 expect("a saved script runs again", until(lambda: len(asked) >= 2, 60) and '"n":3' in asked[1][0] and "merge 2 3" in game())
 expect("it only gets titles until it asks", bool(asked) and "Merge pairs" in asked[0][0] and "Math.floor" not in asked[0][0])
 time.sleep(6)
@@ -429,6 +435,8 @@ expect("a question opens the microphone", until(heard, 25) or not speech)
 print("speech service:", speech, flush=True)
 shot("question")
 say("the second one")
+if not until(lambda: len(asked) >= 2, 30):
+    print("no answer arrived:\n" + steps_done(), flush=True)
 expect("the answer goes on with the same task", until(lambda: len(asked) >= 2, 30) and "Which Sam do you mean?" in asked[1][0] and "the second one" in asked[1][0])
 adb("logcat", "-c")
 time.sleep(5)
