@@ -1,5 +1,5 @@
 """Connects a made-up service on an emulator, signs in with a real browser, and has a task use it. Takes pictures of every page on the way."""
-import base64, hashlib, json, os, re, subprocess, sys, threading, time
+import base64, hashlib, json, os, re, struct, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qsl, quote, urlsplit
 
@@ -91,6 +91,17 @@ def press(text, tries=6):
     return False
 
 
+def allow():
+    """Where the white Allow button is, by looking at the picture: reading the screen switches the app's own service off, which ends a task."""
+    raw = adb("exec-out", "screencap"); w, h = struct.unpack("<II", raw[:8]); px = raw[len(raw) - w * h * 4:]
+    for y in range(h * 95 // 100, h // 2, -12):
+        row = px[y * w * 4:(y + 1) * w * 4]; run = 0
+        for x in range(w * 2 // 5, w, 4):
+            run = run + 4 if row[x * 4:x * 4 + 3] == b"\xff\xff\xff" else 0
+            if run > w // 6 and row[(w // 4) * 4:(w // 4) * 4 + 3] != b"\xff\xff\xff": return x - run // 2, y - 20
+    return None
+
+
 def page(to="links"): sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {to}"); time.sleep(3)
 def back(): sh("input keyevent 4"); time.sleep(1.5)
 
@@ -140,18 +151,19 @@ sh(f"am start -n {PKG}/.VoiceActivity -a {PKG}.OPEN.type --es how type"); time.s
 sh("input text 'list\\ my\\ workshop\\ issues\\ and\\ create\\ one'"); time.sleep(1); sh("input keyevent 66")
 expect("the task looks there", until(lambda: "tools/call list_issues" in log, 40))
 expect("the AI was told how", until(lambda: asked, 5) and "list_issues(project: string)" in asked[0])
-expect("it asks before a change", until(lambda: "Don’t allow" in screen(), 30)); shot("13-asks")
+expect("it asks before a change", until(lambda: len(asked) > 1 and allow(), 40)); time.sleep(1); shot("13-asks")
 expect("the AI got the answer", len(asked) > 1 and "The login page is slow" in asked[1])
 expect("nothing happened before the yes", "tools/call create_issue" not in log)
-press("Allow")
+spot = allow()
+if spot: sh(f"input tap {spot[0]} {spot[1]}")
 expect("then it is done", until(lambda: "tools/call create_issue" in log, 15) and state["args"]["title"] == "Fix the slow login")
-expect("and it says so", until(lambda: "added a third" in screen(), 30)); shot("14-done")
+expect("and it says so", until(lambda: len(asked) == 3, 30)); time.sleep(3); shot("14-done")
 expect("what came after wasn't believed too early", len(asked) == 3)
 out = adb("logcat", "-d", "-s", "OpenPhone:I", "Links:I", "AndroidRuntime:E").decode(errors="replace")
 expect("nothing private in the log", not re.search("slow login|login page|Bearer|good", out)); expect("no crash", "FATAL" not in out)
 
 page(); press("Workshop"); press("Only look"); time.sleep(1); shot("15-only-look")
-expect("and it can be told to only look", "ways to look" in screen() and "to change" not in screen())
+expect("and it can be told to only look", "1 way to look" in screen() and "to change" not in screen())
 press("Disconnect"); press("Tap again to disconnect", 1)
 expect("it can be disconnected", until(lambda: "POST /revoke" in log, 15)); time.sleep(1); shot("16-disconnected")
 open("out/log.txt", "w").write(out + "\n" + "\n".join(log))

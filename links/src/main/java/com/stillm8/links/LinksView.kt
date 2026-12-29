@@ -56,8 +56,8 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private val parts = HashSet<String>()
     private var changing = false
 
-    /** The title of the page it is at, or empty for the first one. */
-    val title: String get() = when (val a = at) { null -> ""; ADD -> "Add another"; else -> links.service(a)?.name.orEmpty() }
+    /** The title of the page it is at. Empty where yours fits: on the first page, and for a service, which shows its own name. */
+    val title: String get() = if (at == ADD) "Add another" else ""
 
     init { orientation = VERTICAL; clipChildren = false; draw() }
 
@@ -143,11 +143,11 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
             choice("Only look", "It can’t change, send or delete anything there", only) { links.setReadsOnly(s.id, true); draw() },
         )), bottom = 12)
         val open = column().apply { visibility = GONE }
-        add(card(listOf(line("What it can do", if (tools.size == reads) "$reads ways to look" else "$reads ways to look, ${tools.size - reads} to change") {
+        add(card(listOf(line("What it can do", (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
             if (open.childCount == 0) { for ((part, list) in tools.groupBy { it.part }) {
                 if (s.parts.size > 1) open.addView(label(s.parts.first { it.id == part }.name).apply { setPadding(0, dp(12), 0, dp(2)) })
                 open.addView(text(list.joinToString("\n") { (if (it.reads) "" else "• ") + it.title.ifEmpty { it.name.replace('_', ' ').replaceFirstChar(Char::uppercase) } }, 14, look.soft).apply { setLineSpacing(0f, 1.35f) })
-            }; if (tools.any { !it.reads }) open.addView(text("• changes something", 13, look.soft).apply { setPadding(0, dp(10), 0, dp(8)) }) }
+            }; if (tools.any { !it.reads }) open.addView(text("• means it changes something", 13, look.soft).apply { setPadding(0, dp(10), 0, dp(8)) }) }
             open.visibility = if (open.visibility == VISIBLE) GONE else VISIBLE
         }, open)), bottom = 12)
         if (s.parts.size > 1) add(card(listOf(line("Choose what it may use", s.parts.filter { p -> tools.any { it.part == p.id } }.joinToString { it.name }) { changing = true; draw() })), bottom = 12)
@@ -179,7 +179,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         val id = field("Client ID"); val secret = field("Client secret", true)
         add(card(listOf(
             text("Google wants every app to have an ID before it can read mail. A personal one is made on one page, and works for your account only.", 15, look.soft), gap(12),
-            step(1, "Open Google’s page and make a project"), step(2, "Agree, tap Continue"), step(3, "Copy the two codes it shows into here"), gap(6),
+            step(1, "Open Google’s page and make a project"), step(2, "Agree, tap Continue"), step(3, "Copy the two codes it shows into here"), gap(12),
             buttons(button("Open Google’s page") { go(GOOGLE_SETUP) }), gap(14), id, gap(10), secret, gap(14),
             buttons(button("Save and sign in", true) {
                 val a = id.text.toString().trim(); val b = secret.text.toString().trim()
@@ -200,7 +200,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         val f = field(hint, true)
         add(card(listOfNotNull(
             *(if (s.id != "github") emptyArray() else arrayOf(
-                step(1, "Open GitHub’s page. What ${links.app} needs is filled in"), step(2, "Choose which repositories it may see"), step(3, "Tap Generate, copy the key and paste it here"), gap(6),
+                step(1, "Open GitHub’s page. What ${links.app} needs is filled in"), step(2, "Choose which repositories it may see"), step(3, "Tap Generate, copy the key and paste it here"), gap(12),
                 buttons(button("Open GitHub’s page") { go(GITHUB_KEY + Uri.encode(links.app)) }), gap(14),
             )), f, gap(14),
             buttons(button("Connect", s.id == "github") { val k = f.text.toString(); if (k.isBlank()) f.error = "Paste the key first" else work("Trying the key") { links.connectWithKey(s.id, k) } }),
@@ -289,6 +289,8 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun field(hint: String, secret: Boolean = false) = EditText(context).apply {
         this.hint = hint; textSize = 15f; setTextColor(look.text); setHintTextColor(look.soft); isSingleLine = true; contentDescription = hint
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        // Android writes hints for secrets like a typewriter.
+        typeface = Typeface.DEFAULT
         // No password app should offer to keep it, and nothing else should read it.
         if (secret) importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         background = flat(look.field, 14, look.line); setPadding(dp(14), 0, dp(14), 0); layoutParams = LayoutParams(FULL, dp(50))
