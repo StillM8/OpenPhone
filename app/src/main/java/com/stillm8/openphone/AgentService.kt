@@ -1844,8 +1844,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     private fun openApp(name: String): Boolean {
         val match = appFor(name) ?: return false
-        val intent = packageManager.getLaunchIntentForPackage(match.second) ?: return false
-        return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); true }
+        // One app can have several icons, such as Phone and Contacts, so it has to be the one with that name.
+        val icon = packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setPackage(match.second), 0)
+            .takeIf { it.size > 1 }?.firstOrNull { it.loadLabel(packageManager).toString() == match.first }?.activityInfo
+        val intent = icon?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName(it.packageName, it.name) } ?: packageManager.getLaunchIntentForPackage(match.second) ?: return false
+        return onMain { startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)); true }
     }
 
     /** How much further pages roll here than on plain Android, and the speed of the last push. Xiaomi's roll almost twice as far. */

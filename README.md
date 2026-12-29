@@ -86,6 +86,8 @@ Everything it has learned is listed under **Skills**, where you can read or remo
 Ask "who won the match yesterday" or "google the opening hours of the zoo", and it searches the web itself, without opening a browser, and shows the answer with its sources to tap. It also does that in the
 middle of a task, when it needs an address or doesn't know how an app works. This uses the search of your own AI: it works with a ChatGPT sign-in and with OpenAI, OpenRouter and Perplexity keys. With another AI it searches in your browser and reads the results there.
 
+Say "show me pictures of the Faisal Mosque" and swipe through them. A tap opens the page a picture is from, and Save puts it in your gallery.
+
 ## It waits, and thinks again
 
 - **It waits for pages.** While a page is loading or an answer is still being written, it waits, and reads long texts to the end. When something new arrives while the AI is thinking, it looks again before it decides.
@@ -161,7 +163,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 
 - **Screen:** the text on your screen goes to the AI you chose while a task runs. While it works, a picture is sent only when the text isn't enough,
   never while a password field is showing, and you can turn pictures off. Either can include private content.
-- **Web searches:** what is looked up goes to the search of your AI provider, with your country and time zone but no finer location.
+- **Web searches:** what is looked up goes to the search of your AI provider, with your country and time zone but no finer location. Pictures are loaded by your phone from the sites they are on.
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.
