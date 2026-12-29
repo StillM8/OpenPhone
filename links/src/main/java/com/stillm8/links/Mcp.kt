@@ -178,7 +178,7 @@ internal class Mcp(private val url: String, private val app: String, private val
                     else -> "(${c.optString("type")}, not shown)"
                 }?.ifEmpty { null }
             }.joinToString("\n").ifEmpty { r.opt("structuredContent")?.toString().orEmpty() }
-            return Outcome(text.ifEmpty { "Done" }, !r.optBoolean("isError"))
+            return Outcome(text.ifEmpty { "Done" }, !r.optBoolean("isError"), r.optJSONObject("structuredContent"))
         }
     }
 }

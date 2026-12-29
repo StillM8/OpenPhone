@@ -32,6 +32,10 @@ data class Look(
     val good: Int, val warn: Int,
     /** Corners of cards, in dp. */
     val round: Int = 22,
+    /** Your own letters, plain and strong. Without them it uses the phone's. */
+    val font: Typeface? = null, val strong: Typeface? = null,
+    /** How far text above and below cards stands in from their edge, in dp. */
+    val inset: Int = 4,
 )
 
 /**
@@ -47,6 +51,16 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     /** Opens an address. */
     var browse: (String) -> Unit = { getContext().startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(it)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
 
+    /** With one, a connected service can be shown in the app, and [feedAbout] says where. */
+    var feed: Feed? = null; set(v) { field = v; draw() }
+    var feedAbout = "Its events and to-dos, in one list"
+
+    /** What it says at the top before anything is connected. */
+    var intro: String? = null; set(v) { field = v; draw() }
+
+    /** Whether it is at the first page, where there is room for something of your own. */
+    val isFirst get() = at == null
+
     private val main = Handler(Looper.getMainLooper())
     private var at: String? = null
     private var busy = ""
@@ -55,16 +69,19 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private var turn = 0
     private val parts = HashSet<String>()
     private var changing = false
+    /** What to show once there is an AI key. */
+    private var waiting: String? = null
 
     /** The title of the page it is at. Empty where yours fits: on the first page, and for a service, which shows its own name. */
-    val title: String get() = if (at == ADD) "Add another" else ""
+    val title: String get() = when (at) { ADD -> "Add another"; AI -> "AI key"; else -> "" }
 
     init { orientation = VERTICAL; clipChildren = false; draw() }
 
     /** Goes back one page. False when it was at the first. */
     fun back(): Boolean {
         if (at == null) return false
-        stop(); open(null)
+        val before = waiting.takeIf { at == AI }
+        stop(); waiting = null; open(before)
         return true
     }
 
@@ -101,22 +118,23 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     private fun draw() {
         removeAllViews()
-        when (val a = at) { null -> first(); ADD -> other(); else -> links.service(a)?.let(::one) ?: run { at = null; first() } }
+        when (val a = at) { null -> first(); ADD -> other(); AI -> brain(); else -> links.service(a)?.let(::one) ?: run { at = null; first() } }
     }
 
     // ---- pages
 
     private fun first() {
         val on = links.connected
-        if (on.isEmpty()) add(text("${links.app} can use these for you, without opening their apps. You sign in with each service itself, and choose what it may do.", 16, look.soft), bottom = 18)
+        if (on.isEmpty()) add(note(intro ?: "${links.app} can use these for you, without opening their apps. You sign in with each service itself, and choose what it may do.", 16), bottom = 18)
         else { add(label("Connected")); add(card(on.map(::row)), bottom = 18) }
         add(label(if (on.isEmpty()) "Connect" else "Add more"))
         add(card(links.all.filter { it !in on }.map(::row) + line("Something else", "Any service with an MCP address", plus = true) { open(ADD) }))
+        feed?.brain?.maker?.let { add(card(listOf(line("AI key", "${it.label}. Works out how to show a service") { open(AI) })), top = 12) }
     }
 
     private fun row(s: Service): View {
         val on = links.isConnected(s.id); val stale = on && links.isStale(s.id)
-        return line(s.name, when { stale -> "Sign in again"; on -> links.account(s.id).ifEmpty { if (links.readsOnly(s.id)) "Only looks" else "Connected" }; else -> s.about }, s, stale) { open(s.id) }
+        return line(s.name, when { stale -> "Sign in again"; on -> links.account(s.id).ifEmpty { if (links.readsOnly(s.id) && !links.onlyLooks) "Only looks" else "Connected" }; else -> s.about }, s, stale) { open(s.id) }
     }
 
     private fun one(s: Service) {
@@ -138,10 +156,18 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun connected(s: Service) {
         val tools = links.tools(s.id); val reads = tools.count { it.reads }
         val only = links.readsOnly(s.id)
-        add(card(listOf(
+        if (!links.onlyLooks) add(card(listOf(
             choice("Look and change", "It asks you before anything that matters", !only) { links.setReadsOnly(s.id, false); draw() }, rule(),
             choice("Only look", "It can’t change, send or delete anything there", only) { links.setReadsOnly(s.id, true); draw() },
         )), bottom = 12)
+        feed?.let { f ->
+            val state = f.state(s.id)
+            add(card(listOf(switch("Show in ${links.app}", when (state) {
+                Feed.State.ON, Feed.State.READY -> feedAbout
+                Feed.State.NEEDS_AI -> "$feedAbout. AI works out how, once"
+                Feed.State.NEEDS_KEY -> "$feedAbout. AI works out how, once, and needs a key for that"
+            }, state == Feed.State.ON) { when (state) { Feed.State.ON -> { f.hide(s.id); draw() }; Feed.State.NEEDS_KEY -> { waiting = s.id; open(AI) }; else -> show(f, s) } })), bottom = 12)
+        }
         val open = column().apply { visibility = GONE }
         add(card(listOf(line("What it can do", (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
             if (open.childCount == 0) { for ((part, list) in tools.groupBy { it.part }) {
@@ -162,14 +188,14 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun signIn(s: Service) = work("Waiting for you in the browser", away = true, done = { changing = false }) { links.connect(s.id, parts.toSet()) { url -> main.post { go(url) } } }
 
     private fun browser(s: Service) {
-        add(text(if (s.own) "If it asks for a sign-in, your browser opens. ${links.app} never sees your password." else "Your browser opens and you sign in with ${s.name}. ${links.app} never sees your password.", 15, look.soft), bottom = 16)
+        add(note(if (s.own) "If it asks for a sign-in, your browser opens. ${links.app} never sees your password." else "Your browser opens and you sign in with ${s.name}. ${links.app} never sees your password.", 15), bottom = 16)
         add(buttons(button("Connect ${s.name}", true) { signIn(s) }))
         if (s.own) withKey(s, "Or use a key", "Key")
     }
 
     private fun google(s: Service) {
-        add(label("What it may use"))
-        add(Wrap(context, dp(8)).apply { s.parts.forEach { p -> addView(chip(p.name, p.id in parts) { on -> if (on) parts += p.id else if (parts.size > 1) parts -= p.id else return@chip false; true }) } }, bottom = 20)
+        if (s.parts.size > 1) add(label("What it may use"))
+        if (s.parts.size > 1) add(Wrap(context, dp(8)).apply { s.parts.forEach { p -> addView(chip(p.name, p.id in parts) { on -> if (on) parts += p.id else if (parts.size > 1) parts -= p.id else return@chip false; true }) } }, bottom = 20)
         if (links.appId(s.id) != null) {
             add(buttons(button("Sign in with Google", true) { signIn(s) }))
             add(quiet("Use another app ID") { links.setAppId(s.id, null); draw() }, top = 8)
@@ -178,7 +204,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         add(label("Once only: your own app ID"))
         val id = field("Client ID"); val secret = field("Client secret", true)
         add(card(listOf(
-            text("Google wants every app to have an ID before it can read mail. A personal one is made on one page, and works for your account only.", 15, look.soft), gap(12),
+            text("Google wants every app to have an ID before it can read anything. A personal one is made on one page, and works for your account only.", 15, look.soft), gap(12),
             step(1, "Open Google’s page and make a project"), step(2, "Agree, tap Continue"), step(3, "Copy the two codes it shows into here"), gap(12),
             buttons(button("Open Google’s page") { go(GOOGLE_SETUP) }), gap(14), id, gap(10), secret, gap(14),
             buttons(button("Save and sign in", true) {
@@ -207,14 +233,34 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         ), 18))
     }
 
+    private fun show(f: Feed, s: Service) = work(if (f.state(s.id) == Feed.State.READY) "One moment" else "AI is working out how to show ${s.name}") { f.show(s.id) }
+
+    private fun brain() {
+        val f = feed ?: return
+        if (busy.isNotEmpty()) { add(card(listOf(row(Spin(context, look.text).apply { layoutParams = LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(13) } }, text(busy, 15))), 18)); return }
+        if (problem.isNotEmpty()) add(text(problem, 15, look.warn).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }, bottom = 14)
+        add(note("Every service writes its things down differently. AI looks once at how one does it, and from then on ${links.app} reads it without AI. It only sees the shape: names, titles and dates are taken out first.", 15), bottom = 16)
+        f.brain.maker?.let { m -> add(card(listOf(row(column(text(m.label, 16, strong = true), text("Your key works", 13, look.good)))), 18), bottom = 4); add(sure("Forget this key", "Tap again to forget it") { f.brain.forget(); draw() }); return }
+        var maker = Brain.Maker.GEMINI
+        val about = text("", 15, look.soft); val get = button("Get a key") { go(maker.page) }; val key = field("Paste the key here", true)
+        fun say() { about.text = if (maker == Brain.Maker.GEMINI) "Gemini is free for this. Sign in with Google, make a key and copy it." else "OpenRouter reaches many AIs with one key. This costs less than a cent." }
+        val pick = Wrap(context, dp(8))
+        fun choose() { pick.removeAllViews(); Brain.Maker.entries.forEach { m -> pick.addView(chip(m.label, m == maker) { maker = m; say(); post { choose() }; true }) } }
+        choose(); say()
+        add(card(listOf(pick, gap(14), about, gap(12), buttons(get), gap(14), key, gap(14), buttons(button("Save", true) {
+            val k = key.text.toString()
+            if (k.isBlank()) key.error = "Paste the key first" else work("Trying the key", done = { val s = waiting?.let(links::service); waiting = null; open(s?.id); if (s != null) post { show(f, s) } }) { f.brain.set(maker, k) }
+        })), 18))
+    }
+
     private fun other() {
         if (problem.isNotEmpty()) add(text(problem, 15, look.warn), bottom = 14)
         val name = field("Name"); val url = field("https://…").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
-        add(text("Many services have an address for assistants, often called an MCP server. Look for it in their settings or help pages.", 15, look.soft), bottom = 14)
+        add(note("Many services have an address for assistants, often called an MCP server. Look for it in their settings or help pages.", 15), bottom = 14)
         add(card(listOf(name, gap(10), url, gap(14), buttons(button("Next", true) {
             runCatching { links.add(name.text.toString(), url.text.toString()) }.onSuccess { open(it.id) }.onFailure { if (name.text.isBlank()) name.error = it.message else url.error = it.message }
         })), 18))
-        add(text("Only add one you trust. It sees what ${links.app} asks it.", 13, look.soft), top = 12)
+        add(note("Only add one you trust. It sees what ${links.app} asks it.", 13), top = 12)
     }
 
     private fun go(url: String) { runCatching { browse(url) }.onFailure { problem = "No browser on this phone could open the page"; stop(); draw() } }
@@ -227,9 +273,10 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun press(back: GradientDrawable?, round: Int, dark: Boolean = false) = RippleDrawable(ColorStateList.valueOf(((if (dark) look.onMain else look.text) and 0xFFFFFF) or 0x30000000), back, flat(Color.WHITE, round))
     private fun text(s: String, size: Int, color: Int = look.text, strong: Boolean = false) = TextView(context).apply {
         text = s; textSize = size.toFloat(); setTextColor(color); setLineSpacing(0f, 1.12f)
-        if (strong) { typeface = BOLD; letterSpacing = -0.015f }
+        if (strong) { typeface = look.strong ?: BOLD; letterSpacing = -0.015f } else look.font?.let { typeface = it }
     }
-    private fun label(s: String) = text(s, 13, look.soft, true).apply { setPadding(dp(4), 0, 0, dp(8)); if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }
+    private fun note(s: String, size: Int) = text(s, size, look.soft).apply { setPadding(dp(look.inset), 0, dp(look.inset), 0) }
+    private fun label(s: String) = text(s, 13, look.soft, true).apply { setPadding(dp(look.inset), 0, 0, dp(8)); if (android.os.Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true }
     private fun gap(h: Int) = View(context).apply { layoutParams = LayoutParams(1, dp(h)) }
     private fun rule() = View(context).apply { setBackgroundColor(look.line); layoutParams = LayoutParams(FULL, maxOf(1, dp(0.7))) }
     private fun column(vararg v: View) = LinearLayout(context).apply { orientation = VERTICAL; v.forEach(::addView) }
@@ -274,6 +321,14 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         setOnClickListener { run() }
     }
 
+    private fun switch(name: String, second: String, on: Boolean, run: () -> Unit) = row().apply {
+        minimumHeight = dp(62); setPadding(0, dp(9), 0, dp(9)); background = press(null, 12)
+        addView(column(text(name, 16, strong = true), text(second, 13, look.soft).apply { setPadding(0, dp(2), 0, 0) }), LayoutParams(0, WRAP, 1f))
+        addView(Toggle(context, on, if (on) look.main else look.line, if (on) look.onMain else look.soft), LayoutParams(dp(48), dp(28)).apply { leftMargin = dp(14) })
+        accessibilityDelegate = object : AccessibilityDelegate() { override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) { super.onInitializeAccessibilityNodeInfo(host, info); info.className = "android.widget.Switch"; info.isCheckable = true; check(info, on) } }
+        setOnClickListener { run() }
+    }
+
     @Suppress("DEPRECATION") private fun check(info: AccessibilityNodeInfo, on: Boolean) { info.isChecked = on }
 
     private fun chip(s: String, on: Boolean, change: (Boolean) -> Boolean): View {
@@ -290,7 +345,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         this.hint = hint; textSize = 15f; setTextColor(look.text); setHintTextColor(look.soft); isSingleLine = true; contentDescription = hint
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         // Android writes hints for secrets like a typewriter.
-        typeface = Typeface.DEFAULT
+        typeface = look.font ?: Typeface.DEFAULT
         // No password app should offer to keep it, and nothing else should read it.
         if (secret) importantForAutofill = IMPORTANT_FOR_AUTOFILL_NO
         background = flat(look.field, 14, look.line); setPadding(dp(14), 0, dp(14), 0); layoutParams = LayoutParams(FULL, dp(50))
@@ -310,6 +365,16 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private class Spin(context: Context, color: Int) : View(context) {
         private val p = Paint(Paint.ANTI_ALIAS_FLAG).apply { this.color = color; style = Paint.Style.STROKE; strokeCap = Paint.Cap.ROUND; strokeWidth = resources.displayMetrics.density * 2 }
         override fun onDraw(c: Canvas) { val m = p.strokeWidth; c.drawArc(m, m, width - m, height - m, (System.currentTimeMillis() % 900) * 0.4f, 100f, false, p); postInvalidateOnAnimation() }
+    }
+
+    private class Toggle(context: Context, private val on: Boolean, back: Int, knob: Int) : View(context) {
+        private val b = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = back }
+        private val k = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = knob }
+        override fun onDraw(c: Canvas) {
+            val h = height.toFloat(); val r = h / 2
+            c.drawRoundRect(0f, 0f, width.toFloat(), h, r, r, b)
+            c.drawCircle(if (on == (layoutDirection == LAYOUT_DIRECTION_LTR)) width - r else r, r, r * 0.72f, k)
+        }
     }
 
     /** Puts what doesn't fit on the next line. */
@@ -335,6 +400,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     private companion object {
         const val ADD = "+"
+        const val AI = "ai"
         const val WRAP = LayoutParams.WRAP_CONTENT
         const val FULL = LayoutParams.MATCH_PARENT
         const val GOOGLE_SETUP = "https://console.cloud.google.com/auth/overview/personal?apis=ws,wsmcp,tasksmcp&clientType=desktop&isAgent=true"

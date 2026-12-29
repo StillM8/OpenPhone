@@ -96,6 +96,8 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
                     val found = spotter.getResult(stream)
                     if (found.keyword.isNotEmpty()) {
                         Log.i("OpenPhone", "Wake phrase: heard")
+                        // A call can have come in since it last asked.
+                        if (!wanted()) return false
                         if (breath == null || !goOn(mic, chunk, breath, fed.toFloat() / RATE - (found.timestamps.lastOrNull() ?: 0f))) { mic.stop(); events.onName() }
                         return true
                     }

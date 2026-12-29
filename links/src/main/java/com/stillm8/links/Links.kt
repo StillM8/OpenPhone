@@ -14,10 +14,12 @@ import java.util.concurrent.ConcurrentHashMap
  *
  * @param app the name the services and the user see
  * @param ids app IDs that come with the app, by service. Without one, the user is asked for it where it is needed.
+ * @param catalog the services to offer, such as a few from [Catalog]
+ * @param onlyLooks for an app that never changes anything there. Then only tools that look can be used at all.
  */
-class Links internal constructor(val app: String, private val version: String, private val store: Store, private val folder: File, private val ids: Map<String, AppId>) {
-    constructor(context: Context, app: String, version: String = "1", ids: Map<String, AppId> = emptyMap()) :
-        this(app, version, Vault(context), File(context.applicationContext.noBackupFilesDir, "links"), ids)
+class Links internal constructor(val app: String, private val version: String, internal val store: Store, private val folder: File, private val ids: Map<String, AppId>, private val catalog: List<Service> = Catalog.ALL, val onlyLooks: Boolean = false) {
+    constructor(context: Context, app: String, version: String = "1", ids: Map<String, AppId> = emptyMap(), catalog: List<Service> = Catalog.ALL, onlyLooks: Boolean = false) :
+        this(app, version, Vault(context), File(context.applicationContext.noBackupFilesDir, "links"), ids, catalog, onlyLooks)
 
     private val signIn = SignIn(app)
     private val servers = ConcurrentHashMap<String, Mcp>()
@@ -25,7 +27,7 @@ class Links internal constructor(val app: String, private val version: String, p
     @Volatile private var going = 0
 
     /** Everything in the list, with the ones the user added at the end. */
-    val all: List<Service> get() = Catalog.ALL + added()
+    val all: List<Service> get() = catalog + added()
     val connected: List<Service> get() = store.names().let { names -> all.filter { "at.${it.id}" in names } }
     fun service(id: String) = all.firstOrNull { it.id == id }
     fun isConnected(id: String) = "at.$id" in store.names()
@@ -37,7 +39,7 @@ class Links internal constructor(val app: String, private val version: String, p
     fun account(id: String) = store.get("at.$id")?.optString("account").orEmpty()
 
     /** Lets it look, but change nothing. */
-    fun readsOnly(id: String) = store.get("at.$id")?.optBoolean("reads") == true
+    fun readsOnly(id: String) = onlyLooks || store.get("at.$id")?.optBoolean("reads") == true
     fun setReadsOnly(id: String, on: Boolean) { synchronized(lock(id)) { store.get("at.$id")?.let { store.set("at.$id", it.put("reads", on)) } } }
 
     // ---- the app's own IDs
@@ -121,7 +123,7 @@ class Links internal constructor(val app: String, private val version: String, p
     /** Forgets the sign-in here, and tells the service. False when it has to be ended on its website too. */
     fun disconnect(id: String): Boolean {
         val o = synchronized(lock(id)) {
-            val o = store.get("at.$id"); store.set("at.$id", null)
+            val o = store.get("at.$id"); store.set("at.$id", null); store.set("feed.$id", null)
             folder.listFiles()?.filter { it.name.startsWith("$id.") }?.forEach { it.delete() }
             o
         }
@@ -141,7 +143,7 @@ class Links internal constructor(val app: String, private val version: String, p
 
     /** What a connected service can do, from what it said last time. Doesn't go to the internet. */
     fun tools(id: String): List<Tool> {
-        val o = store.get("at.$id") ?: return emptyList(); val reads = o.optBoolean("reads")
+        val o = store.get("at.$id") ?: return emptyList(); val reads = o.optBoolean("reads") || onlyLooks
         return o.optJSONArray("parts").strings().flatMap { part ->
             val f = file(id, part)
             known.getOrPut(f.path) { runCatching { JSONArray(f.readText()).let { l -> List(l.length()) { Tool.read(l.getJSONObject(it), id, part) } } }.getOrDefault(emptyList()) }

@@ -361,6 +361,31 @@ expect("but stays when the user goes there", not opened("talk", 6))
 shot("9-settings-stay")
 fresh()
 
+# On a call a cheek or a finger touches things nobody meant to touch.
+def said(line, seconds=20):
+    return until(lambda: line in adb("logcat", "-d", "-s", "OpenPhone:I"), seconds)
+
+
+prefs()
+fresh()
+expect("the bubble is there before a call", until(lambda: ours() == 1))
+adb("emu", "gsm", "call", "5551234")
+expect("a ringing phone counts as a call", said("On a call: true"))
+sh("input keyevent 5")
+time.sleep(4)
+expect("the bubble is away on a call", until(lambda: ours() == 0))
+shot("9-on-a-call")
+sh(f"am start -a android.intent.action.VOICE_COMMAND -p {PKG}")
+expect("the headphone button does nothing on a call", said("Not opened: on a call") and not opened("talk", 3) and ours() == 0)
+open_with("type")
+expect("opening it on purpose still works on a call", opened("type") and until(lambda: ours() == 1))
+sh("input keyevent 4")
+adb("emu", "gsm", "cancel", "5551234")
+expect("the end of the call is noticed", said("On a call: false"))
+sh("input keyevent 3")
+expect("the bubble is back after the call", until(lambda: ours() == 1))
+fresh()
+
 log = "".join(keep) + adb("logcat", "-d")
 open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)

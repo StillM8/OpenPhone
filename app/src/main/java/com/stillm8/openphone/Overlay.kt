@@ -742,6 +742,14 @@ class Overlay(private val context: Context, private val host: Host) {
 
     // ---- states
 
+    /** On a call, a cheek or a finger that holds the phone would press what is on the screen. So nothing waits there until it is over. */
+    private var onCall = false
+    fun onCall(now: Boolean) {
+        if (now == onCall) return
+        onCall = now
+        if (idle || panel == null && bubble == null || now && hearing && !adding) showBubble()
+    }
+
     /** Tap to ask, hold to talk, drag to move. */
     fun showBubble() {
         adding = false
@@ -749,10 +757,10 @@ class Overlay(private val context: Context, private val host: Host) {
         val n = notch()
         val rollUp = if (n != null && atNotch) release() else sink()
         parts = emptyList()
-        if (n != null) showIsland(rest(n)) else { clear(); lastSize = 0 to 0 }
+        if (n != null && !onCall) showIsland(rest(n)) else { clear(); lastSize = 0 to 0 }
         rollUp()
         idle = true
-        if (config.hideBubble) return
+        if (config.hideBubble || onCall) return
         val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
         if (put(view, atEdge().apply { width = dp(44); height = dp(44) })) bubble = view
         movable(view, anchor = true, floats = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
@@ -857,7 +865,7 @@ class Overlay(private val context: Context, private val host: Host) {
             Ways.TALK -> showListening(add)
             Ways.TYPE -> showType(add)
             Ways.CONTROLS -> if (!add) showControls()
-            else -> if (config.lastVoice) showListening(add) else showType(add)
+            else -> if (config.lastVoice && !onCall) showListening(add) else showType(add)
         }
     }
 
@@ -923,6 +931,8 @@ class Overlay(private val context: Context, private val host: Host) {
 
     /** Tries Google's online service first, twice if the connection fails, then the phone's own, then the phone's voice box. */
     private fun showListening(add: Boolean, online: Boolean = !config.speechOnPhone, again: Boolean = false) {
+        // The call has the microphone, and what is said there is not for us.
+        if (onCall) { Toast.makeText(context, "The microphone is busy with your call, so type it", Toast.LENGTH_SHORT).show(); return showType(add) }
         config.lastVoice = true
         if (add) { adding = true; host.onPause(true) }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)

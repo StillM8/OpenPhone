@@ -65,6 +65,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         onConnected?.invoke()
         if (!hears) { hears = true; registerReceiver(awake, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_POWER_CONNECTED) }) }
         overlay.showBubble()
+        if (Build.VERSION.SDK_INT >= 31 && calls == null) calls = AudioManager.OnModeChangedListener { lookForCall() }.also { getSystemService(AudioManager::class.java).addOnModeChangedListener(mainExecutor, it) }
+        lookForCall()
         applyWays()
         worker.execute { loadApps() }
         // What was left from before.
@@ -87,6 +89,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         watch?.let { w -> if (event != null && from != packageName && from != keyboard && w.on(event)) overlay.watched(w.count) }
         if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         if (from != null) passed(from, event.className?.toString().orEmpty())
+        if (Build.VERSION.SDK_INT < 31) lookForCall()
         if (wake == null) return
         main.removeCallbacks(whereAmI)
         main.postDelayed(whereAmI, 250)
@@ -124,7 +127,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             caught = SystemClock.uptimeMillis()
             Log.i("OpenPhone", "The assistant button led to the settings, opening instead")
             performGlobalAction(GLOBAL_ACTION_BACK)
-            main.postDelayed({ onAssist(Ways.TALK) }, 200)
+            main.postDelayed({ onAssist(Ways.TALK, meant = false) }, 200)
         }, if (page == Detour.Page.SURE) 60 else 400)
     }
 
@@ -151,6 +154,20 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     private var wake: Wake? = null
     private var listening = ""
+
+    /** A call of any app, also one that is still ringing: WhatsApp and others tell Android so too. */
+    private var calling = false
+    /** Its real type is newer than some phones this runs on. */
+    private var calls: Any? = null
+    private val callOver = Runnable { lookForCall() }
+    private fun lookForCall() {
+        val now = getSystemService(AudioManager::class.java).mode != AudioManager.MODE_NORMAL
+        if (now != calling) { calling = now; Log.i("OpenPhone", "On a call: $now"); overlay.onCall(now); wake?.look() }
+        main.removeCallbacks(callOver)
+        // Before Android 12 nobody says when it ends.
+        if (now && Build.VERSION.SDK_INT < 31) main.postDelayed(callOver, 1500)
+    }
+
     private fun locked() = getSystemService(KeyguardManager::class.java).isKeyguardLocked
 
     /** Puts changed settings for opening OpenPhone into effect. */
@@ -261,6 +278,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Log.i("OpenPhone", "Service ended")
         wake?.stop(); wake = null
         if (hears) { hears = false; unregisterReceiver(awake) }
+        main.removeCallbacks(callOver)
+        if (Build.VERSION.SDK_INT >= 31) (calls as? AudioManager.OnModeChangedListener)?.let { getSystemService(AudioManager::class.java).removeOnModeChangedListener(it) }
+        calls = null
         Ways.clear(this)
         if (running === this) running = null
         run++
@@ -386,8 +406,14 @@ class AgentService : AccessibilityService(), Overlay.Host {
             .putExtra(VoiceActivity.HELP, if (ask) VoiceActivity.ASK else VoiceActivity.PHONE))
     }
 
-    // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
-    fun onAssist(how: String?) { Log.i("OpenPhone", "Opened: ${how ?: "last way"}"); main.postDelayed({ warmUp(); overlay.assist(how) }, 150) }
+    /** [meant] is false for a gesture or a button that is easily touched without wanting to, on the phone or on headphones. */
+    fun onAssist(how: String?, meant: Boolean = true) {
+        lookForCall()
+        if (!meant && calling) { Log.i("OpenPhone", "Not opened: on a call"); return }
+        Log.i("OpenPhone", "Opened: ${how ?: "last way"}")
+        // The invisible screen needs a moment to leave, so the task starts on the app the user was in.
+        main.postDelayed({ warmUp(); overlay.assist(how) }, 150)
+    }
 
     /**
      * From the button in the top panel. Some phones, such as Xiaomi's, don't let that button open even an invisible screen,

@@ -36,6 +36,8 @@ class Fake(private val old: Boolean = false, private val open: Boolean = false) 
     private val server = ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"))
     val base = "http://127.0.0.1:${server.localPort}"
     val url = "$base/mcp"
+    /** More tools that only look, and what they say to what they are given. */
+    val more = LinkedHashMap<String, (JSONObject) -> String>()
 
     init {
         fun serve(x: Exchange) {
@@ -86,14 +88,14 @@ class Fake(private val old: Boolean = false, private val open: Boolean = false) 
             val change = JSONObject().put("name", "change").put("description", "Changes").put("inputSchema", JSONObject("""{"type":"object","properties":{}}"""))
             val bad = JSONObject().put("name", "bad").put("inputSchema", JSONObject("""{"type":"object","properties":{"a":{"type":"string","x-mcp-header":"no good"}}}"""))
             return if (o.getJSONObject("params").has("cursor")) x.say(200, result(JSONObject().put("tools", JSONArray(listOf(change, bad)))))
-                else x.say(200, result(JSONObject().put("tools", JSONArray(listOf(look))).put("nextCursor", "2")))
+                else x.say(200, result(JSONObject().put("tools", JSONArray(listOf(look) + more.keys.map { JSONObject().put("name", it).put("description", it).put("inputSchema", JSONObject()).put("annotations", JSONObject().put("readOnlyHint", true)) })).put("nextCursor", "2")))
         }
         val p = o.getJSONObject("params"); last = p
         if (!old && p.getString("name") == "change" && !p.has("inputResponses")) return x.say(200, result(JSONObject().put("resultType", "input_required").put("requestState", "st").put("inputRequests", JSONObject().put("approval_choice",
             JSONObject().put("method", "elicitation/create").put("params", JSONObject().put("mode", "form").put("message", "**To** Ali").put("requestedSchema", JSONObject("""{"type":"object","properties":{"approval_choice":{"type":"string","title":"Allow?","enum":["ALLOW_ONCE","DENY_ONCE"],"enumNames":["Allow once","Don't allow"]}}}""")))))))
         if (p.has("inputResponses")) answers = p.getJSONObject("inputResponses")
         // As a stream, with something else in it first.
-        val done = result(JSONObject().put("content", JSONArray(listOf(JSONObject().put("type", "text").put("text", "Found ${p.optJSONObject("arguments")?.optString("q")}")))))
+        val done = result(JSONObject().put("content", JSONArray(listOf(JSONObject().put("type", "text").put("text", more[p.getString("name")]?.invoke(p.getJSONObject("arguments")) ?: "Found ${p.optJSONObject("arguments")?.optString("q")}")))))
         x.say(200, ": hello\n\nevent: message\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\"}\n\nevent: message\ndata: ${done}\n\n", "Content-Type" to "text/event-stream; charset=utf-8")
     }
 
@@ -124,6 +126,68 @@ class LinksTest {
         assertEquals("=?base64?Y2Fmw6k=?=", fake.heads.last()["mcp-param-q"]); assertEquals("look", fake.heads.last()["mcp-name"])
         // Another start of the app still knows it.
         assertEquals(2, Links("Test app", "1", box, folder, emptyMap()).tools(id).size)
+    }
+
+    private fun day(d: Int, h: Int = 0) = java.time.LocalDate.of(2026, 12, 29).plusDays(d.toLong()).atTime(h, 0).atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
+
+    @Test fun showsAServiceOnceAnAiKnowsHow() {
+        val asked = ArrayList<String>(); val sent = ArrayList<JSONObject>()
+        fake.more["boards"] = { """{"boards":[{"id":7,"name":"Ayesha's shop"},{"id":8,"name":"Home"}]}""" }
+        fake.more["cards"] = { a -> sent += a; if (a.getString("board") == "8") """{"cards":[]}""" else """Here you go:
+            {"cards":[{"uid":"a","label":"Ring **Ayesha Khan**","due":{"on":"2026-12-29"},"at":"17:30","state":"open","with":[{"mail":"ayesha@example.com"}],"page":"https://x.example/a"},
+            {"uid":"b","label":"Paid","due":{"on":"2026-12-29"},"state":"closed"},{"uid":"c","label":"Some day","due":null,"state":"open","page":"javascript:alert(1)"},{"uid":"d","label":"Next month","due":{"on":"2027-02-10"},"state":"open"}]}""" }
+        val id = join()
+        val feed = Feed(links) { q ->
+            asked += q
+            when (asked.size) {
+                1 -> """{"tool":"nothing"}"""
+                2 -> "```json\n{\"tool\":\"cards\",\"args\":{\"board\":\"{each}\",\"until\":\"{to_date}\",\"since\":\"{from_ms}\"},\"each\":{\"tool\":\"boards\",\"args\":{}}}\n```"
+                3 -> """{"list":"boards","id":"id"}"""
+                4 -> """{"kind":"task","list":"cards","title":"nope"}"""
+                else -> """{"kind":"task","list":"cards","id":"uid","title":"label","start":["due.on"],"time":"at","done":{"path":"state","values":["closed"]},"people":["with[].mail"],"link":"page"}"""
+            }
+        }
+        assertEquals(Feed.State.NEEDS_AI, feed.state(id)); assertEquals(Feed.State.NEEDS_KEY, Feed(links).state(id))
+        feed.show(id)
+        assertEquals(Feed.State.ON, feed.state(id)); assertEquals(5, asked.size); assertEquals(listOf(id), feed.shown.map { it.id })
+        // Nothing anybody wrote goes to the AI, only what kind of thing is where.
+        assertTrue(asked.none { "Ayesha" in it || "Paid" in it || "2026-12-29" in it || "example.com" in it || "17:30" in it })
+        assertTrue(asked[3], "\"label\":\"<text>\"" in asked[3] && "\"on\":\"<date>\"" in asked[3] && "\"state\":\"closed\"" in asked[3])
+        assertTrue("change" !in asked[0].substringAfter("Tools:"))
+
+        // Without any AI from here on, also after a new start.
+        val list = Feed(Links("Test app", "1", box, folder, emptyMap()), { throw AssertionError("asked again") }).items(id, day(0), day(3))
+        assertEquals(listOf("Ring Ayesha Khan", "Some day"), list.map { it.title })
+        assertEquals(day(0, 17) + 1_800_000, list[0].start); assertFalse(list[0].allDay); assertEquals(listOf("ayesha@example.com"), list[0].people)
+        assertEquals("https://x.example/a", list[0].link); assertEquals("", list[1].link); assertNull(list[1].start)
+        sent.last().let { assertEquals("2027-01-01", it.getString("until")); assertEquals(day(0), it.getLong("since")) }
+
+        feed.hide(id); assertEquals(Feed.State.NEEDS_AI, feed.state(id))
+        asked.clear(); feed.show(id); links.disconnect(id); assertTrue(feed.shown.isEmpty()); assertTrue(box.names().none { it.startsWith("feed") })
+    }
+
+    @Test fun saysWhyAServiceCannotBeShown() {
+        val id = join()
+        fun why(answer: String) = runCatching { Feed(links) { answer }.show(id) }.exceptionOrNull()!!.message!!
+        assertEquals("Mine has no events or to-dos to show", why("""{"none":true}"""))
+        assertEquals("It answers in sentences, which can't be shown as a list", why("""{"tool":"look","args":{"q":"x"}}"""))
+        assertEquals("The AI gave an answer that makes no sense. Try again", why("sorry"))
+        assertEquals("The AI couldn't work out how to show Mine", why("""{"tool":"change"}"""))
+        assertFalse(box.names().any { it.startsWith("feed") })
+    }
+
+    @Test fun anAppThatOnlyLooksCannotChange() {
+        val id = join(); val change = tool(id, "change")
+        val shy = Links("Test app", "1", box, folder, emptyMap(), listOf(Catalog.GITHUB), true)
+        assertEquals(listOf("github", id), shy.all.map { it.id }); assertEquals(listOf("look"), shy.tools(id).map { it.name })
+        assertThrows(IllegalStateException::class.java) { shy.call(change, JSONObject(), nobody) }
+    }
+
+    @Test fun readsTimes() {
+        assertEquals(day(0) to true, Feed.moment("2026-12-29")); assertEquals(day(0) to true, Feed.moment("2026-12-29T00:00:00.000Z"))
+        assertEquals(day(0, 9) to false, Feed.moment("2026-12-29T09:00:00")); assertEquals(1798534800000L to false, Feed.moment("2026-12-29T14:00:00+05:00"))
+        assertEquals(1798534800000L to false, Feed.moment("1798534800")); assertEquals(1798534800000L to false, Feed.moment("1798534800000"))
+        assertNull(Feed.moment("next week")); assertNull(Feed.moment("12"))
     }
 
     @Test fun asksThePersonAndTakesNoForNo() {

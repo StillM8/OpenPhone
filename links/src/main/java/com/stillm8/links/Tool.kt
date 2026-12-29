@@ -10,6 +10,8 @@ data class Tool(
     val reads: Boolean,
     /** It may remove or overwrite something. */
     val destroys: Boolean,
+    /** How its answers look, when the service says so. */
+    val output: JSONObject? = null,
 ) {
     fun write(): JSONObject = JSONObject().put("name", name).put("title", title).put("description", about).put("inputSchema", input)
         .put("annotations", JSONObject().put("readOnlyHint", reads).put("destructiveHint", destroys))
@@ -42,7 +44,7 @@ data class Tool(
             val hints = o.optJSONObject("annotations") ?: JSONObject()
             val reads = hints.optBoolean("readOnlyHint", false)
             return Tool(service, part, o.getString("name"), o.optString("title").ifEmpty { hints.optString("title") }, o.optString("description"),
-                o.optJSONObject("inputSchema") ?: JSONObject(), reads, !reads && hints.optBoolean("destructiveHint", true))
+                o.optJSONObject("inputSchema") ?: JSONObject(), reads, !reads && hints.optBoolean("destructiveHint", true), o.optJSONObject("outputSchema"))
         }
     }
 }
@@ -50,7 +52,7 @@ data class Tool(
 internal fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else List(length()) { optString(it) }.filter { it.isNotEmpty() }
 
 /** What a tool gave back. [ok] is false when the service refused, and [text] then says why. */
-data class Outcome(val text: String, val ok: Boolean)
+data class Outcome(val text: String, val ok: Boolean, /** The same for a machine to read, when the service gives that too. */ val data: JSONObject? = null)
 
 /** The service wants to know something from the user before it goes on. Only a person may answer. */
 data class Question(val message: String, val title: String, val choices: List<Choice>) {

@@ -35,7 +35,7 @@ class VoiceActivity : Activity() {
         val agent = AgentService.running
         when {
             isFinishing || isDestroyed -> Unit
-            agent != null -> { finish(); agent.onAssist(intent.getStringExtra(HOW) ?: Ways.TALK.takeIf { intent.action in SPOKEN }) }
+            agent != null -> { finish(); agent.onAssist(intent.getStringExtra(HOW) ?: Ways.TALK.takeIf { intent.action in SPOKEN }, meant = intent.hasExtra(HOW)) }
             System.currentTimeMillis() < until -> window.decorView.postDelayed({ hand(until) }, 100)
             else -> {
                 Log.w("OpenPhone", "Opened without a running service")
