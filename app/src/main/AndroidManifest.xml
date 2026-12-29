@@ -29,7 +29,11 @@
         <activity android:name=".VoiceActivity" android:exported="true" android:theme="@style/Clear"
             android:taskAffinity="" android:excludeFromRecents="true">
             <intent-filter><action android:name="android.intent.action.ASSIST" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <!-- What the buttons on headphones and in cars send: Bluetooth the first, others one of the rest. -->
             <intent-filter><action android:name="android.intent.action.VOICE_COMMAND" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.intent.action.VOICE_ASSIST" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.speech.action.WEB_SEARCH" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
+            <intent-filter><action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" /><category android:name="android.intent.category.DEFAULT" /></intent-filter>
         </activity>
         <service android:name=".OpenTile" android:exported="true" android:icon="@drawable/ic_mark" android:label="OpenPhone"
             android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">

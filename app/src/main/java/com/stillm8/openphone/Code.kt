@@ -129,6 +129,7 @@ const api={args,W,H,
  findAll:t=>ask('screen').items.filter(i=>t instanceof RegExp?new RegExp(t.source,t.flags.replace('g','')).test(i.label):i.label.toLowerCase().includes(String(t).toLowerCase())),
  tap:(w,o={})=>go('tap',pt(w),o),drag:(a,b,o={})=>go('drag',pt(a),pt(b),o),flick:(a,b,o={})=>go('drag',pt(a),pt(b),{...o,flick:true}),
  swipe:d=>ask('swipe',d),type:(t,into)=>ask('type',String(t),into===undefined?null:pt(into)),enter:()=>ask('enter'),back:()=>ask('back'),home:()=>ask('home'),
+ pinch:(z='in',w,o={})=>ask('pinch',z,w===undefined||w===null?null:pt(w),o),volume:(level,of='media')=>ask('volume',level,of),
  press:b=>ask('press',b),open:a=>ask('open',a),wait:ms=>ask('wait',ms),waitFor:(t,ms=3000)=>ask('waitFor',String(t),ms),
  together:f=>{if(batch)return f();batch=[];let b;try{f()}finally{b=batch;batch=null}return b.length?ask('together',b):null},
  look:()=>pic(ask('look')),log:(...v)=>void phone.call('log',v.map(x=>typeof x==='string'?x:JSON.stringify(x)).join(' '))};

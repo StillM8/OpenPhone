@@ -304,7 +304,53 @@ for again in ("once", "twice"):
     expect(f"it opens after being killed {again}", until(typing, 20))
 sh("input keyevent 4; input keyevent 3")
 
-log = adb("logcat", "-d")
+# The button on headphones. It asks for a voice command, which Google's app often gets and answers with the settings page for assistants.
+def opened(how, seconds=12):
+    return until(lambda: f"Opened: {how}" in adb("logcat", "-d", "-s", "OpenPhone:I"), seconds)
+
+
+def front():
+    return windows().split("mCurrentFocus")[-1][:160]
+
+
+def fresh(before="input keyevent 3"):
+    sh(f"input keyevent 4; am force-stop com.android.settings; {before}")
+    time.sleep(3)
+    keep.append(adb("logcat", "-d"))
+    adb("logcat", "-c")
+
+
+keep = []
+prefs()
+sh(f"cmd role add-role-holder android.app.role.ASSISTANT {PKG}")
+time.sleep(3)
+print("assistant:", sh("cmd role get-role-holders android.app.role.ASSISTANT").strip(), flush=True)
+for action in ("android.intent.action.VOICE_COMMAND", "android.intent.action.VOICE_ASSIST", "android.speech.action.WEB_SEARCH", "android.speech.action.VOICE_SEARCH_HANDS_FREE"):
+    fresh()
+    print(action, "goes to", sh(f"cmd package resolve-activity --brief -a {action} | tail -1").strip(), "| all:", sh(f"cmd package query-activities --brief -a {action} | grep /").split(), flush=True)
+    sh(f"am start -a {action} -p {PKG}")
+    expect(f"{action.split('.')[-1]} starts listening", opened("talk"))
+fresh()
+sh("am start -a android.intent.action.VOICE_COMMAND")
+time.sleep(5)
+print("voice command, without saying who:", opened("talk", 1), front(), flush=True)
+shot("9-voice-command")
+fresh()
+sh("input keyevent 231")
+time.sleep(5)
+print("assistant key:", opened("talk", 1), front(), flush=True)
+shot("9-assistant-key")
+fresh()
+sh("am start -a android.settings.VOICE_INPUT_SETTINGS")
+expect("the settings page that comes up instead makes way", opened("talk") and until(lambda: "settings" not in sh("dumpsys activity activities | grep -m1 -i resumedactivity").lower(), 5))
+shot("9-instead-of-settings")
+fresh("am start -W -a android.settings.SETTINGS")
+sh("am start -a android.settings.VOICE_INPUT_SETTINGS")
+expect("but stays when the user goes there", not opened("talk", 6))
+shot("9-settings-stay")
+fresh()
+
+log = "".join(keep) + adb("logcat", "-d")
 open(f"{OUT}/log.txt", "w").write("\n".join(l for l in log.splitlines() if "OpenPhone" in l or "AndroidRuntime" in l or PKG in l))
 expect("nothing crashed", f"Process: {PKG}" not in log)
 

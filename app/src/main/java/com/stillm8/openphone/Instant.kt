@@ -50,6 +50,8 @@ object Instant {
             all(Action.Control("torch on"), "$w on", "turn on $w", "turn on the $w", "turn the $w on", "switch on the $w", "$w")
             all(Action.Control("torch off"), "$w off", "turn off $w", "turn off the $w", "turn the $w off", "switch off the $w", "kill the $w")
         }
+        all(Action.Pinch(-1, -1, true), "zoom in", "pinch out")
+        all(Action.Pinch(-1, -1, false), "zoom out", "pinch in")
         all(Action.Control("volume up"), "volume up", "turn it up", "louder")
         all(Action.Control("volume down"), "volume down", "turn it down", "quieter")
         all(Action.Control("mute"), "mute"); all(Action.Control("unmute"), "unmute")
@@ -66,6 +68,7 @@ object Instant {
     fun match(task: String, isApp: (String) -> Boolean): Match? {
         val t = task.trim().trimEnd('.', '!', '?').trim()
         PHRASES[t.lowercase()]?.let { return Match(it, false) }
+        Volumes.match(t.removePrefix("please "))?.let { return Match(it, false) }
         // Anything with a second instruction in it goes to the model.
         fun single(r: Regex) = r.find(t.removePrefix("please "))?.groupValues?.get(1)?.takeIf { !THEN.containsMatchIn(it) }
         single(WEB)?.takeIf { !isApp(t) }?.let { return Match(Action.Web(it, true), false) }

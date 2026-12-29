@@ -85,9 +85,38 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val from = event?.packageName?.toString()
         // The keyboard's own keys say nothing about what is being shown.
         watch?.let { w -> if (event != null && from != packageName && from != keyboard && w.on(event)) overlay.watched(w.count) }
-        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || wake == null) return
+        if (event?.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
+        if (from != null) passed(from, event.className?.toString().orEmpty())
+        if (wake == null) return
         main.removeCallbacks(whereAmI)
         main.postDelayed(whereAmI, 250)
+    }
+
+    private val detour = Detour()
+    private var chosen = 0L
+
+    /** The user is on the way to the page where the assistant is chosen. */
+    fun choosing() { chosen = SystemClock.uptimeMillis() }
+
+    /** Keeps track of what is in front, and catches the settings page that comes up instead of us after a press on headphones. */
+    private fun passed(pkg: String, name: String) {
+        // These lie on top of an app without being one. Our own panels too, so only our real screen counts.
+        if (pkg == "com.android.systemui" || pkg == "android" || pkg == keyboard || pkg == packageName && !name.endsWith("MainActivity")) return
+        val now = SystemClock.uptimeMillis()
+        detour.on(pkg, now)
+        val page = Detour.page(pkg, name)
+        if (page == Detour.Page.NONE || working || now - chosen < 5000 || locked()) return
+        if (!getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)) return
+        val others = packageManager.queryIntentActivities(Intent(Intent.ACTION_ASSIST), 0).map { it.activityInfo.packageName }.toSet() - packageName + GOOGLE
+        if (!detour.uninvited(pkg, now, others)) return
+        // Every kind of default app has the same page there. We are only on the one for assistants.
+        main.postDelayed({
+            val root = rootInActiveWindow
+            if (root?.packageName != pkg || page == Detour.Page.NAMED && root.findAccessibilityNodeInfosByText("OpenPhone").isEmpty()) return@postDelayed
+            Log.i("OpenPhone", "The assistant button led to the settings, opening instead")
+            performGlobalAction(GLOBAL_ACTION_BACK)
+            main.postDelayed({ onAssist(Ways.TALK) }, 200)
+        }, if (page == Detour.Page.SURE) 60 else 400)
     }
 
     private var hears = false
@@ -434,6 +463,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Questions the phone can answer by itself, right away. */
     private fun answer(task: String): String? {
         if (Past.asksLast(task)) return Config(this).past.lastOrNull()?.again(System.currentTimeMillis()) ?: "Nothing yet."
+        Volumes.asked(task)?.let { return volumes(it).replaceFirstChar(Char::uppercase) }
         AppNames.asked(task)?.let { jobs ->
             fun say(j: AppNames.Job) = "${j.words[0].replaceFirstChar(Char::uppercase)}: ${defaultFor(j)?.first ?: "none chosen" + able(j).map { it.first }.distinct().take(3).let { if (it.isEmpty()) "" else " (${it.joinToString(", ")})" }}"
             return jobs.filter { jobs.size == 1 || defaultFor(it) != null || able(it).isNotEmpty() }.joinToString("\n", transform = ::say)
@@ -1002,7 +1032,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 if (visual) {
                     // Nothing to wait for but the picture. The next one shows what came of it.
                     if (Protocol.placed(step)) (item as Step).action.let { a ->
-                        made.add(when (a) { is Action.Drag -> Scene.Move(a.x, a.y, a.toX, a.toY); is Action.Pinch -> Scene.Move(a.x, a.y); else -> (a as Action.Tap).let { Scene.Move(it.x!!, it.y!!) } })
+                        made.add(when (a) { is Action.Drag -> Scene.Move(a.x, a.y, a.toX, a.toY); is Action.Pinch -> if (a.middle) Scene.Move(shot!!.width / 2, shot.height / 2) else Scene.Move(a.x, a.y); is Action.Taps -> a.places[0].let { (x, y) -> Scene.Move(x, y) }; else -> (a as Action.Tap).let { Scene.Move(it.x!!, it.y!!) } })
                     }
                     if (step.action is Action.OpenApp) now = settle(leaving = now.pkg) else { Thread.sleep(if (step.action is Action.Wait) 0 else 220); now = readScreen() }
                     parts.worked()
@@ -1211,17 +1241,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
             return Next.END
         }
         // A tap by position still lands on something; judge it by that.
-        val spot = if (action is Action.Drag) action.x to action.y else if (action is Action.Pinch) action.x to action.y else if (action is Action.Tap && byPosition) action.x!! to action.y!! else null
-        val under = element ?: spot?.let { (x, y) ->
-            now.elements.filter { it.bounds.contains(x, y) && it.kind != "list" }.minByOrNull { it.bounds.width() * it.bounds.height() }
-        }
-        val level = rate(step, now, under, config)
+        val spot = if (action is Action.Drag) action.x to action.y else if (action is Action.Pinch) (action.x to action.y).takeIf { !action.middle } else if (action is Action.Tap && byPosition) action.x!! to action.y!! else null
+        fun at(x: Int, y: Int) = now.elements.filter { it.bounds.contains(x, y) && it.kind != "list" }.minByOrNull { it.bounds.width() * it.bounds.height() }
+        // Of several fingers, the one with the most to lose counts for all.
+        val touched = (action as? Action.Taps)?.places?.map { (x, y) -> at(x, y) }
+        val under = element ?: touched?.maxByOrNull { rate(step, now, it, config) } ?: spot?.let { (x, y) -> at(x, y) }
+        val level = touched?.maxOf { rate(step, now, it, config) } ?: rate(step, now, under, config)
         val asked = level != Policy.Level.GO
         // For the user: what is pressed, not where.
         val plain = describe(action, under, step.what)
         // The cursor sets off now, so while a question is open it already shows what would be pressed.
         // A script doesn't wait for it: there, every touch gets a cursor of its own.
         val quick = fast && !asked && (action is Action.Tap || action is Action.Drag)
+        if (action is Action.Taps) main.post { if (id == run) overlay.fingers(action.places.map { (x, y) -> CursorView.Finger(x.toFloat(), y.toFloat(), x.toFloat(), y.toFloat(), TAP_MS) }) }
         val arrives = if (quick) 0 else aim(action, element)
         if (quick) finger(action, element)?.let { f -> main.post { if (id == run) overlay.fingers(listOf(f)) } }
         val about = draft?.takeIf { level == Policy.Level.SOON }?.let { "“${it.take(200)}”" } ?: step.reason
@@ -1248,7 +1280,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         note(action, element, now, asked)
         val began = System.currentTimeMillis()
         // What needed a question is never pressed more than once for one yes.
-        val ok = perform(if (asked && action is Action.Tap) action.copy(times = 1) else action, element, guide = !quick)
+        val ok = perform(if (asked && action is Action.Tap) action.copy(times = 1) else if (asked && action is Action.Taps) action.copy(times = 1) else action, element, guide = !quick)
         if (ok && action !is Action.Wait) { steps++; if (byPosition) moves++ }
         scrolledTo = (action as? Action.Tap)?.label?.takeIf { ok && scrolled && !asked && !step.risky && !action.long }
         lastSwipe = (action as? Action.Swipe)?.direction.orEmpty()
@@ -1258,6 +1290,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (ok && action is Action.Type && !Policy.isSearch(element?.purpose.orEmpty())) draft = action.text
         if (ok && asked || action is Action.OpenApp) draft = null
         history.add(text + when {
+            action is Action.Volume -> (if (ok) ". Now " else " (failed; Android may not allow it while Do Not Disturb is on). Now ") + volumes(action.of)
             ok -> ""
             action is Action.OpenApp -> AppNames.similar(action.name, launchable().map { it.first }).let {
                 if (it.isEmpty()) " (failed, no app with that name)" else " (failed, no app with that name; similar ones here: ${it.joinToString()})"
@@ -1367,6 +1400,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 "enter" -> move(Action.Enter)
                 "back" -> move(Action.Back)
                 "home" -> move(Action.Home)
+                "pinch" -> {
+                    val at = args.optJSONObject(1)
+                    val where = if (at == null) -1 to -1 else if (at.has2()) real(at.getInt("x")) to real(at.getInt("y")) else readScreen().find(at.getString("label"))?.bounds?.let { it.centerX() to it.centerY() } ?: error("Not on screen: ${at.getString("label")}")
+                    move(Action.Pinch(where.first, where.second, args.getString(0) != "out", (args.optJSONObject(2)?.optInt("times", 1) ?: 1).coerceIn(1, 5)))
+                }
+                "volume" -> move(Protocol.parse(org.json.JSONObject().put("action", "volume").put("level", args.getInt(0)).put("of", args.optString(1)).toString()).action)
                 "press" -> move(Protocol.parse(org.json.JSONObject().put("action", "press").put("button", args.getString(0)).toString()).action)
                 "open" -> move(Action.OpenApp(args.getString(0)))
                 "wait" -> { val until = SystemClock.uptimeMillis() + args.optLong(0, 300).coerceIn(0, 20_000); while (SystemClock.uptimeMillis() < until && id == run) Thread.sleep(minOf(50, maxOf(1, until - SystemClock.uptimeMillis()))); null }
@@ -1609,7 +1648,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
             is Action.Tap -> (if (a.long) "Hold " else if (a.times == 2) "Double-tap " else "Tap ") + (if (a.id == null && a.label == null) spot("at ${at(a.x)},${at(a.y)}") else target ?: e?.kind ?: "here") + if (a.times > 2) " ${a.times} times" else ""
             is Action.Drag -> (if (a.how == Action.How.FLICK) "Flick " else "Drag ") + spot("${at(a.x)},${at(a.y)} to ${at(a.toX)},${at(a.toY)}")
             is Action.Carry -> "Drag"
-            is Action.Pinch -> if (exact) "Zoom ${if (a.apart) "in" else "out"} at ${at(a.x)},${at(a.y)}" else if (a.apart) "Zoom in" else "Zoom out"
+            is Action.Pinch -> (if (a.apart) "Zoom in" else "Zoom out") + (if (exact && !a.middle) " at ${at(a.x)},${at(a.y)}" else "") + if (a.times > 1) " ${a.times} times" else ""
+            is Action.Taps -> "Tap with ${a.places.size} fingers" + (if (exact) " at " + a.places.joinToString(" and ") { "${at(it.first)},${at(it.second)}" } else "") + if (a.times > 1) " ${a.times} times" else ""
+            is Action.Volume -> (if (a.of == "all") "All volumes" else "${a.of.replaceFirstChar(Char::uppercase)} volume") + if (a.level != null) " to ${a.level}%" else if (a.by > 0) " up by ${a.by}%" else " down by ${-a.by}%"
             is Action.Recall -> "Look up how to do this"
             is Action.Type -> "Type \"${a.text}\" into ${target ?: "the field"}"
             is Action.Swipe -> "Swipe ${a.direction}"
@@ -1668,7 +1709,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val (x, y) = when {
             a is Action.Swipe -> swipe(a.direction).let { it[0] to it[1] }
             a is Action.Drag -> a.x to a.y
-            a is Action.Pinch -> a.x to a.y
+            a is Action.Pinch -> if (a.middle) resources.displayMetrics.let { it.widthPixels / 2 to it.heightPixels / 2 } else a.x to a.y
             a is Action.Tap || a is Action.Type -> (e?.bounds?.centerX() ?: (a as? Action.Tap)?.x) to (e?.bounds?.centerY() ?: (a as? Action.Tap)?.y)
             else -> return 0
         }
@@ -1684,22 +1725,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val y = e?.bounds?.centerY() ?: a.y!!
             if (guide) main.post { overlay.cursorClick() }
             // Pressing the control itself is quicker than a finger gesture and cannot land on our own panel.
-            val clicked = !a.long && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
-            if (clicked) { repeat(a.times - 1) { Thread.sleep(150); onMain { e!!.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) } }; true }
-            else if (a.times > 1 && !a.long) touch(listOf(x to y), List(a.times) { GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, it * 170L, TAP_MS) })
+            // Several quick ones have to be real touches: to an app, two presses of a button are not a double tap.
+            val clicked = !a.long && a.times == 1 && e != null && e.node.isClickable && onMain { e.node.performAction(AccessibilityNodeInfo.ACTION_CLICK) }
+            if (clicked) true
+            else if (a.times > 1 && !a.long) taps(listOf(x to y), a.times)
             else gesture(x, y, x, y, if (a.long) a.hold.toLong() else TAP_MS)
         }
         is Action.Drag -> {
             if (guide) main.postDelayed({ overlay.cursorTo(a.toX.toFloat(), a.toY.toFloat()) }, if (a.how == Action.How.HOLD) 750 else 110)
             touch(listOf(a.x to a.y), listOf(stroke(a)))
         }
-        is Action.Pinch -> {
-            val w = resources.displayMetrics.widthPixels; val near = w * 0.06f; val far = minOf(w * 0.32f, a.x.toFloat() - 1, w - a.x - 1f).coerceAtLeast(near * 2)
-            fun finger(side: Int) = Path().apply {
-                moveTo((a.x + side * if (a.apart) near else far).coerceIn(1f, w - 1f), a.y.toFloat()); lineTo((a.x + side * if (a.apart) far else near).coerceIn(1f, w - 1f), a.y.toFloat())
-            }
-            touch(listOf(a.x to a.y), listOf(GestureDescription.StrokeDescription(finger(-1), 0, 350), GestureDescription.StrokeDescription(finger(1), 0, 350)))
-        }
+        is Action.Taps -> taps(a.places, a.times)
+        is Action.Pinch -> pinch(a)
+        is Action.Volume -> loud(a)
         is Action.Type -> onMain {
             if (guide) overlay.cursorClick()
             val args = Bundle().apply {
@@ -1725,6 +1763,50 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Action.Back -> onMain { performGlobalAction(GLOBAL_ACTION_BACK) }
         Action.Home -> onMain { performGlobalAction(GLOBAL_ACTION_HOME) }
         else -> true
+    }
+
+    /** Fingers at [places] that tap together, [times] in a row, quick enough to count as a double tap. Android takes only so many touches at once. */
+    private fun taps(places: List<Pair<Int, Int>>, times: Int): Boolean {
+        val most = maxOf(1, GestureDescription.getMaxStrokeCount() / places.size)
+        return (0 until times).chunked(most).all { part ->
+            touch(places, part.indices.flatMap { n -> places.map { (x, y) -> GestureDescription.StrokeDescription(Path().apply { moveTo(x.toFloat(), y.toFloat()) }, n * 170L, TAP_MS) } })
+        }
+    }
+
+    private fun pinch(a: Action.Pinch): Boolean {
+        val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels
+        // A finger that comes from the very edge goes back instead, so near an edge the fingers stay closer together, and then move inwards.
+        val edge = w * 0.07f; val near = minOf(w, h) * 0.06f
+        val x = (if (a.middle) w / 2f else a.x.toFloat()).coerceIn(edge + near * 2.5f, w - edge - near * 2.5f); val y = if (a.middle) h / 2f else a.y.toFloat()
+        val far = minOf(minOf(w, h) * 0.34f, x - edge, w - edge - x)
+        val (from, to) = if (a.apart) near to far else far to near
+        fun finger(side: Int) = GestureDescription.StrokeDescription(Path().apply { moveTo(x + side * from, y); lineTo(x + side * to, y) }, 0, 350)
+        repeat(a.times) { n ->
+            if (n > 0) Thread.sleep(150)
+            if (!touch(listOf((x - from).toInt() to y.toInt(), (x + from).toInt() to y.toInt()), listOf(finger(-1), finger(1)))) return false
+        }
+        return true
+    }
+
+    private fun stream(of: String) = when (of) {
+        "ring" -> AudioManager.STREAM_RING; "notification" -> AudioManager.STREAM_NOTIFICATION; "alarm" -> AudioManager.STREAM_ALARM
+        "call" -> AudioManager.STREAM_VOICE_CALL; else -> AudioManager.STREAM_MUSIC
+    }
+
+    private fun loud(a: Action.Volume): Boolean {
+        val audio = getSystemService(AudioManager::class.java)
+        return (if (a.of == "all") Volumes.ALL else listOf(a.of)).map { of ->
+            val s = stream(of); val most = audio.getStreamMaxVolume(s)
+            val step = Volumes.step(a.level ?: (Volumes.share(audio.getStreamVolume(s), most) + a.by).coerceIn(0, 100), audio.getStreamMinVolume(s), most)
+            // Android refuses to silence the ringer without a special permission, and keeps headphones below a limit until the user agrees.
+            runCatching { audio.setStreamVolume(s, step, if (of == a.of || of == "media") AudioManager.FLAG_SHOW_UI else 0) }.isSuccess && audio.getStreamVolume(s) == step
+        }.all { it }
+    }
+
+    /** How loud it is now, in words. */
+    private fun volumes(of: String): String {
+        val audio = getSystemService(AudioManager::class.java)
+        return (if (of == "all") Volumes.ALL else listOf(of)).joinToString(", ") { "$it ${stream(it).let { s -> Volumes.share(audio.getStreamVolume(s), audio.getStreamMaxVolume(s)) }}%" }
     }
 
     private fun launch(intent: Intent): Boolean = onMain {
@@ -2397,6 +2479,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         /** Pictures kept of one task, and sent when all of them are gone through. */
         const val FRAMES = 12
         const val REVIEW_PICTURES = 16
+        const val GOOGLE = "com.google.android.googlequicksearchbox"
         /** Games take many more looks than a task has pages. */
         const val MAX_LOOKS = 300
         /** The shorter side of a picture for the AI, in pixels. */

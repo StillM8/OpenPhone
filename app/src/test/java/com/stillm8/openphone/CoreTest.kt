@@ -209,6 +209,41 @@ class CoreTest {
         assertEquals(Policy.Level.ASK, Policy.level(steps[1], "Slide to pay", false)); assertEquals(Policy.Level.GO, Policy.level(steps[1], "", false))
     }
 
+    @Test fun pinchesTapsAndVolume() {
+        fun one(s: String) = Protocol.parse(s).action
+        assertEquals(Action.Pinch(-1, -1, true, 3), one("""{"action":"pinch","zoom":"in","times":3}"""))
+        assertEquals(Action.Taps(listOf(10 to 20, 30 to 40), 2), one("""{"action":"multi_tap","places":[[10,20],[30,40]],"times":2}"""))
+        assertEquals(Action.Taps(listOf(20 to 40, 60 to 80)), Protocol.unscale(Step(Action.Taps(listOf(10 to 20, 30 to 40)), "", false), 0.5f).action)
+        assertEquals(Action.Pinch(-1, -1, false), Protocol.unscale(Step(Action.Pinch(-1, -1, false), "", false), 0.5f).action)
+        for (bad in listOf("""{"action":"multi_tap"}""", """{"action":"multi_tap","places":[[1]]}""", """{"action":"volume"}""", """{"action":"volume","level":5,"of":"fridge"}""")) assertThrows(bad, IllegalArgumentException::class.java) { one(bad) }
+        assertEquals(Action.Volume(40, "ring"), one("""{"action":"volume","level":40,"of":"ringtone"}"""))
+        assertEquals(Action.Volume(null, "media", -20), one("""{"action":"volume","by":-20}"""))
+        // Several fingers ask as one does.
+        assertEquals(Policy.Level.ASK, Policy.level(Step(Action.Taps(listOf(1 to 1)), "", false), "Pay now", false))
+        fun m(s: String) = Instant.match(s) { false }?.action
+        assertEquals(Action.Volume(50), m("Set the volume to 50%")); assertEquals(Action.Volume(50), m("volume 50 percent.")); assertEquals(Action.Volume(100, "alarm"), m("turn my alarm volume to max"))
+        assertEquals(Action.Volume(30), m("turn the volume down to 30")); assertEquals(Action.Volume(null, "media", 20), m("turn the volume up by 20"))
+        assertEquals(Action.Control("volume up"), m("increase the volume")); assertEquals(Action.Volume(null, "ring", -15), m("lower the ringtone volume"))
+        assertEquals(Action.Pinch(-1, -1, false), m("pinch in")); assertEquals(Action.Pinch(-1, -1, true), m("zoom in"))
+        assertNull(m("volume 400")); assertNull(m("volume 2 of the book")); assertNull(m("set the volume to 50 and play jazz"))
+        assertEquals("all", Volumes.asked("what's the volume?")); assertEquals("alarm", Volumes.asked("What is my alarm volume")); assertNull(Volumes.asked("what is the volume of a sphere"))
+        assertEquals(8, Volumes.step(50, 0, 15)); assertEquals(1, Volumes.step(1, 0, 15)); assertEquals(0, Volumes.step(0, 0, 15)); assertEquals(1, Volumes.step(0, 1, 7))
+    }
+
+    @Test fun headphonesThatLeadToTheSettings() {
+        val set = "com.android.settings"; val google = "com.google.android.googlequicksearchbox"; val others = setOf(google)
+        fun after(vararg seen: Pair<String, Long>) = Detour().apply { seen.forEach { on(it.first, it.second) } }
+        assertTrue(after("game" to 0, set to 60_000).uninvited(set, 60_050, others))
+        assertTrue(after("game" to 0, google to 60_000, set to 60_300).uninvited(set, 60_350, others))
+        // Whoever was in the settings or in the other assistant went there on purpose.
+        assertFalse(after("game" to 0, set to 60_000).uninvited(set, 90_000, others))
+        assertFalse(after("game" to 0, google to 10_000, set to 60_000).uninvited(set, 60_050, others))
+        assertFalse(after(set to 0, "com.google.android.permissioncontroller" to 60_000).uninvited("com.google.android.permissioncontroller", 60_010, others))
+        assertFalse(after(set to 0).uninvited(set, 50, others))
+        assertEquals(Detour.Page.SURE, Detour.page(set, "com.android.settings.Settings\$ManageAssistActivity"))
+        assertEquals(Detour.Page.NONE, Detour.page(set, "com.android.settings.Settings")); assertEquals(Detour.Page.NONE, Detour.page("game", "ManageAssist"))
+    }
+
     @Test fun hasAWholeHand() {
         fun one(s: String) = Protocol.parse(s).action
         assertEquals(Action.Drag(1, 2, 3, 4, Action.How.HOLD), one("""{"action":"drag","x":1,"y":2,"to_x":3,"to_y":4,"hold":true}"""))

@@ -117,7 +117,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |
-| **Default assistant** | Your phone's assistant button or gesture |
+| **Default assistant** | Your phone's assistant button or gesture, and the assistant button on headphones. If Android asks which app to use, choose OpenPhone and **Always** |
 
 <p align="center">
   <img src="docs/images/screens.png" alt="Settings, how it moves, voice and ways to open screens" width="100%">

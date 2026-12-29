@@ -35,7 +35,7 @@ class VoiceActivity : Activity() {
         val agent = AgentService.running
         when {
             isFinishing || isDestroyed -> Unit
-            agent != null -> { finish(); agent.onAssist(intent.getStringExtra(HOW)) }
+            agent != null -> { finish(); agent.onAssist(intent.getStringExtra(HOW) ?: Ways.TALK.takeIf { intent.action in SPOKEN }) }
             System.currentTimeMillis() < until -> window.decorView.postDelayed({ hand(until) }, 100)
             else -> {
                 Log.w("OpenPhone", "Opened without a running service")
@@ -83,6 +83,9 @@ class VoiceActivity : Activity() {
     companion object {
         /** Set when this screen really came up. */
         @Volatile var opened = false
+
+        /** Asked for by a button on headphones or in a car, where typing makes no sense. */
+        private val SPOKEN = setOf(Intent.ACTION_VOICE_COMMAND, "android.intent.action.VOICE_ASSIST", RecognizerIntent.ACTION_WEB_SEARCH, RecognizerIntent.ACTION_VOICE_SEARCH_HANDS_FREE)
 
         /** How to open: one of the names in [Ways]. */
         const val HOW = "how"

@@ -10,8 +10,8 @@ android {
         applicationId = "com.stillm8.openphone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 24
-        versionName = "0.15.0"
+        versionCode = 25
+        versionName = "0.16.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

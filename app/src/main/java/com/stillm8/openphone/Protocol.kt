@@ -11,8 +11,12 @@ sealed class Action {
     enum class How { DRAG, HOLD, FLICK }
     /** The same between two elements, which become places once the screen is known. */
     data class Carry(val id: Int?, val label: String?, val toId: Int?, val toLabel: String?, val how: How) : Action()
-    /** Two fingers moving apart, or together. */
-    data class Pinch(val x: Int, val y: Int, val apart: Boolean) : Action()
+    /** Two fingers moving apart, which zooms in, or together, which zooms out. Below 0 is the middle of the screen. */
+    data class Pinch(val x: Int, val y: Int, val apart: Boolean, val times: Int = 1) : Action() { val middle get() = x < 0 || y < 0 }
+    /** Several fingers that tap at the same moment, each at its own place. */
+    data class Taps(val places: List<Pair<Int, Int>>, val times: Int = 1) : Action()
+    /** Sets how loud [of] is, as a share of 100, or changes it by [by]. */
+    data class Volume(val level: Int?, val of: String = "media", val by: Int = 0) : Action()
     /** A script to run on the phone: [code], or the one saved as [saved]. [save] keeps it under that title when it worked. */
     data class Script(val code: String, val saved: String, val args: String, val save: String, val then: String = "") : Action()
     /** Looks through notes, skills, memories and earlier tasks. */
@@ -66,7 +70,7 @@ object Protocol {
     val GAMES = """
 GAMES AND PICTURES
 Games, maps and some other apps have no readable elements. Then you get a picture and work in it by x,y, which are pixels of the
-newest picture. A tap may have "times": 2 to 8 to press the same button several times.
+newest picture. A tap may have "times": 2 to 20 to press the same button several times.
 - First decide what you are after and how you get there, from the task, what the user told you, your notes, and what you know about this game.
   Put it in "aim" before "steps", in one or two sentences, with what NOT to do: {"aim":"...","steps":[...]}. It comes back every turn; send it again only
   when it changes. A move that is possible is not yet a good one: make it only when it brings you closer to that. Otherwise leave it.
@@ -98,7 +102,7 @@ on pages you haven't seen yet. Ask yourself first: does it repeat, and do I know
 Every function waits until it is done, so there is no await. A place is a text on screen, an item, or [x,y].
  screen() gives {app, items:[{id,kind,label,x,y,w,h}]}, x,y being the middle | find(text) gives one item or null | findAll(text or /regex/)
  tap(place,{times,hold}) | drag(from,to,{hold:true}) | flick(from,to) | swipe("up") | type(text, field) | enter() | back() | home()
- press(button) | open(app) | wait(ms) | waitFor(text, ms) gives true or false
+ pinch("in" or "out", place, {times}) | volume(level, of) | press(button) | open(app) | wait(ms) | waitFor(text, ms) gives true or false
  together(() => { drag(a,b); drag(c,d); tap(e) }): up to 10 fingers at the same moment, for things that don't depend on each other
  look() takes a picture p, about half a second: p.color(place) gives [r,g,b]; p.diff(a,b,radius) and p.changed(before, place, radius) give 0 for
    the same up to 1; p.groups([[x,y],...],radius) gives lists of the numbers of places that look alike, such as equal pieces on a board
@@ -157,12 +161,13 @@ numbered list of on-screen elements. Reply with ONE JSON object and nothing else
 {"steps":[{"action":"...", ...}],"left":"what still has to happen after these steps, in a few words"}
 Actions:
  open_app {name}: always use this to open an app, never hunt for its icon. Use a name from "Apps on this phone"
- tap {id} or {label} or {x,y}: "times":2 is a double tap | long_press {id} or {label} or {x,y}: "seconds" to hold longer, up to 10
+ tap {id} or {label} or {x,y}: "times":2 is a double tap, up to 20 for quick taps in a row | long_press {id} or {label} or {x,y}: "seconds" to hold longer, up to 10
  type {id,text}: replaces the field's text; without id it uses the focused field
  enter: submits the focused field, for example to run a search
  swipe {direction: up|down|left|right}: up shows what is further down | back | home
  wait {seconds,text}: until something new is there, see WAITING AND READING | web {query,tell,pictures} | save_picture {number,share}: see LOOKING THINGS UP
  press {button}: recents, notifications, quick settings, split screen, screenshot, lock, volume up, volume down, mute, unmute, play pause, next, previous, torch on, torch off
+ volume {level,of}: sets it to 0 to 100, or "by": 20 or -20 to change it. "of": media (default), ring, notification, alarm, call or all. Never open settings for that
  look: get a screenshot next turn. Slow, so only when the element list is not enough
  point {id,caption}: only when the user asks to be shown how; ends the turn
  ask {question}: see above; put it last
@@ -171,7 +176,8 @@ Actions:
  drag {id,to_id} or {label,to_label} or {x,y,to_x,to_y}: takes one thing to another place, or moves a slider. "hold": true when it
    has to be long-pressed first, as for app icons and lists that can be sorted
  flick {x,y,to_x,to_y}: a quick stroke of a finger, to throw, slice, turn a page or swipe a card or a row away
- pinch {x,y,"zoom":"in" or "out"}: two fingers, for maps, photos and pages
+ pinch {"zoom":"in" or "out"}: two fingers apart to zoom in, together to zoom out, for maps, photos and pages. {x,y} is where, otherwise the middle. "times" up to 5 for more
+ multi_tap {"places":[[x,y],[x,y]]}: 2 to 10 fingers that tap at the same moment, "times" to repeat. Two places close together are a tap with two fingers
  Every step by x,y needs "what": what is there, in 1 to 4 words the user can read, such as "Summon button" or "red die to red die"
  run {what, code}: many steps in one go, see CODE
  recall {name}: reads a note or something you have learned, next turn | search {query}: looks through notes, skills, what you know about
@@ -274,12 +280,12 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
     /** Element numbers and coordinates only describe the screen the model saw, so they can't be used in later steps. */
     fun stale(step: Step): Boolean {
         val a = step.action
-        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point || a is Action.Drag || a is Action.Pinch ||
+        return (a is Action.Tap && a.label == null) || (a is Action.Type && a.id != null) || a is Action.Point || a is Action.Drag || a is Action.Taps || a is Action.Pinch && !a.middle ||
             a is Action.Carry && (a.id != null || a.toId != null)
     }
 
     /** A touch by position. */
-    fun placed(step: Step) = step.action.let { it is Action.Drag || it is Action.Pinch || it is Action.Tap && it.id == null && it.label == null }
+    fun placed(step: Step) = step.action.let { it is Action.Drag || it is Action.Pinch || it is Action.Taps || it is Action.Tap && it.id == null && it.label == null }
 
     /** Whether [step] can still be meant for the screen the model saw, after [before]. In a game several touches in a row can. */
     fun follows(before: List<Step>, step: Step) = before.isEmpty() || !stale(step) || placed(step) && before.all { placed(it) || it.action is Action.Wait }
@@ -289,7 +295,8 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
         fun real(n: Int) = (n / scale).toInt()
         return when (val a = step.action) {
             is Action.Drag -> step.copy(action = Action.Drag(real(a.x), real(a.y), real(a.toX), real(a.toY), a.how))
-            is Action.Pinch -> step.copy(action = Action.Pinch(real(a.x), real(a.y), a.apart))
+            is Action.Pinch -> if (a.middle) step else step.copy(action = a.copy(x = real(a.x), y = real(a.y)))
+            is Action.Taps -> step.copy(action = a.copy(places = a.places.map { (x, y) -> real(x) to real(y) }))
             is Action.Tap -> if (a.x == null || a.y == null) step else step.copy(action = a.copy(x = real(a.x), y = real(a.y)))
             else -> step
         }
@@ -359,7 +366,7 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
                 val id = int("id"); val x = int("x"); val y = int("y")
                 val label = o.optString("label").ifBlank { null }.takeIf { id == null }
                 require(id != null || label != null || (x != null && y != null)) { "$name needs id, label or x and y" }
-                Action.Tap(id, x, y, name == "long_press", label, o.optInt("times", 1).coerceIn(1, 8), (o.optDouble("seconds", 0.7) * 1000).toInt().coerceIn(600, 10_000))
+                Action.Tap(id, x, y, name == "long_press", label, o.optInt("times", 1).coerceIn(1, 20), (o.optDouble("seconds", 0.7) * 1000).toInt().coerceIn(600, 10_000))
             }
             "drag", "flick" -> {
                 val how = if (name == "flick") Action.How.FLICK else if (o.optBoolean("hold")) Action.How.HOLD else Action.How.DRAG
@@ -371,7 +378,20 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
                     Action.Drag(at("x"), at("y"), at("to_x"), at("to_y"), how)
                 }
             }
-            "pinch" -> Action.Pinch(requireNotNull(int("x")) { "pinch needs x and y" }, requireNotNull(int("y")) { "pinch needs x and y" }, o.optString("zoom") != "out")
+            "pinch" -> Action.Pinch(int("x") ?: -1, int("y") ?: -1, o.optString("zoom") != "out", o.optInt("times", 1).coerceIn(1, 5))
+            "multi_tap" -> {
+                val l = requireNotNull(o.optJSONArray("places")) { "multi_tap needs places" }
+                val places = (0 until l.length()).map { n -> requireNotNull(l.optJSONArray(n)?.takeIf { it.length() == 2 && it.optInt(0, -1) >= 0 && it.optInt(1, -1) >= 0 }) { "Each place is [x,y]" }.let { it.getInt(0) to it.getInt(1) } }
+                require(places.size in 1..10) { "multi_tap takes 1 to 10 places" }
+                Action.Taps(places, o.optInt("times", 1).coerceIn(1, 20))
+            }
+            "volume" -> {
+                val of = o.optString("of").trim().lowercase().ifEmpty { "media" }.let { Volumes.kind(it) }
+                require(of != null) { "volume is of media, ring, notification, alarm, call or all" }
+                val level = int("level"); val by = o.optInt("by", 0).coerceIn(-100, 100)
+                require(level != null || by != 0) { "volume needs level or by" }
+                Action.Volume(level?.coerceAtMost(100), of, if (level == null) by else 0)
+            }
             "press" -> Action.Control(str("button").lowercase().replace('_', ' ').also { require(it in BUTTONS) { "No such button" } })
             "run" -> Action.Script(o.optString("code"), o.optString("saved").trim(), o.optJSONObject("args")?.toString() ?: "{}", o.optString("save").trim(), o.optString("then").trim().take(400))
                 .also { require(it.code.isNotBlank() || it.saved.isNotEmpty()) { "run needs code" } }

@@ -515,6 +515,45 @@ slow("ask for the quiet word patiently", {"steps": [ASK[0], {"action": "tap", "l
 expect("it can wait for a text", until(lambda: len(asked) >= 2, 60) and "The word is birch" in asked[1][0].split("Elements:")[-1])
 time.sleep(4)
 
+# Pinching, tapping twice, several fingers and how loud it is.
+def felt():
+    return [l.split("TouchTest: ")[-1].strip() for l in adb("logcat", "-d", "-s", "TouchTest:I").decode(errors="replace").splitlines() if "TouchTest: " in l]
+
+
+def loudness():
+    return int((re.search(r"STREAM_MUSIC:.*?streamVolume:\s*(\d+)", sh("dumpsys audio"), re.S) or re.search(r"volume is (\d+)", sh("cmd media_session volume --stream 3 --get")))[1])
+
+
+TOUCH = {"action": "open_app", "name": "Touch Page"}
+DONE = {"steps": [{"action": "done", "summary": "Looked at it"}]}
+slow("have a close look at the photo", {"steps": [TOUCH, {"action": "pinch", "zoom": "in"}, {"action": "pinch", "zoom": "out", "times": 2}, {"action": "tap", "label": "Photo", "times": 2}]}, DONE)
+until(lambda: len(asked) >= 2, 40)
+time.sleep(1)
+print(felt(), flush=True)
+expect("two fingers apart zoom in", felt().count("zoomed in") == 1)
+expect("together zoom out, twice", felt().count("zoomed out") == 2)
+expect("two taps on a button are a double tap", felt().count("double tap") == 1)
+time.sleep(3)
+slow("tap the photo with three fingers", {"steps": [TOUCH]}, DONE)
+time.sleep(1)
+slow("tap the photo with three fingers", {"steps": [TOUCH, {"action": "look"}]}, {"steps": [{"action": "multi_tap", "places": [[200, 900], [360, 900], [520, 900]]}]},
+     {"steps": [{"action": "tap", "x": 360, "y": 900, "times": 14}]}, DONE)
+until(lambda: len(asked) >= 4, 60)
+time.sleep(1)
+print(felt(), flush=True)
+expect("three fingers tap at once", "fingers 3" in felt())
+expect("fourteen quick taps all arrive", felt().count("fingers 1") == 14)
+time.sleep(3)
+settings("set the volume to 40%")
+expect("volume without AI", until(lambda: "Handled on the phone" in steps_done(), 20) and not asked)
+time.sleep(1)
+most = int((re.search(r"in range \[\d+\.\.(\d+)\]", sh("cmd media_session volume --stream 3 --get")) or [0, 0])[1])
+print("volume", loudness(), "of", most, flush=True)
+expect("it is as loud as asked", most > 0 and abs(loudness() - most * 0.4) < 1)
+settings("make the alarm a bit louder", {"steps": [{"action": "volume", "level": 100, "of": "alarm"}, {"action": "back"}]}, DONE)
+expect("the AI can set each volume and hears how loud it is", until(lambda: len(asked) >= 2, 30) and "alarm 100%" in asked[1][0])
+time.sleep(4)
+
 # Looking things up without a browser.
 webbed.clear()
 settings("google which tree is the strongest")

@@ -129,6 +129,7 @@ class MainActivity : Activity() {
 
     /** Android has no pop-up for this one; people choose the assistant in its own settings. */
     private fun chooseAssistant() {
+        AgentService.running?.choosing()
         for (page in listOf(Settings.ACTION_VOICE_INPUT_SETTINGS, Settings.ACTION_MANAGE_DEFAULT_APPS_SETTINGS))
             if (runCatching { startActivity(Intent(page)) }.isSuccess) return
         toast("Look for Default apps in your phone’s settings")
