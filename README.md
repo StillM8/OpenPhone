@@ -65,6 +65,18 @@ Try things like:
 
 OpenPhone can also remember things you tell it to.
 
+## It connects
+
+Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, Tasks), GitHub, Notion, Todoist, Linear, Jira, Dropbox and others, or any service with an MCP address.
+OpenPhone then uses them directly, in the background, instead of opening their apps: "any mail from the bank today?", "make an issue for the slow login page".
+
+- You sign in with the service itself, in your browser. OpenPhone never sees your password.
+- Reading goes ahead. Changes are asked about first, with what exactly will be sent. Google asks this itself when others would notice, and drafts and the like you asked for go ahead.
+- **Only look** makes a connection unable to change anything.
+- Google needs a personal app ID, made once on one page, and GitHub a key. The app shows how. The others only need you to sign in.
+
+This part is a library of its own that other Android apps can use: see [links](links/README.md).
+
 ## It learns
 
 - **From what worked.** Each task is noted down as it happens. Later your AI looks whether there is a skill in it, so next time it goes there directly.
@@ -151,6 +163,7 @@ From Android 17 it can also [block apps like this one](https://www.androidauthor
 | It does this | When |
 | --- | --- |
 | **Asks you** | Paying, ordering, deleting, installing, granting access, signing out, weakening security, and every step in banking, payment and trading apps |
+| **Asks you, too** | Changes in a connected service, except harmless ones you asked for in Google, such as a draft |
 | **Counts down 4 seconds** | Messages, posts and calls you asked for. If you didn't ask for it, it asks first |
 | **Just does it** | Opening, searching, scrolling, and ordinary settings you asked to change |
 | **Never does it** | Uses password manager or authenticator apps, or reads or fills in password fields |
@@ -171,6 +184,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 - **Pictures to learn from:** when it learns from a task, up to four pictures of the pages it passed go to your AI, and one of the last page the first few times a script runs by itself. Never of banking or password apps or password fields. Turning pictures off, or learning, stops this.
 - **Going through a sitting:** up to 15 commands of the last hours are kept encrypted on the phone, with pictures only in memory. When you ask for it, they and up to 16 pictures go to your AI.
 - **Notebook:** written by the AI about apps and gestures. Notes that look like passwords, PINs or card numbers are refused.
+- **Connections:** what a task looks up in a connected service goes to your AI, just like the text on your screen, and what the AI asks for goes to that service. Your phone talks to each service directly, with nothing of ours in between.
 - **Sign-in, keys, memory, notebook and skills** are encrypted on the phone with the Android Keystore.
 
 ## Why it feels quick
