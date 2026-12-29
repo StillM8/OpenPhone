@@ -1472,11 +1472,16 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val id = run
         val before = readScreen().outline()
         val until = System.currentTimeMillis() + a.seconds * 1000L
+        var last = before; var still = System.currentTimeMillis()
+        // The text may be worded differently from what was expected. On a page where nothing moves any more, waiting on is a waste.
+        val quiet = if (a.text.isNotEmpty()) 7000L else 12_000L
         while (id == run && notes.isEmpty() && System.currentTimeMillis() < until) {
             Thread.sleep(200)
             forgetScreen()
-            val now = readScreen()
-            if (if (a.text.isNotEmpty()) now.shows(a.text) else now.outline() != before && !now.loading) break
+            val now = readScreen(); val next = now.outline()
+            if (next != last || now.loading && now.pkg !in endless) { last = next; still = System.currentTimeMillis() }
+            if (if (a.text.isNotEmpty()) now.shows(a.text) else next != before && !now.loading) break
+            if (System.currentTimeMillis() - still > quiet) { Log.i("OpenPhone", "Nothing moves any more, done waiting"); break }
         }
         return true
     }

@@ -133,8 +133,8 @@ FINISHING
 
 WAITING AND READING
 - Pages, searches and answers take time. "Loading", a spinner, an empty page, or an answer that stops in the middle of a sentence means it is
-  not there yet, not that there is none. Use wait with "seconds" up to 30, and "text" when you know what will appear. It ends as soon as
-  something new is there, so waiting long costs nothing.
+  not there yet, not that there is none. Use wait with "seconds" up to 30, and "text" only when you are sure of a word that
+  will appear, such as a title. It ends as soon as something new is there, or nothing moves any more. A page that isn't loading and has what you need needs no wait.
 - After you ask or search something, read what came back before you decide: the whole list, also long texts, and scroll once if the answer may be further
   down. Only say that something isn't there after you saw the finished page.
 - Before done, compare what the user asked with what you see now. An answer has to be on the screen, in your notes, or looked up. Never fill a gap with a guess.
