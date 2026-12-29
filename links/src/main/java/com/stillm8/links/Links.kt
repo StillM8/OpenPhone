@@ -145,6 +145,9 @@ class Links internal constructor(val app: String, private val version: String, i
         return o == null || o.optString("access").isEmpty() || (if (id == "github") signIn.revokeGithub(o) else signIn.revoke(o))
     }
 
+    /** Signs out of services that were taken out of the list. Goes to the internet, so not on the main thread. */
+    fun tidy() = store.names().filter { it.startsWith("at.") }.map { it.removePrefix("at.") }.filter { service(it) == null }.forEach { disconnect(it) }
+
     // ---- using
 
     private fun lock(id: String) = locks.getOrPut(id) { Any() }

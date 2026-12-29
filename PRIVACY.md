@@ -2,13 +2,14 @@
 
 Last updated: 29 December 2026
 
-OpenPhone is an open source Android assistant made by [StillM8](https://github.com/StillM8). It has no server of its own, no ads and no analytics. Its developer does not receive your data.
+OpenPhone is an open source Android assistant made by [StillM8](https://github.com/StillM8). It has no server of its own, no ads and no analytics. Its developer receives nothing from it, except an integration request you choose to send.
 
 ## What leaves your phone
 
 - **To the AI you chose:** the text on your screen while a task runs, sometimes a picture of it, what you asked for, and what a task looks up in a service you connected. Its provider handles this under its own terms.
 - **To services you connect:** what a task asks of them. Your phone talks to each service directly.
 - **To the speech service you chose:** your voice while you speak a command.
+- **To the developer, only when you tap Send:** what you write under **Request an integration**. It arrives through Google Forms, without your name, address or account.
 
 The [README](https://github.com/StillM8/OpenPhone#your-data) describes each feature in more detail.
 

@@ -80,7 +80,10 @@ class MainActivity : Activity() {
     }
     /** One page can be asked for by name, once the app is set up. */
     private fun asked(i: Intent) = i.getStringExtra("page")?.takeIf { config.setupDone }?.let { name -> Page.entries.firstOrNull { it.name.equals(name, true) } }
-    override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) else asked(new)?.let { open(it) } }
+    override fun onNewIntent(new: Intent) { super.onNewIntent(new); if (new.hasExtra(FIX)) open(Page.PERMISSIONS) else asked(new)?.let { open(it) }
+        // The tests add a service of their own.
+        if (BuildConfig.DEBUG && new.hasExtra("add")) linksView.add()
+    }
     override fun onPause() { AgentService.onConnected = null; super.onPause() }
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
@@ -1155,6 +1158,7 @@ class MainActivity : Activity() {
             text = Tone.TEXT, soft = Tone.TEXT2, card = android.graphics.Color.argb(240, 24, 44, 88), line = Tone.LINE, field = Tone.WELL,
             main = android.graphics.Color.WHITE, onMain = Tone.INK, good = Tone.OK, warn = Tone.WARN, round = 24,
         )).apply {
+            wish = Linked::wish
             onPage = { linksTitle.text = it.ifEmpty { CONNECTIONS }; (shown() as? ScrollView)?.scrollTo(0, 0) }
             // The browser is in front then. See and tap lets the app come back by itself.
             onReturn = { AgentService.running?.startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }

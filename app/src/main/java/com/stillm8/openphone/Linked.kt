@@ -1,6 +1,7 @@
 package com.stillm8.openphone
 
 import android.content.Context
+import com.stillm8.links.Catalog
 import com.stillm8.links.Links
 import com.stillm8.links.Tool
 import org.json.JSONArray
@@ -10,11 +11,24 @@ import org.json.JSONObject
 object Linked {
     @Volatile private var made: Links? = null
     fun of(context: Context): Links = made ?: synchronized(this) {
-        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), IDS).also { made = it }
+        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), IDS, listOf(Catalog.GOOGLE, Catalog.GITHUB, Catalog.SPOTIFY))
+            .also { made = it; Thread { runCatching { it.tidy() } }.start() }
     }
 
     /** The names under which Google and GitHub know OpenPhone. A build without them asks people to make their own. */
     private val IDS = listOf("google" to com.stillm8.links.AppId(BuildConfig.GOOGLE_ID, BuildConfig.GOOGLE_SECRET), "github" to com.stillm8.links.AppId(BuildConfig.GITHUB_ID, BuildConfig.GITHUB_SECRET)).filter { it.second.id.isNotEmpty() }.toMap()
+
+    /** Sends a wish for another service to a form that only its owner can read. Nothing else goes with it. */
+    fun wish(what: String, why: String) {
+        val c = java.net.URL("https://docs.google.com/forms/d/e/1FAIpQLSfoIM5v0bj5mLBJUDJ-zZ4zpdzAj58VadZXip02OupwUONgpQ/formResponse").openConnection() as java.net.HttpURLConnection
+        try {
+            fun enc(s: String) = java.net.URLEncoder.encode(s, "UTF-8")
+            c.requestMethod = "POST"; c.connectTimeout = 15_000; c.readTimeout = 20_000; c.doOutput = true; c.instanceFollowRedirects = false
+            c.setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+            c.outputStream.use { it.write("entry.225927842=${enc(what)}&entry.1906022924=${enc(why)}".toByteArray()) }
+            if (c.responseCode != 200) throw java.io.IOException("Not taken: ${c.responseCode}")
+        } finally { c.disconnect() }
+    }
 
     /** Services whose tools are described right away, because the task is about them. */
     fun near(links: Links, task: String): Set<String> {

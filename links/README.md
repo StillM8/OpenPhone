@@ -71,7 +71,7 @@ Only tools that the service marks as reading are used. Give the page `feed = …
 Links(context, "CallKeep", catalog = listOf(Catalog.GITHUB), onlyLooks = true)
 ```
 
-`catalog` is what is offered. With `onlyLooks`, nothing that changes something can be used at all.
+`catalog` is what is offered. Give the page `wish = { what, why -> … }` and people can ask you for a service that is missing, instead of adding one by its address. With `onlyLooks`, nothing that changes something can be used at all.
 
 `Look` also takes your own letters (`font`, `strong`), the corners of your cards (`round`) and how far text stands in (`inset`), so the page looks like the rest of your app.
 

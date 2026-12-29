@@ -225,6 +225,13 @@ class LinksTest {
         links.connect(id) { url -> fake.dead = false; Thread { fake.browser(url) }.start() }; assertFalse(links.isStale(id))
     }
 
+    @Test fun signsOutOfWhatIsNoLongerOffered() {
+        val box = Box(); box.set("at.notion", JSONObject().put("access", "a")); box.set("at.github", JSONObject().put("access", "b").put("client", "c"))
+        val l = Links("Test", "1", box, File(System.getProperty("java.io.tmpdir"), "tidy" + System.nanoTime()).apply { mkdirs() }, emptyMap(), listOf(Catalog.GITHUB))
+        l.tidy()
+        assertEquals(setOf("at.github"), box.names())
+    }
+
     @Test fun disconnects() {
         val id = join(); assertTrue(links.disconnect(id))
         assertTrue("POST /revoke" in fake.log); assertTrue(links.connected.isEmpty()); assertTrue(links.tools(id).isEmpty()); assertTrue(folder.list()!!.isEmpty())

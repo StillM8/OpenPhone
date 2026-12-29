@@ -67,8 +67,7 @@ OpenPhone can also remember things you tell it to.
 
 ## It connects
 
-Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, Tasks), GitHub, Spotify, Notion, Todoist, Linear, Jira, Dropbox and others, or any service with an MCP address.
-OpenPhone then uses them directly, in the background, instead of opening their apps: "any mail from the bank today?", "make an issue for the slow login page".
+Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, Tasks), GitHub and Spotify. OpenPhone then uses them directly, in the background, instead of opening their apps: "any mail from the bank today?", "make an issue for the slow login page".
 
 - You sign in with the service itself, in your browser. OpenPhone never sees your password.
 - Reading goes ahead. Changes are asked about first, with what exactly will be sent. Google asks this itself when others would notice, and drafts and the like you asked for go ahead.
@@ -76,7 +75,9 @@ OpenPhone then uses them directly, in the background, instead of opening their a
 - Tap **Sign in**, choose your account and agree. Builds you make yourself have no app IDs for Google and GitHub, and show how to make them.
 - Spotify plays through its own app on your phone, with nothing to sign in to: "play Blinding Lights on Spotify".
 
-This part is a library of its own that other Android apps can use: see [links](links/README.md).
+Missing one? **Request an integration** on the same page sends us what you want, and nothing else.
+
+This part is a library of its own, with more services, that other Android apps can use: see [links](links/README.md).
 
 ## It learns
 

@@ -133,8 +133,12 @@ press("Choose what it may use"); expect("parts of it can be left out", "Gmail" i
 expect("Spotify opens", press("Spotify")); expect("without its app, it says where to get it", "Get Spotify" in screen()); shot("5-spotify"); back()
 expect("GitHub opens", press("GitHub")); expect("GitHub needs one tap", "Sign in with GitHub" in screen()); shot("5-github")
 press("Sign in with GitHub"); expect("GitHub's own page opens", until(lambda: "com.android.chrome" in sh("dumpsys window displays | grep mCurrentFocus"), 20)); time.sleep(6); shot("5-github-page"); page(); press("Cancel"); page(); back() if "Sign in with GitHub" in screen() else None
-expect("Notion opens", press("Notion")); shot("6-notion"); back()
-expect("another can be added", press("Something else"))
+expect("only these three", "Notion" not in screen() and "Something else" not in screen())
+expect("another can be asked for", press("Request an integration")); press("Send"); time.sleep(1); expect("not without a name", "Write its name first" in screen() or "App or service" in screen())
+# Never sent from here: it would reach the real form.
+press("App or service"); sh("input text Slack"); time.sleep(1); shot("6-request"); back() if "Request an integration" not in screen() else None; page()
+sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page links --es add 1"); time.sleep(3)
+expect("a service can be added by its address", "https://…" in screen())
 press("Name"); sh("input text Workshop"); press("https://…"); sh(f"input text {HOST}/mcp"); time.sleep(1); shot("7-add")
 press("Next"); shot("8-added")
 expect("it starts to connect", press("Connect Workshop"))

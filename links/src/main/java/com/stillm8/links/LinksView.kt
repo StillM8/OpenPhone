@@ -58,6 +58,12 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     /** What it says at the top before anything is connected. */
     var intro: String? = null; set(v) { field = v; draw() }
 
+    /** With one, people can ask for a service that isn't there, instead of adding one by its address. Gets what they wrote, off the main thread, and throws when it didn't arrive. */
+    var wish: ((what: String, why: String) -> Unit)? = null; set(v) { field = v; draw() }
+    private var wished = false
+    /** What was typed, so it is still there when sending failed. */
+    private var wanted = "" to ""
+
     /** Whether it is at the first page, where there is room for something of your own. */
     val isFirst get() = at == null
 
@@ -75,7 +81,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private var waiting: String? = null
 
     /** The title of the page it is at. Empty where yours fits: on the first page, and for a service, which shows its own name. */
-    val title: String get() = when (at) { ADD -> "Add another"; AI -> "AI key"; else -> "" }
+    val title: String get() = when (at) { ADD -> "Add another"; WISH -> "Request an integration"; AI -> "AI key"; else -> "" }
 
     init { orientation = VERTICAL; clipChildren = false; draw() }
 
@@ -89,7 +95,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     /** Goes to one service right away. */
     fun open(id: String?) {
-        at = id; problem = ""; code = null; changing = false; more = false; parts.clear()
+        at = id; problem = ""; code = null; changing = false; more = false; wished = false; parts.clear()
         links.service(id.orEmpty())?.let { s -> parts += s.parts.map { it.id } }
         draw(); onPage(title)
         for (i in 0 until childCount) getChildAt(i).apply {
@@ -120,7 +126,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     private fun draw() {
         removeAllViews()
-        when (val a = at) { null -> first(); ADD -> other(); AI -> brain(); else -> links.service(a)?.let(::one) ?: run { at = null; first() } }
+        when (val a = at) { null -> first(); ADD -> other(); WISH -> wishes(); AI -> brain(); else -> links.service(a)?.let(::one) ?: run { at = null; first() } }
     }
 
     // ---- pages
@@ -130,7 +136,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         if (on.isEmpty()) add(note(intro ?: "${links.app} can use these for you, without opening their apps. You sign in with each service itself, and choose what it may do.", 16), bottom = 18)
         else { add(label("Connected")); add(card(on.map(::row)), bottom = 18) }
         add(label(if (on.isEmpty()) "Connect" else "Add more"))
-        add(card(links.all.filter { it !in on }.map(::row) + line("Something else", "Any service with an MCP address", plus = true) { open(ADD) }))
+        add(card(links.all.filter { it !in on }.map(::row) + if (wish != null) line("Request an integration", "Tell us what to add next", plus = true) { open(WISH) } else line("Something else", "Any service with an MCP address", plus = true) { add() }))
         feed?.brain?.maker?.let { add(card(listOf(line("AI key", "${it.label}. Works out how to show a service") { open(AI) })), top = 12) }
     }
 
@@ -271,6 +277,30 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         })), 18))
     }
 
+    /** Goes to the page where a service can be added by its address. */
+    fun add() = open(ADD)
+
+    private fun wishes() {
+        val send = wish ?: return
+        if (busy.isNotEmpty()) { add(card(listOf(row(Spin(context, look.text).apply { layoutParams = LayoutParams(dp(22), dp(22)).apply { rightMargin = dp(13) } }, text(busy, 15))), 18)); return }
+        if (wished) {
+            add(card(listOf(text("Thank you", 18, strong = true), text("Your request arrived. What is asked for most comes first.", 15, look.soft).apply { setPadding(0, dp(4), 0, dp(14)) },
+                buttons(button("Ask for another") { wished = false; draw() })), 18)); return
+        }
+        if (problem.isNotEmpty()) add(text(problem, 15, look.warn).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }, bottom = 14)
+        add(note("Which app or service should ${links.app} work with?", 16), bottom = 14)
+        val what = field("App or service", most = 100).apply { setText(wanted.first) }
+        val why = field("What would you use it for? (optional)", most = 500).apply {
+            setText(wanted.second); isSingleLine = false; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
+            gravity = Gravity.TOP; setPadding(dp(14), dp(14), dp(14), dp(14)); layoutParams = LayoutParams(FULL, dp(120))
+        }
+        add(card(listOf(what, gap(10), why, gap(14), buttons(button("Send", true) {
+            wanted = what.text.toString().trim() to why.text.toString().trim()
+            if (wanted.first.isEmpty()) what.error = "Write its name first"
+            else work("Sending", done = { wished = true; wanted = "" to "" }) { send(wanted.first, wanted.second) }
+        })), 18))
+        add(note("Only what you write here is sent. Leave out anything private.", 13), top = 12)
+    }
     private fun other() {
         if (problem.isNotEmpty()) add(text(problem, 15, look.warn), bottom = 14)
         val name = field("Name"); val url = field("https://…").apply { inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI }
@@ -359,7 +389,8 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     private fun step(n: Int, s: String) = row(text("$n", 15, look.soft, true).apply { layoutParams = LayoutParams(dp(22), WRAP) }, text(s, 15).apply { layoutParams = LayoutParams(0, WRAP, 1f) }).apply { gravity = Gravity.TOP; setPadding(0, dp(4), 0, dp(4)) }
 
-    private fun field(hint: String, secret: Boolean = false) = EditText(context).apply {
+    private fun field(hint: String, secret: Boolean = false, most: Int = 4000) = EditText(context).apply {
+        filters = arrayOf(android.text.InputFilter.LengthFilter(most))
         this.hint = hint; textSize = 15f; setTextColor(look.text); setHintTextColor(look.soft); isSingleLine = true; contentDescription = hint
         inputType = InputType.TYPE_CLASS_TEXT or if (secret) InputType.TYPE_TEXT_VARIATION_PASSWORD else InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         // Android writes hints for secrets like a typewriter.
@@ -418,6 +449,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     private companion object {
         const val ADD = "+"
+        const val WISH = "?"
         const val AI = "ai"
         const val WRAP = LayoutParams.WRAP_CONTENT
         const val FULL = LayoutParams.MATCH_PARENT
