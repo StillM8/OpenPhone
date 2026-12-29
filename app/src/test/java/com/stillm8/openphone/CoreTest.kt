@@ -241,6 +241,7 @@ class CoreTest {
         assertFalse(after(set to 0, "com.google.android.permissioncontroller" to 60_000).uninvited("com.google.android.permissioncontroller", 60_010, others))
         assertFalse(after(set to 0).uninvited(set, 50, others))
         assertEquals(Detour.Page.SURE, Detour.page(set, "com.android.settings.Settings\$ManageAssistActivity"))
+        assertEquals(Detour.Page.NAMED, Detour.page("com.google.android.permissioncontroller", "x.Role", setOf("x.Role"))); assertEquals(Detour.Page.NONE, Detour.page("com.google.android.permissioncontroller", "x.Grant", setOf("x.Role")))
         assertEquals(Detour.Page.NONE, Detour.page(set, "com.android.settings.Settings")); assertEquals(Detour.Page.NONE, Detour.page("game", "ManageAssist"))
     }
 

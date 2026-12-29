@@ -93,7 +93,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
     }
 
     private val detour = Detour()
+    /** Where this phone lets people choose their assistant. The page has another name on some phones and Android versions. */
+    private val assistantPage by lazy {
+        packageManager.resolveActivity(Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS), PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo?.let { setOfNotNull(it.name, it.targetActivity) }.orEmpty()
+    }
     private var chosen = 0L
+    private var caught = 0L
 
     /** The user is on the way to the page where the assistant is chosen. */
     fun choosing() { chosen = SystemClock.uptimeMillis() }
@@ -104,7 +109,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         if (pkg == "com.android.systemui" || pkg == "android" || pkg == keyboard || pkg == packageName && !name.endsWith("MainActivity")) return
         val now = SystemClock.uptimeMillis()
         detour.on(pkg, now)
-        val page = Detour.page(pkg, name)
+        val page = Detour.page(pkg, name, assistantPage)
+        if (Detour.settings(pkg)) Log.i("OpenPhone", "Settings page: ${name.substringAfterLast('.')}, $page")
         if (page == Detour.Page.NONE || working || now - chosen < 5000 || locked()) return
         if (!getSystemService(android.app.role.RoleManager::class.java).isRoleHeld(android.app.role.RoleManager.ROLE_ASSISTANT)) return
         val others = packageManager.queryIntentActivities(Intent(Intent.ACTION_ASSIST), 0).map { it.activityInfo.packageName }.toSet() - packageName + GOOGLE
@@ -113,6 +119,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
         main.postDelayed({
             val root = rootInActiveWindow
             if (root?.packageName != pkg || page == Detour.Page.NAMED && root.findAccessibilityNodeInfosByText("OpenPhone").isEmpty()) return@postDelayed
+            // Android may tell of the page more than once, and a second "back" would close what is under it.
+            if (SystemClock.uptimeMillis() - caught < 2000) return@postDelayed
+            caught = SystemClock.uptimeMillis()
             Log.i("OpenPhone", "The assistant button led to the settings, opening instead")
             performGlobalAction(GLOBAL_ACTION_BACK)
             main.postDelayed({ onAssist(Ways.TALK) }, 200)
@@ -1773,17 +1782,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }
     }
 
+    /** Android stops counting a pinch once the fingers are about 3 cm apart, so they go slantwise, where there is more room. */
     private fun pinch(a: Action.Pinch): Boolean {
-        val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels
-        // A finger that comes from the very edge goes back instead, so near an edge the fingers stay closer together, and then move inwards.
-        val edge = w * 0.07f; val near = minOf(w, h) * 0.06f
-        val x = (if (a.middle) w / 2f else a.x.toFloat()).coerceIn(edge + near * 2.5f, w - edge - near * 2.5f); val y = if (a.middle) h / 2f else a.y.toFloat()
-        val far = minOf(minOf(w, h) * 0.34f, x - edge, w - edge - x)
-        val (from, to) = if (a.apart) near to far else far to near
-        fun finger(side: Int) = GestureDescription.StrokeDescription(Path().apply { moveTo(x + side * from, y); lineTo(x + side * to, y) }, 0, 350)
+        val w = resources.displayMetrics.widthPixels; val h = resources.displayMetrics.heightPixels; val side = minOf(w, h)
+        // A finger that comes from the very edge goes back instead, so near an edge the fingers stay closer together.
+        val edge = side * 0.07f; val near = side * 0.05f; val room = side * 0.2f
+        val x = (if (a.middle) w / 2f else a.x.toFloat()).coerceIn(edge + room, w - edge - room)
+        val y = (if (a.middle) h / 2f else a.y.toFloat()).coerceIn(edge + near, h - edge - near)
+        val far = minOf(side * 0.38f, x - edge, w - edge - x); val up = minOf(far, y - edge, h - edge - y)
+        fun place(sign: Int, wide: Boolean) = (x + sign * if (wide) far else near) to (y - sign * if (wide) up else near)
+        fun finger(sign: Int) = GestureDescription.StrokeDescription(Path().apply { place(sign, !a.apart).let { moveTo(it.first, it.second) }; place(sign, a.apart).let { lineTo(it.first, it.second) } }, 0, 400)
         repeat(a.times) { n ->
             if (n > 0) Thread.sleep(150)
-            if (!touch(listOf((x - from).toInt() to y.toInt(), (x + from).toInt() to y.toInt()), listOf(finger(-1), finger(1)))) return false
+            if (!touch(listOf(-1, 1).map { s -> place(s, !a.apart).let { it.first.toInt() to it.second.toInt() } }, listOf(finger(-1), finger(1)))) return false
         }
         return true
     }

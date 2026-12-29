@@ -30,11 +30,12 @@ class Detour {
 
     companion object {
         const val FLASH = 2500L
-        fun settings(pkg: String) = pkg == "com.android.settings" || pkg.endsWith("permissioncontroller") || pkg == "com.miui.securitycenter"
+        fun settings(pkg: String) = pkg == "com.android.settings" || pkg.endsWith("permissioncontroller") || pkg.startsWith("com.miui.security")
 
-        /** Whether [name] is Android's page to choose the assistant. For NAMED, any default app, so what is on it has to tell. */
-        fun page(pkg: String, name: String): Page = when {
+        /** Whether [name] is Android's page to choose the assistant, which is [here] on this phone. For NAMED, any default app, so what is on it has to tell. */
+        fun page(pkg: String, name: String, here: Set<String> = emptySet()): Page = when {
             !settings(pkg) -> Page.NONE
+            name in here -> if (name.contains("Assist") || name.contains("VoiceInput")) Page.SURE else Page.NAMED
             name.contains("ManageAssist") || name.contains("VoiceInput") || name.contains("DefaultAssist") -> Page.SURE
             name.contains("DefaultApp") -> Page.NAMED
             else -> Page.NONE
