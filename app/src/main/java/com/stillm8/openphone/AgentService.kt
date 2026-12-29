@@ -613,7 +613,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     loop(id, task, others, null, null, history)
                 } else if (instant != null && instant.rest) {
                     val from = readScreen().pkg
-                    val ok = perform(instant.action, null)
+                    val used = (instant.action as? Action.Use)?.let { useNow(it) }
+                    if (id != run) return@execute
+                    // It plays, so there is nothing left to look at.
+                    if (used?.data?.optBoolean("playing") == true) return@execute finish(id, used.text)
+                    val ok = used?.ok ?: perform(instant.action, null)
                     if (ok) {
                         history.add(describe(instant.action, null))
                         if (instant.action is Action.Use) history.add("Spotify is open with what it found. If the right one doesn't play yet, tap it. Finish as soon as it plays")
@@ -1691,6 +1695,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }
     }
 
+    /** For what needs no question and no AI, from [Instant]. */
+    private fun useNow(a: Action.Use) = Linked.of(this).let { l -> Linked.find(l, a.service, a.tool)?.takeIf { it.reads }?.let { runCatching { l.call(it, org.json.JSONObject(a.input)) { null } }.getOrNull() } }
+
     /**
      * Runs a tool of a connected service. Returns what it gave back for the AI to read, nothing when it didn't work, or null when the user
      * stopped it, which ends the task. Nothing of what goes there or comes back is written to the log.
@@ -1859,7 +1866,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         is Action.OpenApp -> openApp(a.name)
         is Action.Control -> control(a.name)
         // Only what needs no question comes this way, from [Instant].
-        is Action.Use -> Linked.of(this).let { l -> Linked.find(l, a.service, a.tool)?.takeIf { it.reads }?.let { runCatching { l.call(it, org.json.JSONObject(a.input)) { null }.ok }.getOrDefault(false) } ?: false }
+        is Action.Use -> useNow(a)?.ok == true
         is Action.View -> launch(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)))
         is Action.SystemPage -> launch(Intent(a.action))
         is Action.Timer -> launch(Intent(AlarmClock.ACTION_SET_TIMER)
