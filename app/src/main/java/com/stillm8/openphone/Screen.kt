@@ -76,7 +76,8 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
         private const val NODES = 4000
 
         private val BUSY = Regex("^(?:(?:still |now )?(?:loading|searching|generating|thinking|connecting|fetching|buffering|refreshing|processing|preparing|working on it|looking it up)|please wait|just a (?:moment|second|sec)|one moment|hang on|" +
-            "cargando|buscando|carregando|chargement|recherche|wird geladen|lädt|laden|caricamento|загрузка|yükleniyor|memuat|लोड हो रहा(?: है)?|لوڈ ہو رہا(?: ہے)?|جار[ٍي] التحميل|加载中|読み込み中)\\b?.{0,24}?(?:\\.{2,3}|…)?$", RegexOption.IGNORE_CASE)
+            "cargando|buscando|carregando|chargement|recherche|wird geladen|lädt|laden|caricamento|загрузка|yükleniyor|memuat|लोड हो रहा(?: है)?|لوڈ ہو رہا(?: ہے)?|جاري التحميل|جارٍ التحميل|加载中|読み込み中)(?:.{0,24}?)(?:\\.{2,3}|…)?$", RegexOption.IGNORE_CASE)
+        private val PLAIN = Regex("^(?:please wait|just a|one moment|wird geladen|लोड|لوڈ|جار)", RegexOption.IGNORE_CASE)
         private val WRITING = Regex("^(?:stop (?:generating|responding|streaming|response|answering)|cancel response)$", RegexOption.IGNORE_CASE)
 
         /** Whether a short text says that something is on its way. "Loading dock" and "Searching for a job" are something else. */
@@ -84,7 +85,7 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
             val l = label.trim()
             if (l.isEmpty() || l.length > 48) return false
             if (WRITING.matches(l)) return true
-            return BUSY.matches(l) && (l.endsWith("…") || l.endsWith("..") || l.none { it == ' ' } || Regex("^(?:please wait|just a|one moment|wird geladen|लोड|لوڈ|جار)", RegexOption.IGNORE_CASE).containsMatchIn(l))
+            return BUSY.matches(l) && (l.endsWith("…") || l.endsWith("..") || l.none { it == ' ' } || PLAIN.containsMatchIn(l))
         }
 
         /** Sides are left, top, right, bottom. A button that holds all of [target] is its own row, so pressing that is right. */
