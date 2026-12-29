@@ -81,6 +81,8 @@ Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, 
 - Tap **Sign in**, choose your account and agree. Builds you make yourself have no app IDs for Google and GitHub, and show how to make them.
 - Spotify works through its own app on your phone, with nothing to sign in to: "play Blinding Lights on Spotify" finds the song there and taps it.
 
+After a task in an app that can be connected, a card under the answer offers it. **Dismiss** and it won't ask for that app again.
+
 Missing one? **Request an integration** on the same page sends us what you want, and nothing else.
 
 This part is a library of its own, with more services, that other Android apps can use: see [links](../links/README.md).
