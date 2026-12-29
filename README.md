@@ -175,6 +175,8 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 
 ## Your data
 
+In short, and for Google accounts: the [privacy policy](PRIVACY.md).
+
 - **Screen:** the text on your screen goes to the AI you chose while a task runs. While it works, a picture is sent only when the text isn't enough,
   never while a password field is showing, and you can turn pictures off. Either can include private content.
 - **Web searches:** what is looked up goes to the search of your AI provider, with your country and time zone but no finer location. Pictures are loaded by your phone from the sites they are on.
