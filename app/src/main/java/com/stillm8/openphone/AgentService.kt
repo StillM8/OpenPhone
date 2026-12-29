@@ -1490,6 +1490,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         // More and more to read on the same page is an answer that is being written.
         var grew = 0; var letters = last.letters
         var told = false
+        // When the sign for loading goes away, the first words of what was loading are only just there.
+        var loaded = false
         // A page that is still empty after one full of text is loading, not finished. Games and maps are empty all along.
         val hadText = readable
         while (true) {
@@ -1507,7 +1509,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val blank = now.elements.isEmpty() || hadText && now.unreadable
             val same = now.pkg == leaving || from != null && next == from
             val writing = grew >= 3
-            val busy = now.loading || writing && quiet < WRITTEN
+            if (now.loading && now.pkg !in endless) loaded = true
+            val busy = now.loading || (writing || loaded) && quiet < WRITTEN
             if (busy && id == run && notes.isEmpty()) {
                 val most = if (now.loading && now.pkg in endless) 900L else LOADING_MS
                 if (spent < most) {

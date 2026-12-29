@@ -180,7 +180,7 @@ expect("it went on from what it saw", "merge 1 3" in game())
 looks = [(t, n) for t, n in asked if "picture of the screen is" in t]
 expect("the second look has the picture from before too", len(looks) > 1 and len(looks[1][1]) == 2)
 print(looks[1][0][-900:] if len(looks) > 1 else "", flush=True)
-expect("it is told what did nothing", len(looks) > 1 and re.search(r"2\. tap at [\d,]+: (nothing|hardly anything) changed there", looks[1][0]) is not None)
+expect("it is told what did nothing", len(looks) > 1 and re.search(r"2\. tap at [\d,]+: (nothing changed there|hardly anything changed there|it looks the same there)", looks[1][0]) is not None)
 expect("it is told what a drag did", len(looks) > 2 and re.search(r"1\. drag .*it changed there; .*", looks[2][0]) is not None)
 expect("done waits for the last look", len(asked) == 5)
 expect("it writes down how it went", until(lambda: len(notes) == 1, 20))
