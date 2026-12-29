@@ -21,6 +21,7 @@ import android.view.ViewGroup
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.animation.PathInterpolator
 import android.widget.EditText
+import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
 
@@ -400,8 +401,14 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         background = flat(look.field, 14, look.line); setPadding(dp(14), 0, dp(14), 0); layoutParams = LayoutParams(FULL, dp(50))
     }
 
-    /** A letter in the colour of the service. Their logos belong to them. */
-    private fun tile(s: Service, size: Int) = letter(s.name.take(1).uppercase(), size, COLORS[s.id] ?: 0xFF5B6B8C.toInt(), Color.WHITE)
+    /** The logo of the service, or its first letter where there is none here. Logos belong to their owners. */
+    private fun tile(s: Service, size: Int): View {
+        val (logo, back) = LOGOS[s.id] ?: return letter(s.name.take(1).uppercase(), size, COLORS[s.id] ?: 0xFF5B6B8C.toInt(), Color.WHITE)
+        return ImageView(context).apply {
+            setImageResource(logo); background = flat(back, size * 3 / 10); dp(size * 0.24).let { setPadding(it, it, it, it) }
+            layoutParams = LayoutParams(dp(size), dp(size)); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+    }
     private fun letter(s: String, size: Int, back: Int, front: Int) = text(s, size * 45 / 100, front, true).apply {
         gravity = Gravity.CENTER; includeFontPadding = false; background = flat(back, size * 3 / 10); layoutParams = LayoutParams(dp(size), dp(size)); importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
@@ -457,7 +464,8 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         const val GITHUB_KEY = "https://github.com/settings/personal-access-tokens/new?expires_in=90&contents=write&issues=write&pull_requests=write&actions=read&name="
         val BOLD: Typeface = if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
         val FLUID = PathInterpolator(0.22f, 1f, 0.3f, 1f)
-        val COLORS = mapOf("google" to 0xFF3B78E7, "github" to 0xFF2B3137, "notion" to 0xFF4A4A48, "todoist" to 0xFFD1453B, "linear" to 0xFF5E6AD2, "clickup" to 0xFF7B5CF0, "monday" to 0xFFD83A6B, "atlassian" to 0xFF1D63D8,
+        val LOGOS = mapOf("google" to (R.drawable.links_google to Color.WHITE), "github" to (R.drawable.links_github to 0xFF24292F.toInt()), "spotify" to (R.drawable.links_spotify to 0xFF121212.toInt()))
+        val COLORS = mapOf("notion" to 0xFF4A4A48, "todoist" to 0xFFD1453B, "linear" to 0xFF5E6AD2, "clickup" to 0xFF7B5CF0, "monday" to 0xFFD83A6B, "atlassian" to 0xFF1D63D8,
             "airtable" to 0xFF1F9DB8, "dropbox" to 0xFF0A5FE0, "canva" to 0xFF0FA3B1, "zapier" to 0xFFE0561B, "stripe" to 0xFF635BFF, "vercel" to 0xFF333333, "cloudflare" to 0xFFDB6B14, "sentry" to 0xFF5A4478, "supabase" to 0xFF2A8C5F,
             "netlify" to 0xFF1B8A8F, "paypal" to 0xFF0A4DA6, "square" to 0xFF3A3A3A, "intercom" to 0xFF2F6BFF, "webflow" to 0xFF2457E0, "wix" to 0xFF3D3D45).mapValues { it.value.toInt() }
     }
