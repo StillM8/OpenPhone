@@ -484,13 +484,17 @@ settings("open openphone app")
 expect("and opens it without AI", until(lambda: "Own page: home" in steps_done(), 20) and not asked)
 
 GIVE_UP = {"steps": [{"action": "done", "ok": False, "summary": "The page wants a code."}]}
-settings("open the secret page", GIVE_UP, GIVE_UP, GIVE_UP, {"steps": [{"action": "done", "summary": "It is open"}]})
+# The home screen may still be filling in, and then it looks once more, so there are answers to spare.
+settings("open the secret page", *[GIVE_UP] * 8)
 expect("when it is stuck, it asks", until(lambda: "Stuck, asking" in steps_done(), 60))
-expect("but it thinks again first, with a picture", len(asked) == 3 and all("STOP AND THINK AGAIN" in t and p for t, p in asked[1:3]) and "STOP AND THINK" not in asked[0][0])
+n = len(asked)
+plan[:] = [{"steps": [{"action": "done", "summary": "It is open"}]}]
+thought = [(t, p) for t, p in asked if "STOP AND THINK AGAIN" in t]
+expect("but it thinks again first, with a picture", n in (3, 4, 5) and len(thought) == 2 and all(p for t, p in thought) and "STOP AND THINK" not in asked[0][0])
 time.sleep(3)
 shot("stuck")
 say("the code is on the fridge")
-expect("and goes on with what you say", until(lambda: len(asked) >= 4, 30) and "You were stuck: The page wants a code." in asked[3][0] and "on the fridge" in asked[3][0])
+expect("and goes on with what you say", until(lambda: len(asked) > n, 30) and "You were stuck: The page wants a code." in asked[n][0] and "on the fridge" in asked[n][0])
 time.sleep(4)
 
 # A page that takes its time: it waits, and reads all of it.
