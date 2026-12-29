@@ -263,9 +263,27 @@ class LinksTest {
         assertThrows(IllegalArgumentException::class.java) { links.add("x", "https://a@example.com/mcp") }
     }
 
+    @Test fun anAppWithItsOwnIdsNeedsOneTap() {
+        val ready = Links("Test app", "1", box, folder, mapOf("google" to AppId("g.apps.googleusercontent.com", "s"), "github" to AppId("hub", "s")))
+        assertTrue(ready.canSignIn("google")); assertTrue(ready.canSignIn("github")); assertTrue(ready.hasOwnId("github")); assertFalse(links.canSignIn("github")); assertFalse(links.canSignIn("google"))
+        fun page(id: String): String { var at = ""; assertThrows(SignIn.Cancelled::class.java) { ready.connect(id) { at = it; ready.cancel() } }; return at }
+        val hub = page("github"); val q = Http.query(hub.substringAfter('?'))
+        assertTrue(hub.startsWith("https://github.com/login/oauth/authorize?")); assertEquals("hub", q["client_id"]); assertEquals("S256", q["code_challenge_method"]); assertTrue("repo" in q.getValue("scope")); assertTrue(q.getValue("redirect_uri").endsWith("/callback"))
+        assertFalse("secret" in hub)
+        val google = page("google"); assertEquals("select_account consent", Http.query(google.substringAfter('?'))["prompt"]); assertTrue(google.startsWith("https://accounts.google.com/"))
+        // The user's own ID goes first.
+        ready.setAppId("github", AppId("mine")); assertFalse(ready.canSignIn("github")); assertFalse(ready.hasOwnId("github")); ready.setAppId("github", null)
+    }
+
+    @Test fun anAppOnThePhone() {
+        val tools = OnPhone.TOOLS.map { Tool.read(it, "spotify", "spotify") }
+        assertTrue(tools.all { it.reads }); assertEquals("play(what: string, kind?: song|artist|album|playlist|podcast): Starts a song, artist, album, playlist or podcast by name, at once", tools[0].line())
+        assertFalse(links.isThere(Catalog.SPOTIFY)); assertThrows(IllegalStateException::class.java) { links.connect("spotify") {} }; assertFalse(links.isConnected("spotify"))
+    }
+
     @Test fun theListMakesSense() {
         assertEquals(Catalog.ALL.size, Catalog.ALL.map { it.id }.toSet().size)
-        assertTrue(Catalog.ALL.flatMap { it.parts }.all { it.url.startsWith("https://") })
+        assertTrue(Catalog.ALL.filter { it.entry != Entry.APP }.flatMap { it.parts }.all { it.url.startsWith("https://") })
     }
 
     /** With LINKS_LIVE=1: the real ones, as far as that goes without an account. */

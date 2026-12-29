@@ -169,6 +169,14 @@ internal class SignIn(private val app: String) {
         return runCatching { Http.send("POST", url, mapOf("Content-Type" to "application/x-www-form-urlencoded") + sign(kept, form), Http.form(form), 10_000).ok }.getOrDefault(false)
     }
 
+    /** GitHub has a way of its own. */
+    fun revokeGithub(kept: JSONObject): Boolean {
+        if (kept.optString("secret").isEmpty()) return false
+        val me = Base64.getEncoder().encodeToString("${kept.getString("client")}:${kept.getString("secret")}".toByteArray())
+        return runCatching { Http.send("DELETE", "https://api.github.com/applications/${kept.getString("client")}/token", mapOf("Authorization" to "Basic $me", "Accept" to "application/vnd.github+json", "Content-Type" to "application/json", "User-Agent" to app),
+            JSONObject().put("access_token", kept.getString("access")).toString(), 10_000).ok }.getOrDefault(false)
+    }
+
     companion object {
         private val b64 = Base64.getUrlEncoder().withoutPadding()
         fun random(): String = b64.encodeToString(ByteArray(32).also { SecureRandom().nextBytes(it) })

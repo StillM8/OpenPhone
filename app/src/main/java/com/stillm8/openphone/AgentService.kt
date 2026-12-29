@@ -581,6 +581,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 // What the user has shown comes before what it would do by itself.
                 val shown = config.skills.filter { it.shown }
                 val instant = if (shown.any { it.whenever.contains(task.trim().trimEnd('.', '!'), true) }) null else Instant.match(task) { name -> launchable().any { it.first.equals(name, true) } || AppNames.job(name)?.takeIf { !it.hidden }?.let { defaultFor(it) ?: able(it).firstOrNull() } != null }
+                    ?.takeUnless { it.action is Action.Use && !Linked.of(this).isConnected(it.action.service) }
                 val query = (instant?.action as? Action.Web)?.query
                 val seeing = (instant?.action as? Action.Web)?.pictures == true
                 if (query != null) {
@@ -1856,6 +1857,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
         is Action.Wait -> pause(a)
         is Action.OpenApp -> openApp(a.name)
         is Action.Control -> control(a.name)
+        // Only what needs no question comes this way, from [Instant].
+        is Action.Use -> Linked.of(this).let { l -> Linked.find(l, a.service, a.tool)?.takeIf { it.reads }?.let { runCatching { l.call(it, org.json.JSONObject(a.input)) { null }.ok }.getOrDefault(false) } ?: false }
         is Action.View -> launch(Intent(Intent.ACTION_VIEW, Uri.parse(a.url)))
         is Action.SystemPage -> launch(Intent(a.action))
         is Action.Timer -> launch(Intent(AlarmClock.ACTION_SET_TIMER)

@@ -81,16 +81,17 @@ Links(context, "CallKeep", catalog = listOf(Catalog.GITHUB), onlyLooks = true)
 |---|---|
 | Google | Makes a personal app ID once, on one page of Google, then signs in. |
 | GitHub | Makes a key on GitHub's page, which is filled in beforehand, and pastes it. |
+| Spotify | Nothing. It plays through its own app on the phone, as [its rules](https://developer.spotify.com/policy) don't let an assistant use its sign-in. |
 | Notion, Todoist, Linear and the rest | Signs in. |
 | Something else | Gives the address of its MCP server, and signs in or pastes a key. |
 
 An app can bring its own IDs, so its users skip those steps:
 
 ```kotlin
-Links(context, "CallKeep", ids = mapOf("google" to AppId("….apps.googleusercontent.com", "…"), "github" to AppId("…")))
+Links(context, "CallKeep", ids = mapOf("google" to AppId("….apps.googleusercontent.com", "…"), "github" to AppId("…", "…")))
 ```
 
-For GitHub that is an OAuth app with **device flow** switched on. For Google it is a client of the type **Desktop app** with **Use this client for an AI-powered agent**.
+For GitHub that is an OAuth app with the redirect address `http://127.0.0.1/callback`. With its secret the user taps **Authorize**; without it, and with **device flow** switched on, they type a code. GitHub says to [ship the secret](https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/best-practices-for-creating-an-oauth-app) in an app like this, as nothing on a phone stays secret. Keep it out of the code all the same. For Google it is a client of the type **Desktop app** with **Use this client for an AI-powered agent**.
 Before people outside your test users can use a Google ID that reads mail or files, Google has to [verify the app](https://developers.google.com/identity/protocols/oauth2/production-readiness/restricted-scope-verification).
 
 ## How it keeps things safe

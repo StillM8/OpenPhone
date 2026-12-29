@@ -17,6 +17,7 @@ object Instant {
     private val OWN = Regex("\\b(?:my|me|mine|us|our|this|that|it|from|last|taken|gallery|camera|album)\\b", I)
     private val CHROME = Regex("^(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google) (.+)$", I)
     private val TUBE = Regex("^(?:search youtube for|open youtube (?:and|then) search(?: for)?) (.+)$", I)
+    private val SONG = Regex("^play (.+?) (?:on|in|with|from|using) spotify$", I)
     private val MAPS = Regex("^(?:navigate|(?:show me |give me |get )?directions|take me) to (.+)$", I)
     private val CALL = Regex("^(?:call|dial|ring) (\\+?[\\d -]{5,18})$", I)
     private val COUNT = listOf("one" to 1, "two" to 2, "three" to 3, "four" to 4, "five" to 5, "ten" to 10, "fifteen" to 15, "twenty" to 20, "thirty" to 30, "forty five" to 45)
@@ -75,6 +76,7 @@ object Instant {
         single(SHOW)?.takeIf { !OWN.containsMatchIn(it) }?.let { return Match(Action.Web("Pictures of $it", true, true), false) }
         single(CHROME)?.let { return Match(page(it), false) }
         single(TUBE)?.let { return Match(Action.View("https://www.youtube.com/results?search_query=${enc(it)}"), false) }
+        single(SONG)?.let { return Match(Action.Use("spotify", "play", org.json.JSONObject().put("what", it).toString()), false) }
         single(MAPS)?.let { return Match(Action.View("https://www.google.com/maps/dir/?api=1&destination=${enc(it)}"), false) }
         PAGE.find(t)?.let { m ->
             val explicit = m.groupValues[1].isNotEmpty() || m.groupValues[3].isNotEmpty()

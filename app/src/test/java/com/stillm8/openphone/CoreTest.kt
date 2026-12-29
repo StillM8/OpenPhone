@@ -793,6 +793,12 @@ class CoreTest {
         assertEquals(Action.Keep(2, true), Protocol.parse("""{"action":"save_picture","number":2,"share":true}""").action)
     }
 
+    @Test fun songsOnSpotify() {
+        fun m(t: String) = Instant.match(t) { false }?.action
+        assertEquals(Action.Use("spotify", "play", """{"what":"Blinding Lights"}"""), m("Play Blinding Lights on Spotify.")); assertEquals(Action.Use("spotify", "play", """{"what":"lofi beats"}"""), m("please play lofi beats from spotify"))
+        assertNull(m("play chess")); assertNull(m("play Hello on spotify and turn the volume up on spotify")); assertEquals(Action.Control("play pause"), m("play"))
+    }
+
     @Test fun questionsAboutDefaultApps() {
         assertEquals(listOf(AppNames.Job.BROWSER), AppNames.asked("What's my default browser?")); assertEquals(listOf(AppNames.Job.KEYBOARD), AppNames.asked("which is my default keyboard"))
         assertEquals(AppNames.Job.entries.toList(), AppNames.asked("What are my default apps?")); assertEquals(AppNames.Job.entries.toList(), AppNames.asked("show me my default apps"))

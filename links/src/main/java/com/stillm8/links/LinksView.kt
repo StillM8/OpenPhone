@@ -69,6 +69,8 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private var turn = 0
     private val parts = HashSet<String>()
     private var changing = false
+    /** Shows the way with a key, or the choice of parts, that most people never need. */
+    private var more = false
     /** What to show once there is an AI key. */
     private var waiting: String? = null
 
@@ -87,7 +89,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
 
     /** Goes to one service right away. */
     fun open(id: String?) {
-        at = id; problem = ""; code = null; changing = false; parts.clear()
+        at = id; problem = ""; code = null; changing = false; more = false; parts.clear()
         links.service(id.orEmpty())?.let { s -> parts += s.parts.map { it.id } }
         draw(); onPage(title)
         for (i in 0 until childCount) getChildAt(i).apply {
@@ -147,7 +149,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         if (problem.isNotEmpty()) add(text(problem, 15, look.warn).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }, bottom = 14)
         if (links.isConnected(s.id) && !links.isStale(s.id) && !changing) connected(s) else {
             if (links.isStale(s.id)) add(text("The sign-in ran out.", 15, look.warn), bottom = 14)
-            when (s.entry) { Entry.GOOGLE -> google(s); Entry.TOKEN -> key(s); Entry.BROWSER -> browser(s) }
+            when (s.entry) { Entry.GOOGLE -> google(s); Entry.TOKEN -> key(s); Entry.BROWSER -> browser(s); Entry.APP -> phone(s) }
             if (links.isStale(s.id)) add(disconnect(s), top = 18)
         }
         if (s.own && !links.isConnected(s.id)) add(sure("Remove ${s.name}", "Tap again to remove it") { work("Removing", done = { at = null; onPage(title) }) { links.remove(s.id) } }, top = 18)
@@ -156,11 +158,11 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun connected(s: Service) {
         val tools = links.tools(s.id); val reads = tools.count { it.reads }
         val only = links.readsOnly(s.id)
-        if (!links.onlyLooks) add(card(listOf(
+        if (!links.onlyLooks && s.entry != Entry.APP) add(card(listOf(
             choice("Look and change", "It asks you before anything that matters", !only) { links.setReadsOnly(s.id, false); draw() }, rule(),
             choice("Only look", "It can’t change, send or delete anything there", only) { links.setReadsOnly(s.id, true); draw() },
         )), bottom = 12)
-        feed?.let { f ->
+        feed?.takeIf { s.entry != Entry.APP }?.let { f ->
             val state = f.state(s.id)
             add(card(listOf(switch("Show in ${links.app}", when (state) {
                 Feed.State.ON, Feed.State.READY -> feedAbout
@@ -169,7 +171,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
             }, state == Feed.State.ON) { when (state) { Feed.State.ON -> { f.hide(s.id); draw() }; Feed.State.NEEDS_KEY -> { waiting = s.id; open(AI) }; else -> show(f, s) } })), bottom = 12)
         }
         val open = column().apply { visibility = GONE }
-        add(card(listOf(line("What it can do", (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
+        add(card(listOf(line("What it can do", if (s.entry == Entry.APP) tools.joinToString { it.title.lowercase() }.replaceFirstChar(Char::uppercase) else (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
             if (open.childCount == 0) { for ((part, list) in tools.groupBy { it.part }) {
                 if (s.parts.size > 1) open.addView(label(s.parts.first { it.id == part }.name).apply { setPadding(0, dp(12), 0, dp(2)) })
                 open.addView(text(list.joinToString("\n") { (if (it.reads) "" else "• ") + it.title.ifEmpty { it.name.replace('_', ' ').replaceFirstChar(Char::uppercase) } }, 14, look.soft).apply { setLineSpacing(0f, 1.35f) })
@@ -194,11 +196,15 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     }
 
     private fun google(s: Service) {
-        if (s.parts.size > 1) add(label("What it may use"))
-        if (s.parts.size > 1) add(Wrap(context, dp(8)).apply { s.parts.forEach { p -> addView(chip(p.name, p.id in parts) { on -> if (on) parts += p.id else if (parts.size > 1) parts -= p.id else return@chip false; true }) } }, bottom = 20)
+        val simple = links.appId(s.id) != null && !changing
+        if (simple) add(note("Choose your account and tap Continue. ${links.app} never sees your password.", 15), bottom = 16)
+        val choose = s.parts.size > 1 && (!simple || more)
+        if (choose) add(label("What it may use"))
+        if (choose) add(Wrap(context, dp(8)).apply { s.parts.forEach { p -> addView(chip(p.name, p.id in parts) { on -> if (on) parts += p.id else if (parts.size > 1) parts -= p.id else return@chip false; true }) } }, bottom = 20)
         if (links.appId(s.id) != null) {
             add(buttons(button("Sign in with Google", true) { signIn(s) }))
-            add(quiet("Use another app ID") { links.setAppId(s.id, null); draw() }, top = 8)
+            if (simple && !more && s.parts.size > 1) add(quiet("Choose what it may use") { more = true; draw() }, top = 8)
+            if (!links.hasOwnId(s.id)) add(quiet("Use another app ID") { links.setAppId(s.id, null); draw() }, top = 8)
             return
         }
         add(label("Once only: your own app ID"))
@@ -214,7 +220,19 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         ), 18))
     }
 
+    private fun phone(s: Service) {
+        val there = links.isThere(s)
+        add(note(if (there) "${links.app} uses the ${s.name} app on this phone. There is nothing to sign in to." else "${links.app} uses the ${s.name} app, and it isn’t on this phone yet.", 15), bottom = 16)
+        add(buttons(if (there) button("Use ${s.name}", true) { work("One moment") { links.connect(s.id) {} } } else button("Get ${s.name}", true) { go("https://play.google.com/store/apps/details?id=${s.app}") }))
+    }
+
     private fun key(s: Service) {
+        if (links.canSignIn(s.id)) {
+            add(note("${s.name} opens, and you tap Authorize. ${links.app} never sees your password.", 15), bottom = 16)
+            add(buttons(button("Sign in with ${s.name}", true) { signIn(s) }))
+            if (more) withKey(s, "Use a key", "Paste the key here") else add(quiet("Use a key instead, to choose single repositories") { more = true; draw() }, top = 8)
+            return
+        }
         if (links.appId(s.id) != null) add(buttons(button("Sign in with ${s.name}", true) {
             work("Getting a code", away = true) { links.connectWithCode(s.id) { c, url -> main.post { if (at == s.id && busy.isNotEmpty()) { code = c to url; draw() } } } }
         }), bottom = 8)

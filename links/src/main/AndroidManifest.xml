@@ -1,3 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Android only tells about an app that is named here. -->
+    <queries><package android:name="com.spotify.music" /></queries>
 </manifest>

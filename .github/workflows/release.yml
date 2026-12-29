@@ -26,6 +26,11 @@ jobs:
       - name: The tag must match the version in the app
         run: grep -q "versionName = \"${GITHUB_REF_NAME#v}\"" app/build.gradle.kts
       - run: gradle testDebugUnitTest assembleDebug :links:assembleRelease
+        env:
+          LINKS_GOOGLE_ID: ${{ secrets.LINKS_GOOGLE_ID }}
+          LINKS_GOOGLE_SECRET: ${{ secrets.LINKS_GOOGLE_SECRET }}
+          LINKS_GITHUB_ID: ${{ secrets.LINKS_GITHUB_ID }}
+          LINKS_GITHUB_SECRET: ${{ secrets.LINKS_GITHUB_SECRET }}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}

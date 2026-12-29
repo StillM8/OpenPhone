@@ -10,8 +10,11 @@ import org.json.JSONObject
 object Linked {
     @Volatile private var made: Links? = null
     fun of(context: Context): Links = made ?: synchronized(this) {
-        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()).also { made = it }
+        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), IDS).also { made = it }
     }
+
+    /** The names under which Google and GitHub know OpenPhone. A build without them asks people to make their own. */
+    private val IDS = listOf("google" to com.stillm8.links.AppId(BuildConfig.GOOGLE_ID, BuildConfig.GOOGLE_SECRET), "github" to com.stillm8.links.AppId(BuildConfig.GITHUB_ID, BuildConfig.GITHUB_SECRET)).filter { it.second.id.isNotEmpty() }.toMap()
 
     /** Services whose tools are described right away, because the task is about them. */
     fun near(links: Links, task: String): Set<String> {
