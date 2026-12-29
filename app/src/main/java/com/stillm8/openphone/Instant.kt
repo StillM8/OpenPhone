@@ -76,7 +76,8 @@ object Instant {
         single(SHOW)?.takeIf { !OWN.containsMatchIn(it) }?.let { return Match(Action.Web("Pictures of $it", true, true), false) }
         single(CHROME)?.let { return Match(page(it), false) }
         single(TUBE)?.let { return Match(Action.View("https://www.youtube.com/results?search_query=${enc(it)}"), false) }
-        single(SONG)?.let { return Match(Action.Use("spotify", "play", org.json.JSONObject().put("what", it).toString()), false) }
+        // Spotify may only show what it found, so somebody has to look and tap it.
+        single(SONG)?.let { return Match(Action.Use("spotify", "play", org.json.JSONObject().put("what", it).toString()), true) }
         single(MAPS)?.let { return Match(Action.View("https://www.google.com/maps/dir/?api=1&destination=${enc(it)}"), false) }
         PAGE.find(t)?.let { m ->
             val explicit = m.groupValues[1].isNotEmpty() || m.groupValues[3].isNotEmpty()

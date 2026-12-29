@@ -796,6 +796,7 @@ class CoreTest {
     @Test fun songsOnSpotify() {
         fun m(t: String) = Instant.match(t) { false }?.action
         assertEquals(Action.Use("spotify", "play", """{"what":"Blinding Lights"}"""), m("Play Blinding Lights on Spotify.")); assertEquals(Action.Use("spotify", "play", """{"what":"lofi beats"}"""), m("please play lofi beats from spotify"))
+        assertTrue(Instant.match("play Hello on spotify") { false }!!.rest)
         assertNull(m("play chess")); assertNull(m("play Hello on spotify and turn the volume up on spotify")); assertEquals(Action.Control("play pause"), m("play"))
     }
 

@@ -45,4 +45,4 @@ jobs:
           grep -qi 8fb64aa306f8164d9c094edde40c80aa69ab5d048b184c4d9db7c958f99b4b29 certs.txt
           notes="docs/releases/${GITHUB_REF_NAME}.md"
           if [ -f "$notes" ]; then set -- --notes-file "$notes"; else set -- --generate-notes; fi
-          gh release create "$GITHUB_REF_NAME" "$apk" "$links" --prerelease --title "OpenPhone ${GITHUB_REF_NAME#v}" "$@"
+          gh release create "$GITHUB_REF_NAME" "$apk" "$links" --latest --title "OpenPhone ${GITHUB_REF_NAME#v}" "$@"

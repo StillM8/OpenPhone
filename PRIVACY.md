@@ -11,7 +11,7 @@ OpenPhone is an open source Android assistant made by [StillM8](https://github.c
 - **To the speech service you chose:** your voice while you speak a command.
 - **To the developer, only when you tap Send:** what you write under **Request an integration**. It arrives through Google Forms, without your name, address or account.
 
-The [README](https://github.com/StillM8/OpenPhone#your-data) describes each feature in more detail.
+[Your data](docs/your-data.md) describes each feature in more detail.
 
 ## Google accounts
 

@@ -284,7 +284,7 @@ class LinksTest {
 
     @Test fun anAppOnThePhone() {
         val tools = OnPhone.TOOLS.map { Tool.read(it, "spotify", "spotify") }
-        assertTrue(tools.all { it.reads }); assertEquals("play(what: string, kind?: song|artist|album|playlist|podcast): Starts a song, artist, album, playlist or podcast by name, at once", tools[0].line())
+        assertTrue(tools.all { it.reads }); assertEquals("play(what: string, kind?: song|artist|album|playlist|podcast): Finds a song, artist, album, playlist or podcast by name in its app and says whether it plays or still has to be tapped", tools[0].line())
         assertFalse(links.isThere(Catalog.SPOTIFY)); assertThrows(IllegalStateException::class.java) { links.connect("spotify") {} }; assertFalse(links.isConnected("spotify"))
     }
 

@@ -616,7 +616,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     val ok = perform(instant.action, null)
                     if (ok) {
                         history.add(describe(instant.action, null))
-                        record = mutableListOf(Step(instant.action, "", false))
+                        if (instant.action is Action.Use) history.add("Spotify is open with what it found. If the right one doesn't play yet, tap it. Finish as soon as it plays")
+                        else record = mutableListOf(Step(instant.action, "", false))
                     }
                     loop(id, task, others, instant.action.takeIf { ok }, if (ok) settle(leaving = from) else null, history)
                 } else {

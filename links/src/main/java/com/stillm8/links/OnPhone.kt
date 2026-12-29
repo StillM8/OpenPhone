@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.media.AudioManager
 import android.net.Uri
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.view.KeyEvent
 import org.json.JSONArray
@@ -39,8 +40,14 @@ internal class OnPhone(private val context: Context) {
             "album" -> i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, MediaStore.Audio.Albums.ENTRY_CONTENT_TYPE).putExtra(MediaStore.EXTRA_MEDIA_ALBUM, what)
             else -> i.putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/*")
         }
+        val audio = context.getSystemService(AudioManager::class.java)
+        val before = audio.isMusicActive
         open(i)
-        return Outcome("${service.name} was asked to play \"$what\" and starts it by itself. Nothing more has to be pressed", true)
+        // Spotify starts some things by itself and only shows what it found for others. The caller gets to know which.
+        val until = SystemClock.elapsedRealtime() + 3000
+        while (!before && !audio.isMusicActive && SystemClock.elapsedRealtime() < until) Thread.sleep(100)
+        return if (!before && audio.isMusicActive) Outcome("${service.name} plays \"$what\" now", true)
+        else Outcome("${service.name} is open and shows what it found for \"$what\", but hasn't started it. Tap the one that fits on the screen, then see that it plays", true)
     }
 
     private fun open(i: Intent) = context.startActivity(i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -55,7 +62,7 @@ internal class OnPhone(private val context: Context) {
 
         /** In the same words as a service on the web. None of it changes anything that lasts, so it counts as looking. */
         val TOOLS: List<JSONObject> = listOf(
-            tool("play", "Play something", "Starts a song, artist, album, playlist or podcast by name, at once", "what" to "string", "kind" to "song|artist|album|playlist|podcast"),
+            tool("play", "Play something", "Finds a song, artist, album, playlist or podcast by name in its app and says whether it plays or still has to be tapped", "what" to "string", "kind" to "song|artist|album|playlist|podcast"),
             tool("find", "Show in Spotify", "Opens the search of Spotify, for when the user wants to choose", "what" to "string"),
             tool("pause", "Pause", "Pauses what plays"), tool("resume", "Go on", "Goes on with what was paused"),
             tool("next", "Next", "Skips to the next one"), tool("previous", "Previous", "Goes back to the one before"),
