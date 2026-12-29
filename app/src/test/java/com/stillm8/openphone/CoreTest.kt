@@ -793,6 +793,16 @@ class CoreTest {
         assertEquals(Action.Keep(2, true), Protocol.parse("""{"action":"save_picture","number":2,"share":true}""").action)
     }
 
+    @Test fun offersAConnection() {
+        val gmail = "com.google.android.gm"; val all = { _: String, _: String -> true }
+        val o = Linked.offer(listOf("com.android.launcher", gmail), emptySet(), all)!!
+        assertEquals("Gmail", o.name); assertEquals("google", o.service); assertEquals(gmail, o.app)
+        // The app it worked in last counts, a mail app of another maker doesn't, and nobody is asked twice after a no.
+        assertEquals("calendar", Linked.offer(listOf("com.google.android.calendar", gmail), emptySet(), all)!!.part)
+        assertNull(Linked.offer(listOf("com.zoho.mail"), emptySet(), all)); assertNull(Linked.offer(listOf(gmail), setOf("gmail"), all))
+        assertNull(Linked.offer(listOf(gmail), emptySet()) { _, part -> part != "gmail" }); assertNull(Linked.offer(listOf("com.spotify.music"), emptySet(), all))
+    }
+
     @Test fun songsOnSpotify() {
         fun m(t: String) = Instant.match(t) { false }?.action
         assertEquals(Action.Use("spotify", "play", """{"what":"Blinding Lights"}"""), m("Play Blinding Lights on Spotify.")); assertEquals(Action.Use("spotify", "play", """{"what":"lofi beats"}"""), m("please play lofi beats from spotify"))

@@ -80,6 +80,8 @@ class Overlay(private val context: Context, private val host: Host) {
         /** Puts a picture that was found in the gallery, counted from 1. */
         fun onKeep(number: Int, done: (Boolean) -> Unit)
         fun onAnswer()
+        /** The user wants to connect what the card offers, or never wants to see it again. */
+        fun onConnect(offer: Linked.Offer, yes: Boolean) {}
         /** Whether the microphone may open by itself right now. */
         fun mayListen(): Boolean
         /** Android has cut the service off, so nothing can be shown any more. */
@@ -1203,7 +1205,7 @@ class Overlay(private val context: Context, private val host: Host) {
         alert()
     }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, sources: List<Web.Source> = emptyList(), pictures: List<WebPicture> = emptyList(), onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, sources: List<Web.Source> = emptyList(), pictures: List<WebPicture> = emptyList(), offer: Linked.Offer? = null, onClose: () -> Unit = { showBubble() }) {
         adding = false
         val result = label(text, maxOf(if (sources.isEmpty()) 8 else 14, (text.count { it == '\n' } + 1).coerceAtMost(20))).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
@@ -1225,6 +1227,7 @@ class Overlay(private val context: Context, private val host: Host) {
                 isHorizontalScrollBarEnabled = false
                 addView(ui.row(*sources.map { s -> chip(s.host) { showBubble(); host.onLink(s.url) }.apply { contentDescription = "Source: ${s.title.ifBlank { s.host }}" } }.toTypedArray()).apply { setPadding(dp(4), 0, 0, dp(6)) })
             })
+            offer?.let { addView(offerCard(it)) }
             if (failed) addView(ui.row(chip("Report this") { showBubble(); host.onReport() }).apply { setPadding(dp(4), 0, 0, dp(6)) })
         }
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
@@ -1237,7 +1240,25 @@ class Overlay(private val context: Context, private val host: Host) {
             view.postDelayed({ listenHere(view, words, wave, hint) }, 600)
         }
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L) + (if (pictures.isEmpty()) 0L else 15_000L))
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L) + (if (pictures.isEmpty()) 0L else 15_000L) + (if (offer == null) 0L else 10_000L))
+    }
+
+    /** Offers to connect the app a task was just done in. One tap goes to the sign-in. */
+    private fun offerCard(o: Linked.Offer): View {
+        lateinit var card: View
+        val icon = ImageView(context).apply {
+            runCatching { setImageDrawable(context.packageManager.getApplicationIcon(o.app)) }.onFailure { visibility = View.GONE }
+            layoutParams = ui.lp(dp(40), dp(40), right = 12); importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        }
+        card = ui.column(
+            ui.row(icon, ui.column(ui.text(o.name, 15, strong = true, lines = 1), ui.text(o.about, 13, Tone.TEXT2, lines = 2)).apply { layoutParams = ui.lp(0, WRAP, 1f) }),
+            ui.button("Connect", primary = true) { showBubble(); host.onConnect(o, true) }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 12) },
+            ui.button("Dismiss") { card.visibility = View.GONE; host.onConnect(o, false) }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8) },
+        ).apply {
+            background = ui.flat(Tone.WELL, 18, Tone.LINE); setPadding(dp(12), dp(12), dp(12), dp(12))
+            layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, right = 4, top = 2, bottom = 6)
+        }
+        return card
     }
 
     /** Pictures from the web, one at a time and [wide] at most. A swipe shows the next, a tap opens the page it is from. */

@@ -46,6 +46,31 @@ object Linked {
         "drive" to listOf("document", "spreadsheet"), "contacts" to listOf("contact"), "tasks" to listOf("to-do", "todo"),
     )
 
+    /** Something that was just done in an app and goes faster when it is connected. [app] is where its icon comes from. */
+    class Offer(val service: String, val part: String, val name: String, val about: String, val app: String)
+
+    private class Known(val service: String, val part: String, val name: String, val about: String, vararg val apps: String)
+    private val KNOWN = listOf(
+        Known("google", "gmail", "Gmail", "Find and write mail without opening the app", "com.google.android.gm"),
+        Known("google", "calendar", "Google Calendar", "See and add events without opening the app", "com.google.android.calendar"),
+        Known("google", "drive", "Google Drive", "Find and read files without opening the app", "com.google.android.apps.docs", "com.google.android.apps.docs.editors.docs", "com.google.android.apps.docs.editors.sheets", "com.google.android.apps.docs.editors.slides"),
+        Known("google", "tasks", "Google Tasks", "See and add to-dos without opening the app", "com.google.android.apps.tasks"),
+        Known("github", "github", "GitHub", "Read and write issues without opening the app", "com.github.android"),
+    )
+
+    /** What to offer after a task that worked in [apps], the last one first. Only what one sign-in connects, and never what the user said no to. */
+    fun offer(links: Links, apps: Collection<String>, no: Set<String>): Offer? =
+        offer(apps, no) { service, part -> links.service(service) != null && links.canSignIn(service) && !links.isStale(service) && part !in connectedParts(links, service) }
+
+    fun offer(apps: Collection<String>, no: Set<String>, open: (service: String, part: String) -> Boolean): Offer? = apps.firstNotNullOfOrNull { app -> KNOWN.firstOrNull { app in it.apps }?.let { it to app } }
+        ?.takeIf { (k, _) -> k.part !in no && open(k.service, k.part) }
+        ?.let { (k, app) -> Offer(k.service, k.part, k.name, k.about, app) }
+
+    private fun connectedParts(links: Links, service: String): Set<String> = if (links.isConnected(service)) links.tools(service).map { it.part }.toSet() else emptySet()
+
+    /** Signs in, with what is already connected there kept. Takes until the user is done in the browser. */
+    fun connect(links: Links, offer: Offer, browse: (String) -> Unit) = links.connect(offer.service, connectedParts(links, offer.service) + offer.part, browse)
+
     /** For the AI: what is connected, and how to use what it needs now. Empty when nothing is. */
     fun describe(links: Links, open: Set<String>, most: Int = 14_000): String {
         val on = links.connected.ifEmpty { return "" }

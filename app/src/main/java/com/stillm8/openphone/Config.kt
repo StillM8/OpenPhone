@@ -199,6 +199,15 @@ class Config(context: Context) {
         get() = prefs.getString("speechLanguage", "")!!
         set(v) = prefs.edit().putString("speechLanguage", v).apply()
 
+    /** Connections the user doesn't want to be offered again, by their part. */
+    var notOffered: Set<String>
+        get() = prefs.getStringSet("notOffered", emptySet())!!.toSet()
+        set(v) = prefs.edit().putStringSet("notOffered", v).apply()
+
+    /** How often a connection was offered without an answer. */
+    fun offered(part: String): Int = prefs.getInt("offered.$part", 0)
+    fun countOffer(part: String) = prefs.edit().putInt("offered.$part", offered(part) + 1).apply()
+
     /** Latest tasks, newest first, for one-tap repeats. Stored encrypted. */
     val recentTasks: List<String>
         get() = runCatching { JSONArray(secret("recent")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())

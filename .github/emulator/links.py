@@ -51,6 +51,9 @@ class Handler(BaseHTTPRequestHandler):
         # The AI.
         prompt = json.loads(body); text = json.dumps(prompt, ensure_ascii=False)
         if prompt["messages"][0]["content"].startswith("You keep the notes"): return self.reply('{"skill": null}')
+        if "newest mail" in text.split("Task: ")[-1]:
+            state["mail"] = state.get("mail", 0) + 1
+            return self.reply(json.dumps({"steps": [{"action": "open_app", "name": "Gmail"}] if state["mail"] % 2 else [{"action": "done", "summary": "Your newest mail is from Ali: lunch on Friday?"}], "left": ""}))
         asked.append(text); n = len(asked)
         steps = [{"action": "use", "service": state["part"], "tool": "list_issues", "input": {"project": "shop"}}] if n == 1 else \
             [{"action": "use", "service": state["part"], "tool": "create_issue", "input": {"title": "Fix the slow login", "body": "The login page takes ten seconds to open. Look at the pictures first, they are not made smaller."}},
@@ -100,6 +103,29 @@ def allow():
             run = run + 4 if row[x * 4:x * 4 + 3] == b"\xff\xff\xff" else 0
             if run > w // 6 and row[(w // 4) * 4:(w // 4) * 4 + 3] != b"\xff\xff\xff": return x - run // 2, y - 20
     return None
+
+
+def connect_button():
+    """The white button right across the card. Also by looking, for the same reason."""
+    raw = adb("exec-out", "screencap"); w, h = struct.unpack("<II", raw[:8]); px = raw[len(raw) - w * h * 4:]
+    rows = []
+    for y in range(h // 10, h * 97 // 100, 6):
+        row = px[y * w * 4:(y + 1) * w * 4]; run = most = end = 0
+        for x in range(0, w, 6):
+            run = run + 6 if row[x * 4:x * 4 + 3] == b"\xff\xff\xff" else 0
+            if run > most: most, end = run, x
+        if w * 0.45 < most < w * 0.9: rows.append((y, end - most // 2))
+        elif rows and len(rows) * 6 > h // 50: break
+        else: rows = []
+    return (rows[0][1], (rows[0][0] + rows[-1][0]) // 2) if len(rows) * 6 > h // 50 else None
+
+
+def newest_mail():
+    n = state.get("mail", 0)
+    sh("input keyevent 3"); time.sleep(2)
+    sh(f"am start -n {PKG}/.VoiceActivity -a {PKG}.OPEN.type --es how type"); time.sleep(3)
+    sh("input text 'read\\ my\\ newest\\ mail'"); time.sleep(1); sh("input keyevent 66")
+    until(lambda: state.get("mail", 0) >= n + 2, 60); time.sleep(3)
 
 
 def page(to="links"): sh(f"am start -W -f 0x20000000 -n {PKG}/.MainActivity --es page {to}"); time.sleep(3)
@@ -172,5 +198,19 @@ page(); press("Workshop"); press("Only look"); time.sleep(1); shot("15-only-look
 expect("and it can be told to only look", "1 way to look" in screen() and "to change" not in screen())
 press("Disconnect"); press("Tap again to disconnect", 1)
 expect("it can be disconnected", until(lambda: "POST /revoke" in log, 15)); time.sleep(1); shot("16-disconnected")
+
+# A task done in Gmail offers to connect it.
+sh(f"am start -n com.google.android.gm/.ConversationListActivityGmail"); time.sleep(8)
+newest_mail(); shot("17-offer"); spot = connect_button()
+expect("a task in Gmail offers to connect it", spot is not None)
+if spot:
+    sh(f"input tap {spot[0]} {spot[1]}")
+    expect("one tap goes to Google's sign-in", until(lambda: "com.android.chrome" in sh("dumpsys window displays | grep mCurrentFocus"), 20)); time.sleep(6); shot("18-offer-google")
+    newest_mail(); spot = connect_button(); expect("it is offered again when nothing came of it", spot is not None); shot("19-offer-again")
+if spot:
+    sh(f"input tap {spot[0]} {spot[1] + round(52 * int(re.search(r'(\d+)', sh('wm density')).group(1)) / 160)}"); time.sleep(2); shot("20-dismissed")
+    expect("dismissing takes only the card away", connect_button() is None and "gmail" in sh(f"run-as {PKG} cat shared_prefs/openphone.xml"))
+    newest_mail(); shot("21-not-again"); expect("and it isn't offered again", connect_button() is None)
+expect("still no crash", b"FATAL" not in adb("logcat", "-d", "-s", "AndroidRuntime:E"))
 open("out/log.txt", "w").write(out + "\n" + "\n".join(log))
 sys.exit("\n".join(problems) if problems else 0)

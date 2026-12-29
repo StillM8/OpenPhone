@@ -554,7 +554,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             found = CopyOnWriteArraySet()
             stamp = System.currentTimeMillis(); reel = CopyOnWriteArrayList()
             began = SystemClock.elapsedRealtime(); turnsTaken.set(0); held = holds()
-            setbacks = 0; steps = 0; moves = 0; scene = null
+            setbacks = 0; steps = 0; moves = 0; scene = null; worked.clear()
             album.clear(); lastPage = ""; endless.clear(); searchable = true
             loaded = emptyList(); if (ran.isNotEmpty()) ranBefore = ran.toList(); ran = CopyOnWriteArrayList()
             wishes = emptyList()
@@ -695,7 +695,30 @@ class AgentService : AccessibilityService(), Overlay.Host {
         Bench.note(this, "END") { "ok=$ok $message" }
         remember(current, message + if (ok) "" else parts.summary())
         val lines = if (ok) emptyList() else parts.lines
-        main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message, lines = lines, failed = !ok, sources = sources, pictures = pictures) } }
+        val offer = if (ok) offer() else null
+        main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message, lines = lines, failed = !ok, sources = sources, pictures = pictures, offer = offer) } }
+    }
+
+    /** Apps this task did something in, the last one first. */
+    private val worked = CopyOnWriteArrayList<String>()
+
+    /** A connection that would have made this task faster. Not for a task that only looked something up or used one already, and at most three times without an answer. */
+    private fun offer(): Linked.Offer? = runCatching {
+        if (steps == 0) return null
+        val config = Config(this)
+        Linked.offer(Linked.of(this), listOf(readScreen().pkg) + worked, config.notOffered)?.takeIf { config.offered(it.part) < 3 }?.also { config.countOffer(it.part) }
+    }.getOrNull()
+
+    override fun onConnect(offer: Linked.Offer, yes: Boolean) {
+        val config = Config(this)
+        if (!yes) { config.notOffered += offer.part; return }
+        Log.i("OpenPhone", "Connects from the card")
+        Thread {
+            val failed = runCatching { Linked.connect(Linked.of(this), offer) { url -> launch(Intent(Intent.ACTION_VIEW, Uri.parse(url))) } }.exceptionOrNull()
+            if (failed != null) Log.w("OpenPhone", "Not connected: ${failed.javaClass.simpleName}")
+            // A task that was started meanwhile goes first.
+            main.post { if (!working) overlay.showResult(if (failed == null) "${offer.name} is connected. From now on I look there directly." else "${offer.name} isn’t connected. You can try again under Connections.") }
+        }.start()
     }
 
     /**
@@ -1348,6 +1371,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         // What needed a question is never pressed more than once for one yes.
         val ok = perform(if (asked && action is Action.Tap) action.copy(times = 1) else if (asked && action is Action.Taps) action.copy(times = 1) else action, element, guide = !quick)
         if (ok && action !is Action.Wait) { steps++; if (byPosition) moves++ }
+        if (ok && action !is Action.Wait && action !is Action.OpenApp && action != Action.Home && action != Action.Back) { worked.remove(now.pkg); worked.add(0, now.pkg) }
         scrolledTo = (action as? Action.Tap)?.label?.takeIf { ok && scrolled && !asked && !step.risky && !action.long }
         lastSwipe = (action as? Action.Swipe)?.direction.orEmpty()
         // The kind of step only; what is on screen never goes to the log.
