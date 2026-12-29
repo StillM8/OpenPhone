@@ -426,6 +426,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         val BOLD: Typeface = if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
         val FLUID = PathInterpolator(0.22f, 1f, 0.3f, 1f)
         val COLORS = mapOf("google" to 0xFF3B78E7, "github" to 0xFF2B3137, "notion" to 0xFF4A4A48, "todoist" to 0xFFD1453B, "linear" to 0xFF5E6AD2, "clickup" to 0xFF7B5CF0, "monday" to 0xFFD83A6B, "atlassian" to 0xFF1D63D8,
-            "airtable" to 0xFF1F9DB8, "dropbox" to 0xFF0A5FE0, "canva" to 0xFF0FA3B1, "zapier" to 0xFFE0561B, "stripe" to 0xFF635BFF, "vercel" to 0xFF333333, "cloudflare" to 0xFFDB6B14, "sentry" to 0xFF5A4478).mapValues { it.value.toInt() }
+            "airtable" to 0xFF1F9DB8, "dropbox" to 0xFF0A5FE0, "canva" to 0xFF0FA3B1, "zapier" to 0xFFE0561B, "stripe" to 0xFF635BFF, "vercel" to 0xFF333333, "cloudflare" to 0xFFDB6B14, "sentry" to 0xFF5A4478, "supabase" to 0xFF2A8C5F,
+            "netlify" to 0xFF1B8A8F, "paypal" to 0xFF0A4DA6, "square" to 0xFF3A3A3A, "intercom" to 0xFF2F6BFF, "webflow" to 0xFF2457E0, "wix" to 0xFF3D3D45).mapValues { it.value.toInt() }
     }
 }

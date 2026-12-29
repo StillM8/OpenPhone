@@ -68,5 +68,12 @@ object Catalog {
         one("vercel", "Vercel", "Projects and deployments", "https://mcp.vercel.com", "deployment"),
         one("cloudflare", "Cloudflare", "Domains and workers", "https://mcp.cloudflare.com/mcp"),
         one("sentry", "Sentry", "Errors in your apps", "https://mcp.sentry.dev/mcp"),
+        one("supabase", "Supabase", "Databases and projects", "https://mcp.supabase.com/mcp"),
+        one("netlify", "Netlify", "Sites and deployments", "https://netlify-mcp.netlify.app/mcp"),
+        one("paypal", "PayPal", "Invoices and payments", "https://mcp.paypal.com/mcp"),
+        one("square", "Square", "Sales, orders and customers", "https://mcp.squareup.com/mcp"),
+        one("intercom", "Intercom", "Customer conversations", "https://mcp.intercom.com/mcp"),
+        one("webflow", "Webflow", "Sites and content", "https://mcp.webflow.com/mcp"),
+        one("wix", "Wix", "Sites, bookings and shops", "https://mcp.wix.com/mcp"),
     )
 }
