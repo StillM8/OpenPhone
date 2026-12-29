@@ -29,19 +29,28 @@ abstract class Model {
     open val searches: Boolean get() = false
 
     /** Looks up [question] on the internet. */
-    open fun search(question: String, country: String): Web.Answer = throw Web.None("this AI has no search")
+    open fun search(question: String, country: String, pictures: Boolean = false): Web.Answer = throw Web.None("this AI has no search")
 
     /** Asks for a streamed answer of the Responses API, with search switched on. */
-    protected fun searchOpenAi(url: String, model: String, effort: String, token: String, question: String, country: String, priority: Boolean = false): Web.Answer {
-        val body = JSONObject().put("model", model).put("instructions", Web.PROMPT)
-            .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", asked(question))))))
-            .put("store", false).put("stream", true).put("reasoning", JSONObject().put("effort", effort)).put("tools", JSONArray().put(Web.tool(country)))
+    protected fun searchOpenAi(url: String, model: String, effort: String, token: String, question: String, country: String, pictures: Boolean, priority: Boolean = false, images: Boolean = true): Web.Answer {
+        if (!pictures) return searched(url, model, effort, token, asked(question), Web.tool(country), Web.PROMPT, false, priority)
+        return searched(url, model, effort, token, question, Web.tool(country, images), Web.PICTURES, true, priority)
+    }
+
+    private fun searched(url: String, model: String, effort: String, token: String, question: String, tool: JSONObject, system: String, pictures: Boolean, priority: Boolean): Web.Answer {
+        val body = JSONObject().put("model", model).put("instructions", system)
+            .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", question)))))
+            .put("store", false).put("stream", true).put("reasoning", JSONObject().put("effort", effort)).put("tools", JSONArray().put(tool))
+        if (pictures) body.put("include", JSONArray(listOf("web_search_call.results"))).put("tool_choice", "required")
         if (priority) body.put("service_tier", "priority")
-        val cited = ArrayList<Web.Source>()
+        val cited = ArrayList<Web.Source>(); val seen = ArrayList<WebPicture>(); val pages = ArrayList<Web.Source>()
         val text = post("$url/responses", body, token, 45_000, "text/event-stream") { c ->
-            c.bufferedReader().useLines { lines -> OAuth.readStream(lines.onEach { l -> if ("url_citation" in l) runCatching { cited += Web.cites(JSONObject(l.removePrefix("data:").trim())) } }) }
+            c.bufferedReader().useLines { lines -> OAuth.readStream(lines.onEach { l ->
+                if (pictures && l.startsWith("data:") && "_result\"" in l) runCatching { JSONObject(l.removePrefix("data:").trim()).let { seen += WebPicture.found(it); pages += WebPicture.pages(it) } }
+                if ("url_citation" in l) runCatching { cited += Web.cites(JSONObject(l.removePrefix("data:").trim())) }
+            }) }
         }
-        return Web.clean(text, cited)
+        return Web.clean(if (pictures) text.trim().substringBefore('\n') else text, cited).copy(pictures = seen.distinctBy { it.url }, pages = (cited + pages).distinctBy { it.url })
     }
 
     protected fun asked(question: String) = "Now: ${Web.now()}\n$question"
@@ -108,9 +117,9 @@ class PlanModel(
 
     override val searches get() = true
 
-    /** Little thinking is enough to read a few results, and quick. */
-    override fun search(question: String, country: String): Web.Answer {
-        fun go(quick: Boolean) = searchOpenAi(OAuth.RESOURCE, model, "low", chatGpt.accessToken(), question, country, quick)
+    /** Little thinking is enough to read a few results, and quick. With this sign-in OpenAI's own search for images is accepted, but always comes back empty. */
+    override fun search(question: String, country: String, pictures: Boolean): Web.Answer {
+        fun go(quick: Boolean) = searchOpenAi(OAuth.RESOURCE, model, "low", chatGpt.accessToken(), question, country, pictures, quick, images = false)
         return try { go(fast) } catch (e: Refused) {
             if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
             fast = false; onNoFast(); go(false)
@@ -163,18 +172,20 @@ class Provider(
     private val way = Web.way(baseUrl)
     override val searches get() = way != Web.Way.NONE
 
-    override fun search(question: String, country: String): Web.Answer {
+    override fun search(question: String, country: String, pictures: Boolean): Web.Answer {
         require(Policy.endpointAllowed(baseUrl)) { "Use an https address (http only for local models)" }
-        if (way == Web.Way.NONE) return super.search(question, country)
-        if (way == Web.Way.OPENAI) return searchOpenAi(baseUrl, model, "low", apiKey, question, country)
+        if (way == Web.Way.NONE) return super.search(question, country, pictures)
+        if (way == Web.Way.OPENAI) return searchOpenAi(baseUrl, model, "low", apiKey, question, country, pictures)
         val body = JSONObject().put("model", model).put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", Web.PROMPT)).put(JSONObject().put("role", "user").put("content", asked(question))))
         if (way == Web.Way.OPENROUTER) body.put("plugins", JSONArray().put(JSONObject().put("id", "web").put("max_results", 5)))
-        var cited = emptyList<Web.Source>()
+        if (pictures && way == Web.Way.ALWAYS) body.put("return_images", true)
+        var cited = emptyList<Web.Source>(); var seen = emptyList<WebPicture>()
         val text = post("$baseUrl/chat/completions", body, apiKey, 60_000, "application/json") { c ->
-            val m = JSONObject(c.bufferedReader().use { it.readText() }).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            val o = JSONObject(c.bufferedReader().use { it.readText() }); if (pictures) seen = WebPicture.found(o)
+            val m = o.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
             cited = Web.cites(m.optJSONArray("annotations")); m.getString("content")
         }
-        return Web.clean(text, cited)
+        return Web.clean(text, cited).copy(pictures = seen, pages = cited)
     }
 
     override fun ask(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String {

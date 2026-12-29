@@ -77,6 +77,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onReport()
         /** Opens a page an answer came from. */
         fun onLink(url: String)
+        /** Puts a picture that was found in the gallery, counted from 1. */
+        fun onKeep(number: Int, done: (Boolean) -> Unit)
         fun onAnswer()
         /** Whether the microphone may open by itself right now. */
         fun mayListen(): Boolean
@@ -925,12 +927,17 @@ class Overlay(private val context: Context, private val host: Host) {
         if (add) { adding = true; host.onPause(true) }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)
         val service = if (online) Speech.online(context) else null
-        if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return voiceHelp(add, ask = false)
+        val own = WakeModel.hears(context)
+        if (online && Ear.cutOff(context)) return if (own) ownEar(add, "Listening…") else voiceHelp(add, ask = false)
+        if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return if (own) ownEar(add, "Listening…") else voiceHelp(add, ask = false)
         val (view, heard, wave) = listeningPanel(add, if (again) "Say that again" else "Listening…")
         var ready = false
         fun fallBack(why: String) {
             if (panel !== view) return
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
+            // Behind a game, some phones cut off Google's speech service but not us. Then the phone writes it down itself, without another window.
+            if (service != null && (why in NETWORK || again)) Ear.failed()
+            if (own && (why in NETWORK || again || service == null)) return ownEar(add, "Say that again")
             // Google's own voice box is in front, so the phone doesn't cut that one off.
             if (service != null && why in NETWORK && (Net.heldBack(context) || Net.saving(context))) return voiceHelp(add, ask = false)
             // The first try can get stuck on a broken route to Google. The next one usually takes another.
@@ -951,6 +958,24 @@ class Overlay(private val context: Context, private val host: Host) {
         recognise(service, view, { heard.text = it }, wave, { ready = true }, { said, others -> send(said, add, others) }, ::nothing, ::fallBack)
     }
 
+    /** Listens without Google. */
+    private fun ownEar(add: Boolean, words: String) {
+        val (view, heard, wave) = listeningPanel(add, words)
+        hear(view, wave, { said, others -> send(said, add, others) }, {
+            if (add) { heard.text = "Didn’t hear you"; heard.postDelayed({ if (panel === view) dismiss(true) }, 1500) } else showResult("Didn’t catch that. Tap the microphone to try again.")
+        }, { voiceHelp(add, ask = false) })
+    }
+
+    private fun hear(view: View, wave: WaveView, onSaid: (String, List<String>) -> Unit, nothing: () -> Unit, failed: () -> Unit) {
+        recognizer?.destroy(); recognizer = null
+        ear?.stop()
+        ear = Ear(context, { panel === view }, { level -> view.post { wave.target = level } }) { text -> view.post {
+            if (panel === view) if (text == null) failed() else if (text.isEmpty()) nothing()
+            else onSaid(text, listOf("$text (written down by a small model that often gets words wrong)"))
+        } }
+    }
+    private var ear: Ear? = null
+
     /** Listens for [view], for as long as that is what is open. [onSaid] also gets what else it may have been. */
     private fun recognise(service: android.content.ComponentName?, view: View, onWords: (String) -> Unit, wave: WaveView, onReady: () -> Unit, onSaid: (String, List<String>) -> Unit, nothing: () -> Unit, fallBack: (String) -> Unit) {
         var last = ""
@@ -963,6 +988,7 @@ class Overlay(private val context: Context, private val host: Host) {
                     if (panel !== view) return
                     onReady()
                     val final = words(results)
+                    if (service != null && final.isNotEmpty()) Ear.worked()
                     Log.i("OpenPhone", "Voice: final=${final.isNotEmpty()}, on screen=${last.isNotEmpty()}")
                     // Google sometimes ends with an empty answer after showing the words, so those count then.
                     when {
@@ -1008,8 +1034,11 @@ class Overlay(private val context: Context, private val host: Host) {
         fun next(run: () -> Unit) { if (!over && panel === view) { over = true; run() } }
         fun fallBack(why: String) = next {
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
-            if (service != null) listenHere(view, words, wave, hint, round, online = false) else quiet()
+            if (service != null && why in NETWORK) Ear.failed()
+            if (WakeModel.hears(context)) hear(view, wave, { said, others -> send(said, false, others) }, ::quiet, ::quiet)
+            else if (service != null) listenHere(view, words, wave, hint, round, online = false) else quiet()
         }
+        if (online && Ear.cutOff(context) && WakeModel.hears(context)) return fallBack("cut off a moment ago")
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         view.postDelayed({ next(::quiet) }, 60_000)
         // The question takes a moment to read, so it listens a few times before it leaves it to a tap.
@@ -1164,9 +1193,9 @@ class Overlay(private val context: Context, private val host: Host) {
         alert()
     }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, sources: List<Web.Source> = emptyList(), onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, sources: List<Web.Source> = emptyList(), pictures: List<WebPicture> = emptyList(), onClose: () -> Unit = { showBubble() }) {
         adding = false
-        val result = label(text, if (sources.isEmpty()) 8 else 14).apply {
+        val result = label(text, maxOf(if (sources.isEmpty()) 8 else 14, (text.count { it == '\n' } + 1).coerceAtMost(20))).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
             setLineSpacing(0f, 1.15f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -1181,6 +1210,7 @@ class Overlay(private val context: Context, private val host: Host) {
             addView(result)
             wave?.let { addView(it) }
             if (lines.isNotEmpty()) addView(ui.column(*lines.map { row(it) }.toTypedArray()).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
+            if (pictures.isNotEmpty()) addView(gallery(pictures, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)) - dp(24)))
             if (sources.isNotEmpty()) addView(android.widget.HorizontalScrollView(context).apply {
                 isHorizontalScrollBarEnabled = false
                 addView(ui.row(*sources.map { s -> chip(s.host) { showBubble(); host.onLink(s.url) }.apply { contentDescription = "Source: ${s.title.ifBlank { s.host }}" } }.toTypedArray()).apply { setPadding(dp(4), 0, 0, dp(6)) })
@@ -1197,7 +1227,41 @@ class Overlay(private val context: Context, private val host: Host) {
             view.postDelayed({ listenHere(view, words, wave, hint) }, 600)
         }
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L))
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L) + (if (pictures.isEmpty()) 0L else 15_000L))
+    }
+
+    /** Pictures from the web, one at a time and [wide] at most. A swipe shows the next, a tap opens the page it is from. */
+    private fun gallery(all: List<WebPicture>, wide: Int): View {
+        val high = dp(200); var at = 0
+        // The next one looks in from the side, which shows that there is more.
+        val most = if (all.size > 1) wide - dp(28) else wide
+        val from = label("", 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }
+        val saved = HashMap<Int, String>()
+        lateinit var save: TextView
+        fun show(i: Int) {
+            at = i
+            from.text = (if (all.size > 1) "${i + 1} of ${all.size}  " else "") + Web.Source("", all[i].page).host
+            save.text = saved[i] ?: "Save"; save.isEnabled = i !in saved
+        }
+        save = chip("Save") {}
+        save.setOnClickListener {
+            val i = at
+            saved[i] = "Saving…"; show(i)
+            host.onKeep(i + 1) { ok -> if (ok) saved[i] = "Saved" else saved.remove(i); if (at == i) { show(i); if (!ok) save.text = "Try again" } }
+        }
+        val row = ui.row(*all.mapIndexed { i, p ->
+            ImageView(context).apply {
+                val image = p.image!!
+                setImageBitmap(image); scaleType = ImageView.ScaleType.CENTER_CROP
+                contentDescription = "Picture ${i + 1} of ${all.size}" + if (p.caption.isEmpty()) "" else ": ${p.caption}"
+                layoutParams = ui.lp((high * image.width / image.height).coerceIn(minOf(most, dp(130)), most), high, right = if (i < all.size - 1) 8 else 0)
+                outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
+                clipToOutline = true
+                if (p.page.startsWith("http")) setOnClickListener { showBubble(); host.onLink(p.page) }
+            }
+        }.toTypedArray())
+        show(0)
+        return ui.column(Strip(context, row, ::show), ui.row(from, save).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) }).apply { setPadding(dp(4), 0, dp(4), dp(8)) }
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */

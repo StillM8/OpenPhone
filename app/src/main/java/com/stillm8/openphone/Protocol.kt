@@ -30,7 +30,9 @@ sealed class Action {
     /** Waits until something new is there, or [text] is, for at most [seconds]. */
     data class Wait(val seconds: Int = 1, val text: String = "") : Action()
     /** Looks something up on the internet, without a browser. With [tell] the answer is all the user wants. */
-    data class Web(val query: String, val tell: Boolean) : Action()
+    data class Web(val query: String, val tell: Boolean, val pictures: Boolean = false) : Action()
+    /** Puts picture [number] of the last search in the gallery, and with [share] opens Android's list to send it with. */
+    data class Keep(val number: Int, val share: Boolean) : Action()
     object Enter : Action()
     object Look : Action()
 
@@ -65,25 +67,26 @@ object Protocol {
 GAMES AND PICTURES
 Games, maps and some other apps have no readable elements. Then you get a picture and work in it by x,y, which are pixels of the
 newest picture. A tap may have "times": 2 to 8 to press the same button several times.
-- Look before you act: what can be pressed, what can be moved, what does it cost, what do the numbers and bars say? Use what you know
-  about this game and its rules. A picture can't tell you more by pressing at random.
-- You may put up to 6 moves in one reply when none depends on what another one brings, and never two on the same piece.
-- After your moves you get two pictures: the one from before, with each move drawn on it by its number, and the one from now. You are
+- First decide what you are after and how you get there, from the task, what the user told you, your notes, and what you know about this game.
+  Put it in "aim" before "steps", in one or two sentences, with what NOT to do: {"aim":"...","steps":[...]}. It comes back every turn; send it again only
+  when it changes. A move that is possible is not yet a good one: make it only when it brings you closer to that. Otherwise leave it.
+- Look before you act: what can be pressed, what can be moved, what does it cost, what do the numbers and bars say? If something shows
+  what it does when it is touched, read that once and note it, instead of guessing.
+- When small details decide, such as dots, digits or symbols on pieces, send "focus": [left,top,right,bottom] before "steps", as tight as you can. From then on
+  you get that area large as well, every turn, until you send another or []. Read the details of both pieces there before a move that needs them to match.
+- You may put up to 6 moves in one reply when none depends on what another one brings, and never two on the same piece. Each look costs
+  seconds, so put all the good moves of a turn in one reply.
+- After your moves you get the picture from before, with each move drawn on it by its number, and the one from now. You are
   also told where something changed. Compare them first: did each move do what you wanted? A thing you moved that is back where it
-  was means the move isn't allowed. A button that did nothing is not a button, or you can't afford it yet.
-- Never repeat what had no effect. Find the reason: wrong spot, wrong piece, not enough points, not your turn, or a different kind of
-  touch, such as drag instead of tap.
-- Write each thing you find out in "found" once: what a button does and its x,y, where the pieces are, a rule, what doesn't work.
+  was means the move isn't allowed: note the rule behind it and check for it from then on.
+- Never repeat what had no effect. Find the reason: wrong spot, wrong piece, not enough points, not your turn, something in front of it, or a
+  different kind of touch, such as drag instead of tap.
+- "found" is for what stays true: a rule, what a button or piece does and where it is, what doesn't work. How things stand right now, such as the
+  score, belongs in "left" or nowhere.
 - "Play" means keep playing until the match is over or the user stops you, not one move. Games go on while you think, so act every
-  turn and use wait only when nothing useful can be done. Then say done with how it ended.
-- In games where equal pieces merge, such as Random Dice: press the summon button while you have the points, and drag one piece onto
-  another only when both the symbol and the number of dots are the same. Fill the board first, and merge when it is full or stuck.
-- Each look costs seconds, so put them to use: when several pairs match, drag them all in the same reply, then press the button as
-  often as there is room and points for ("times"). Points left over are wasted: with a full board and no pair, buy upgrades with the points of the match, often
-  small buttons along the bottom edge, rather than wait.
+  turn and use wait only while it loads or nothing useful can be done. Then say done with how it ended.
 - Mark every step that spends real money or paid currency as risky. Close adverts and offers.
-- In a real-time game, look once to learn where things are, then play with run: a loop that looks, finds equal pieces with groups, moves
-  them together and presses the button. Improve the script by what it returns, and save it.
+- Play by hand. A script is only for when the same few moves have worked many times and speed is what is missing.
 """
 
     /** What a script can do. Also for writing one down afterwards. */
@@ -144,6 +147,8 @@ LOOKING THINGS UP
   on the phone: facts, news, prices, weather, opening hours, results, how something works, a phone number or an address you need for the task.
   Never open a browser or Google for that. Open one only when the user wants to see the page itself, or when web isn't available.
 - "tell": true when the answer is all the user wants. They get it right away and the task is over. Otherwise it comes back next turn, for you to go on with.
+- "pictures": true finds pictures too: when the user wants to see something, or a picture is needed for the task. With "tell" they are shown to the user, otherwise
+  you get to see them, numbered. save_picture {number} puts one in the gallery, from where any app can use it; with "share": true it then opens the list of apps to send it with.
 - Write the query as a full question with what matters: the place, the date, the product. Never put anything private from the screen in it.
 
 REPLYING
@@ -156,7 +161,7 @@ Actions:
  type {id,text}: replaces the field's text; without id it uses the focused field
  enter: submits the focused field, for example to run a search
  swipe {direction: up|down|left|right}: up shows what is further down | back | home
- wait {seconds,text}: until something new is there, see WAITING AND READING | web {query,tell}: see LOOKING THINGS UP
+ wait {seconds,text}: until something new is there, see WAITING AND READING | web {query,tell,pictures} | save_picture {number,share}: see LOOKING THINGS UP
  press {button}: recents, notifications, quick settings, split screen, screenshot, lock, volume up, volume down, mute, unmute, play pause, next, previous, torch on, torch off
  look: get a screenshot next turn. Slow, so only when the element list is not enough
  point {id,caption}: only when the user asks to be shown how; ends the turn
@@ -185,7 +190,8 @@ APPS
 alone: never look through the home screen, the app drawer or the settings for it. If an app the task needs is not in it, use
 another one that does the same, or its website, and say so in the summary.
 Plain words such as "phone", "messages" or "browser" open the user's default app for that. Use the default app for calls,
-messages, links and the like, unless the user names another one.
+messages, links and the like, unless the user names another one. They are listed under "The user's default apps"; questions about them
+are answered from there. To change one, open Settings, Apps, Default apps.
 
 $CODE
 
@@ -324,12 +330,13 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
     }
 
     /** What comes before the steps: the plan, when there is a new one, and the part it is at, counted from 1, or 0. */
-    data class Head(val plan: List<String>, val at: Int, val found: String = "", val think: String = "")
+    data class Head(val plan: List<String>, val at: Int, val found: String = "", val think: String = "", val aim: String = "", val focus: List<Int>? = null)
 
     fun head(text: String): Head = runCatching {
         val o = JSONObject(text.substring(text.indexOf('{'), text.lastIndexOf('}') + 1))
         val list = o.optJSONArray("plan")
-        Head((0 until (list?.length() ?: 0)).map { list!!.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.take(6), o.optInt("at", 0), o.optString("found").replace('\n', ' ').trim().take(600), o.optString("think").replace('\n', ' ').trim().take(400))
+        Head((0 until (list?.length() ?: 0)).map { list!!.optString(it).trim().take(60) }.filter { it.isNotEmpty() }.take(6), o.optInt("at", 0), o.optString("found").replace('\n', ' ').trim().take(600), o.optString("think").replace('\n', ' ').trim().take(400),
+            o.optString("aim").replace('\n', ' ').trim().take(300), o.optJSONArray("focus")?.let { f -> (0 until f.length()).map { f.optInt(it, 0) }.takeIf { it.size == 4 || it.isEmpty() } })
     }.getOrDefault(Head(emptyList(), 0))
 
     /** The model's own note of what is still to do. */
@@ -380,7 +387,8 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
             "back" -> Action.Back
             "home" -> Action.Home
             "wait" -> Action.Wait(o.optInt("seconds", 1).coerceIn(1, 30), o.optString("text").trim().take(80))
-            "web" -> Action.Web(str("query").trim().take(300), o.optBoolean("tell"))
+            "web" -> Action.Web(str("query").trim().take(300), o.optBoolean("tell"), o.optBoolean("pictures"))
+            "save_picture" -> Action.Keep(requireNotNull(int("number")) { "Missing \"number\"" }, o.optBoolean("share"))
             "done" -> Action.Done(o.optString("summary", "Done"), o.optBoolean("ok", true))
             "ask" -> Action.Ask(str("question"))
             "review" -> Action.Review(o.optString("about"))

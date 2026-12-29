@@ -22,6 +22,9 @@ class Scene(private val image: Bitmap, val scale: Float) {
     }
     private val tall = maxOf(1, WIDE * image.height / image.width)
 
+    /** One colour nearly all over. */
+    val flat get() = flat(grey)
+
     /** How much is different around [x],[y] since [before], 0 to 1. Both in pixels of the picture. */
     fun changed(before: Scene, x: Int, y: Int) = if (before.tall != tall) 1f else change(before.grey, grey, WIDE, x * WIDE / image.width, y * WIDE / image.width, NEAR)
 
@@ -99,6 +102,22 @@ class Scene(private val image: Bitmap, val scale: Float) {
             val out = ArrayList<MutableList<Int>>()
             for (i in 0 until n) (out.firstOrNull { alike(it[0], i) } ?: ArrayList<Int>().also { out += it }).add(i)
             return out
+        }
+
+        /** Leaves a little out, such as the clock at the top. */
+        fun flat(grey: IntArray): Boolean = grey.sorted().let { it[it.size * 98 / 100] - it[it.size * 2 / 100] < 10 }
+
+        /** What to tell about a tap. In a picture where other things moved, a button that looks as before may well have worked. */
+        fun tapped(there: Float, whole: Float) = if (there > STILL || whole < 0.01f) say(there) else "it looks the same there, as most buttons do; whether it worked shows in what it was for"
+
+        /** The part [area] of the [screen] in full detail, enlarged. [area] is left, top, right and bottom in a picture [scale] times as large as the screen. */
+        fun close(screen: Bitmap, area: List<Int>, scale: Float): String? {
+            if (area.size != 4) return null
+            val l = (area[0] / scale).toInt().coerceIn(0, screen.width - 1); val t = (area[1] / scale).toInt().coerceIn(0, screen.height - 1)
+            val w = (area[2] / scale).toInt().coerceAtMost(screen.width) - l; val h = (area[3] / scale).toInt().coerceAtMost(screen.height) - t
+            if (w < 60 || h < 60) return null
+            val by = minOf(3f, 1200f / maxOf(w, h))
+            return encode(Bitmap.createScaledBitmap(Bitmap.createBitmap(screen, l, t, w, h), (w * by).roundToInt(), (h * by).roundToInt(), true), 82)
         }
 
         fun say(change: Float) = if (change <= STILL) "nothing changed there" else if (change < CLEAR) "hardly anything changed there" else "it changed there"

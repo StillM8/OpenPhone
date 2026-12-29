@@ -115,6 +115,9 @@ object WakeModel {
     fun speechReady(context: Context) = speech(context).isDirectory
     fun writes(context: Context) = Config(context).let { it.oneBreath && speechReady(context) && Speech.language(context, it).startsWith("en") }
 
+    /** Whether it can also listen without Google, with what is on the phone already. */
+    fun hears(context: Context) = speechReady(context) && ready(context) && Speech.language(context, Config(context)).startsWith("en")
+
     @Synchronized
     fun downloadSpeech(context: Context) {
         if (speechReady(context)) return

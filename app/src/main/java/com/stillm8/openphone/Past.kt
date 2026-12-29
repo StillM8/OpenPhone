@@ -36,6 +36,13 @@ data class Past(val at: Long, val task: String, val result: String, val did: Lis
         /** Said while it works, or as the answer to a question. "Stop the music" is something to do. */
         fun stops(words: String) = STOP.matches(plain(words))
 
+        /** Notes that [new] replaces, because it says the same about how things stand by now, with other numbers. */
+        fun outdated(old: Collection<String>, new: String): List<String> {
+            fun plain(s: String) = Skill.words(s).filter { w -> w.none(Char::isDigit) }.toSet()
+            val n = plain(new).ifEmpty { return emptyList() }
+            return old.filter { val o = plain(it); o.isNotEmpty() && (o intersect n).size >= 0.6f * (o union n).size }
+        }
+
         /** The app somebody wants to know about, or null. */
         fun asksApp(task: String) = HAVE.find(plain(task))?.groupValues?.drop(1)?.firstOrNull { it.isNotEmpty() }
 

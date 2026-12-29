@@ -12,6 +12,9 @@ object Instant {
     private val THEN = Regex(",? (?:and then|and|then) |, ", I)
     private val PAGE = Regex("^(?:open|show|go to) (settings (?:and|then) (?:go to|open|show) )?(?:me )?(?:the )?(.+?)( page| settings)?$", I)
     private val WEB = Regex("^(?:google|(?:do a )?(?:search|look) (?:(?:on |in )?google|(?:on )?the (?:web|internet)|online)(?: for)?) (.+)$", I)
+    private val SHOW = Regex("^(?:(?:show|find|get|give)(?: me)? |search (?:for )?)?(?:some |a few |a )?(?:pictures?|images?|photos?|pics?) of (.+)$", I)
+    /** Those are on the phone and not on the web. */
+    private val OWN = Regex("\\b(?:my|me|mine|us|our|this|that|it|from|last|taken|gallery|camera|album)\\b", I)
     private val CHROME = Regex("^(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google) (.+)$", I)
     private val TUBE = Regex("^(?:search youtube for|open youtube (?:and|then) search(?: for)?) (.+)$", I)
     private val MAPS = Regex("^(?:navigate|(?:show me |give me |get )?directions|take me) to (.+)$", I)
@@ -66,6 +69,7 @@ object Instant {
         // Anything with a second instruction in it goes to the model.
         fun single(r: Regex) = r.find(t.removePrefix("please "))?.groupValues?.get(1)?.takeIf { !THEN.containsMatchIn(it) }
         single(WEB)?.takeIf { !isApp(t) }?.let { return Match(Action.Web(it, true), false) }
+        single(SHOW)?.takeIf { !OWN.containsMatchIn(it) }?.let { return Match(Action.Web("Pictures of $it", true, true), false) }
         single(CHROME)?.let { return Match(page(it), false) }
         single(TUBE)?.let { return Match(Action.View("https://www.youtube.com/results?search_query=${enc(it)}"), false) }
         single(MAPS)?.let { return Match(Action.View("https://www.google.com/maps/dir/?api=1&destination=${enc(it)}"), false) }

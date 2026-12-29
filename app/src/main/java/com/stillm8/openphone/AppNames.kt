@@ -21,9 +21,25 @@ object AppNames {
         CALCULATOR("calculator", "calc"),
         FILES("files", "file manager", "my files", "file explorer", "file browser", "downloads"),
         STORE("app store", "store", "play store", "appstore"),
+        ASSISTANT("assistant", "assistant app", "digital assistant", "voice assistant"),
+        HOME("home screen", "launcher", "home"),
+        KEYBOARD("keyboard", "input method"),
+        ;
+        /** Has no icon of its own to open. */
+        val hidden get() = this == ASSISTANT || this == HOME || this == KEYBOARD
     }
 
     private val WHOLE = setOf("my files")
+
+    private val DEFAULTS = Regex("^(?:what(?:['’]?s| is| are)|which(?: is| are)?|show(?: me)?|list|tell me)? ?(?:all )?(?:my |the )?(?:phone['’]s )?default apps?(?: (?:on|for) (?:my|this|the) phone)?$", RegexOption.IGNORE_CASE)
+    private val DEFAULT = Regex("^(?:what(?:['’]?s| is)|which(?: app)?(?: is)?|tell me) (?:my |the )?default (.+?)$", RegexOption.IGNORE_CASE)
+
+    /** The kinds of app that a question is about, such as "what's my default browser". Null when it is about something else. */
+    fun asked(task: String): List<Job>? {
+        val t = task.trim().trimEnd('.', '!', '?').trim()
+        if (DEFAULTS.matches(t)) return Job.entries
+        return DEFAULT.find(t)?.groupValues?.get(1)?.removeSuffix(" app")?.let(::job)?.let(::listOf)
+    }
 
     fun job(name: String): Job? {
         val plain = name.lowercase().trim().let { if (it in WHOLE) it else it.replace(Regex("^(?:the |my )?(?:default )?"), "") }.replace(Regex(" app(?:lication)?$"), "")

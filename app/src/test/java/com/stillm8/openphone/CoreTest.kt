@@ -725,4 +725,41 @@ class CoreTest {
         assertEquals(Notch.Side(right = true, inset = 0, y = 400, out = 90, height = 300), Notch.turn(s, 1080, true))
         assertEquals(Notch.Side(right = false, inset = 0, y = 380, out = 90, height = 300), Notch.turn(s, 1080, false))
     }
+
+    @Test fun aButtonThatLooksTheSameIsNotAMiss() {
+        assertEquals("nothing changed there", Scene.tapped(0f, 0f)); assertTrue("as most buttons do" in Scene.tapped(0f, 0.3f)); assertEquals("it changed there", Scene.tapped(0.5f, 0.3f))
+        assertTrue(Scene.flat(IntArray(1000) { if (it < 8) 255 else 3 })); assertFalse(Scene.flat(IntArray(1000) { it % 200 }))
+    }
+
+    @Test fun keepsAnAimAndACloseUp() {
+        val h = Protocol.head("""{"at":2,"aim":"Keep the gears connected","focus":[160,820,560,1060],"steps":[]}""")
+        assertEquals("Keep the gears connected", h.aim); assertEquals(listOf(160, 820, 560, 1060), h.focus)
+        assertEquals(emptyList<Int>(), Protocol.head("""{"focus":[],"steps":[]}""").focus); assertNull(Protocol.head("""{"focus":[1,2],"steps":[]}""").focus)
+    }
+
+    @Test fun newsReplacesOldNews() {
+        val rule = "Joker copies a die with the same dot count when merged"
+        val old = "At 543 defeated the board is full and summon costs 420 SP"
+        assertEquals(listOf(old), Past.outdated(listOf(rule, old), "At 596 defeated, the board is full and summon costs 460 SP"))
+    }
+
+    @Test fun picturesFromTheWeb() {
+        val all = WebPicture.found(JSONObject("""{"item":{"type":"web_search_call","results":[{"type":"image_result","image_url":"https://a.com/1.jpg","thumbnail_url":"https://t.com/1","source_website_url":"https://a.com/cats","caption":"A cat"},{"image_url":"http://a.com/2.jpg"},{"image_url":"https://a.com/1.jpg"}]}}"""))
+        assertEquals(listOf(WebPicture("https://a.com/1.jpg", "https://t.com/1", "https://a.com/cats", "A cat")), all)
+        assertEquals("https://b.com/i/x.jpg?a=1&b=2", WebPicture.main("""<head><meta name="x" content="y"><meta content="/i/x.jpg?a=1&amp;b=2" property="og:image"/></head>""", "https://b.com/page")); assertNull(WebPicture.main("<p>nothing</p>", "https://b.com"))
+        assertEquals(listOf(Web.Source("T", "https://c.com/a")), WebPicture.pages(JSONObject("""{"item":{"results":[{"type":"text_result","title":"T","url":"https://c.com/a"}]}}""")))
+        fun page(u: String) = Web.Source("", "https://$u")
+        assertEquals(listOf("a.com/1", "b.com/1", "a.com/2").map(::page), WebPicture.spread(listOf("a.com/1", "a.com/2", "a.com/3", "b.com/1").map(::page)))
+        for (a in listOf("127.0.0.1", "192.168.1.1", "10.0.0.5", "169.254.1.1", "::1", "fd00::1")) assertFalse(a, WebPicture.outside(java.net.InetAddress.getByName(a)))
+        assertTrue(WebPicture.outside(java.net.InetAddress.getByName("1.1.1.1")))
+        fun m(t: String) = Instant.match(t) { false }?.action
+        assertEquals(Action.Web("Pictures of the Eiffel tower", true, true), m("Show me pictures of the Eiffel tower")); assertNull(m("show me photos of my dog")); assertNull(m("show me pictures of cats and send one to Ali"))
+        assertEquals(Action.Keep(2, true), Protocol.parse("""{"action":"save_picture","number":2,"share":true}""").action)
+    }
+
+    @Test fun questionsAboutDefaultApps() {
+        assertEquals(listOf(AppNames.Job.BROWSER), AppNames.asked("What's my default browser?")); assertEquals(listOf(AppNames.Job.KEYBOARD), AppNames.asked("which is my default keyboard"))
+        assertEquals(AppNames.Job.entries.toList(), AppNames.asked("What are my default apps?")); assertEquals(AppNames.Job.entries.toList(), AppNames.asked("show me my default apps"))
+        assertNull(AppNames.asked("change my default browser to Firefox")); assertNull(AppNames.asked("what's my default ringtone"))
+    }
 }
