@@ -10,8 +10,8 @@ android {
         applicationId = "com.stillm8.openphone"
         minSdk = 30
         targetSdk = 35
-        versionCode = 25
-        versionName = "0.16.0"
+        versionCode = 26
+        versionName = "0.17.0"
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
@@ -21,6 +21,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":links"))
     // Tries IPv4 and IPv6 at once. The one in Android waits on a broken IPv6 for 15 seconds an address.
     implementation("com.squareup.okhttp3:okhttp:5.0.0")
     testImplementation("junit:junit:4.13.2")

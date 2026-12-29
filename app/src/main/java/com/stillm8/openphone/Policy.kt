@@ -70,7 +70,7 @@ object Policy {
         val a = step.action
         if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look || a is Action.Ask || a is Action.Own || a is Action.Review ||
             a is Action.Remember || a is Action.Forget || a is Action.Recall || a is Action.Search || a is Action.Web || a is Action.Keep || a is Action.Write) return Level.GO
-        if (askEveryTime) return Level.ASK
+        if (askEveryTime || a is Action.Use) return Level.ASK
         // Opening, going back and going home change nothing by themselves.
         if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return if (step.risky) Level.ASK else Level.GO
         if (moneyApp(pkg)) return Level.ASK
@@ -92,6 +92,24 @@ object Policy {
         if (name.isBlank() && drafted) return send
         return Level.GO
     }
+
+    /** The user's own words asking for something to be made or changed. */
+    private val WANTS_MAKE = Regex(
+        "\\b(create|add|make|write|draft|schedule|book|set|update|edit|change|move|mark|label|archive|star|save|put|upload|rename|assign|close|reopen|merge|remind|invite|" +
+            "plan|start|turn|fix|bana\\w*|likh\\w*|daal\\w*|lag[ao]\\w*|kar ?do)\\b|بنا|لکھ", I,
+    )
+
+    /**
+     * For a tool of a connected service. Looking is free. A change is asked about, also when the service calls it harmless, unless the user's own words
+     * ask for one and the service itself asks before others notice anything, as Google does. What was read there can't bring a change about by itself.
+     */
+    fun use(tool: com.stillm8.links.Tool, asksItself: Boolean, askEveryTime: Boolean, said: String): Level {
+        val name = words("${tool.name} ${tool.title}")
+        if (tool.reads && !DESTROYS.containsMatchIn(name)) return Level.GO
+        if (askEveryTime || tool.destroys || COSTLY.containsMatchIn(name)) return Level.ASK
+        return if (asksItself && (WANTS_MAKE.containsMatchIn(said) || WANTS_SEND.containsMatchIn(said))) Level.GO else Level.ASK
+    }
+    private val DESTROYS = Regex("\\b(delete|remove|erase|trash|send|pay|transfer|refund)\\b", I)
 
     private fun change(said: String, label: String, title: String) =
         if (WANTS_CHANGE.containsMatchIn(said) && !SENSITIVE.containsMatchIn("$label $title")) Level.GO else Level.ASK

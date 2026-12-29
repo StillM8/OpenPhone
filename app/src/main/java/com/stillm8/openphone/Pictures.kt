@@ -307,8 +307,8 @@ class ClimbView(context: Context, private val levels: List<String>, picked: Stri
 /** Small moving pictures for the tiles, each saying something about the setting behind it. */
 @SuppressLint("ViewConstructor")
 class Glyph(context: Context, private val kind: Kind, private val count: Int = 0, private val on: Boolean = true) : View(context) {
-    /** Voice waves, a shield that closes when it asks about everything, a star for each memory, steps already taken, and a path that is drawn again and again. */
-    enum class Kind { VOICE, GUARD, MEMORY, TRAIL, SKILL }
+    /** Voice waves, a shield that closes when it asks about everything, a star for each memory, steps already taken, a path that is drawn again and again, and things that hang together. */
+    enum class Kind { VOICE, GUARD, MEMORY, TRAIL, SKILL, LINK }
     private val d = resources.displayMetrics.density
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND; strokeJoin = Paint.Join.ROUND }
     private val path = Path()
@@ -360,6 +360,21 @@ class Glyph(context: Context, private val kind: Kind, private val count: Int = 0
                     paint.style = Paint.Style.FILL; paint.color = Color.WHITE; c.drawCircle(x(go), y(go), 4 * d, paint)
                 }
                 paint.style = Paint.Style.FILL; paint.color = tint; c.drawCircle(x(0f), y(0f), 4 * d, paint); c.drawCircle(x(1f), y(1f), 4 * d, paint)
+            }
+            Kind.LINK -> {
+                // A light goes from the middle to each thing that is connected.
+                val cx = w * 0.4f; val n = 6; val r = h * 0.4f
+                for (i in 0 until n) {
+                    val lit = i < count
+                    val x = cx + (i - (n - 1) / 2f) * w * 0.145f; val y = if (i % 2 == 0) h / 2 - r else h / 2 + r
+                    paint.style = Paint.Style.STROKE; paint.strokeWidth = 1.5f * d; paint.color = if (lit) Color.argb(120, 102, 215, 255) else Color.argb(45, 170, 200, 240)
+                    c.drawLine(cx, h / 2, x, y, paint)
+                    paint.style = Paint.Style.FILL
+                    val go = ((t * 0.5 + i * 0.37) % 1.0).toFloat()
+                    if (lit) { paint.color = Color.WHITE; c.drawCircle(cx + (x - cx) * go, h / 2 + (y - h / 2) * go, 1.8f * d, paint) }
+                    paint.color = if (lit) tint else Color.argb(90, 170, 200, 240); c.drawCircle(x, y, (if (lit) 3.6f else 2.4f) * d, paint)
+                }
+                paint.color = if (count > 0) Color.WHITE else tint; c.drawCircle(cx, h / 2, 5 * d, paint)
             }
             Kind.TRAIL -> {
                 paint.style = Paint.Style.FILL

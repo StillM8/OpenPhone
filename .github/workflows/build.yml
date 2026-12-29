@@ -19,6 +19,10 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with: { gradle-version: 8.11.1 }
       - run: gradle testDebugUnitTest assembleDebug
+      # The connections have to work without the rest, so that other apps can use them.
+      - run: gradle :links:assembleRelease
+      - uses: actions/upload-artifact@v4
+        with: { name: links, path: links/build/outputs/aar/links-release.aar }
       - uses: actions/upload-artifact@v4
         with: { name: app, path: app/build/outputs/apk/debug/app-debug.apk }
       - uses: actions/upload-artifact@v4
@@ -55,6 +59,39 @@ jobs:
         if: always()
         with:
           name: android-${{ matrix.android }}
+          path: out
+
+  # Connects a made-up service, signs in with the browser, and has a task use it.
+  links:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        android: ['31', '34', '36']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: app }
+      - name: Allow hardware acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: ${{ matrix.android }}
+          target: google_apis
+          arch: x86_64
+          profile: pixel_5
+          ram-size: 4096M
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: python3 .github/emulator/links.py app-debug.apk
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: links-${{ matrix.android }}
           path: out
 
   # Plays a small game that can only be seen in pictures, learns from it, and is shown something.

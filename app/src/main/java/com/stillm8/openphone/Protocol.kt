@@ -37,6 +37,10 @@ sealed class Action {
     data class Web(val query: String, val tell: Boolean, val pictures: Boolean = false) : Action()
     /** Puts picture [number] of the last search in the gallery, and with [share] opens Android's list to send it with. */
     data class Keep(val number: Int, val share: Boolean) : Action()
+    /** Runs a tool of a connected service. [input] is JSON. */
+    data class Use(val service: String, val tool: String, val input: String) : Action()
+    /** Shows what the tools of a connected service take. */
+    data class Tools(val service: String, val find: String) : Action()
     object Enter : Action()
     object Look : Action()
 
@@ -409,6 +413,8 @@ will do differently, in one or two sentences: {"think":"...","steps":[...]}. Go 
             "wait" -> Action.Wait(o.optInt("seconds", 1).coerceIn(1, 30), o.optString("text").trim().take(80))
             "web" -> Action.Web(str("query").trim().take(300), o.optBoolean("tell"), o.optBoolean("pictures"))
             "save_picture" -> Action.Keep(requireNotNull(int("number")) { "Missing \"number\"" }, o.optBoolean("share"))
+            "use" -> Action.Use(str("service"), str("tool"), o.optJSONObject("input")?.toString() ?: "{}")
+            "tools" -> Action.Tools(str("service"), o.optString("find"))
             "done" -> Action.Done(o.optString("summary", "Done"), o.optBoolean("ok", true))
             "ask" -> Action.Ask(str("question"))
             "review" -> Action.Review(o.optString("about"))

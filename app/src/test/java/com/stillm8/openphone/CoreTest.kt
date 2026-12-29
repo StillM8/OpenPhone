@@ -798,4 +798,31 @@ class CoreTest {
         assertEquals(AppNames.Job.entries.toList(), AppNames.asked("What are my default apps?")); assertEquals(AppNames.Job.entries.toList(), AppNames.asked("show me my default apps"))
         assertNull(AppNames.asked("change my default browser to Firefox")); assertNull(AppNames.asked("what's my default ringtone"))
     }
+
+    private fun tool(name: String, reads: Boolean, destroys: Boolean = false, part: String = "gmail") = com.stillm8.links.Tool(if (part == "gmail") "google" else part, part, name, "", "", JSONObject(), reads, destroys)
+
+    @Test fun connectedServicesAskBeforeTheyChangeThings() {
+        fun level(t: com.stillm8.links.Tool, said: String, itself: Boolean = true, every: Boolean = false) = Policy.use(t, itself, every, said)
+        assertEquals(Policy.Level.GO, level(tool("search_threads", true), "any mail from Ali?"))
+        // It says it only looks, but its name says otherwise.
+        assertEquals(Policy.Level.ASK, level(tool("delete_thread", true), "any mail from Ali?"))
+        // Google asks by itself, but only a user who wants something changed gets that far.
+        assertEquals(Policy.Level.GO, level(tool("create_draft", false), "write a draft to Ali"))
+        assertEquals(Policy.Level.ASK, level(tool("create_draft", false), "read me the last mail from Ali"))
+        assertEquals(Policy.Level.ASK, level(tool("create_draft", false), "write a draft to Ali", every = true))
+        assertEquals(Policy.Level.ASK, level(tool("trash_thread", false, true), "delete the mail from Ali"))
+        assertEquals(Policy.Level.ASK, level(tool("create_issue", false, part = "github"), "create an issue", itself = false))
+        // A saved or scripted step never gets round it.
+        assertEquals(Policy.Level.ASK, Policy.level(Step(Action.Use("gmail", "send_message", "{}"), "", false), null, false, said = "send it"))
+    }
+
+    @Test fun readsHowAServiceIsUsed() {
+        assertEquals(Action.Use("gmail", "search_threads", """{"query":"from:ali"}"""), Protocol.parse("""{"action":"use","service":"gmail","tool":"search_threads","input":{"query":"from:ali"}}""").action)
+        assertEquals(Action.Use("gmail", "list_drafts", "{}"), Protocol.parse("""{"action":"use","service":"gmail","tool":"list_drafts"}""").action)
+        assertEquals(Action.Tools("github", "issue"), Protocol.parse("""{"action":"tools","service":"github","find":"issue"}""").action)
+        assertThrows(IllegalArgumentException::class.java) { Protocol.parse("""{"action":"use","service":"gmail"}""") }
+        assertEquals("To: ali@example.com, sara@example.com\nReply all: true\nBody: Hello,\nsee you at five".lines().toSet(),
+            Linked.details(JSONObject("""{"body":"Hello,\nsee you at five","replyAll":true,"to":[{"email":"ali@example.com"},{"email":"sara@example.com"}],"cc":[]}""")).lines().toSet())
+        assertEquals("connections", Own.asked("open your OpenPhone connections"  .replace("your ", "")))
+    }
 }

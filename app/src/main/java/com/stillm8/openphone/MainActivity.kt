@@ -36,7 +36,7 @@ import android.widget.Toast
 
 /** Setup is a short climb, one question per screen. After that this is the settings list. */
 class MainActivity : Activity() {
-    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, REPORT, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE, BATTERY }
+    private enum class Page { WELCOME, CHOOSE, ACCESS, READY, HOME, AI, PAST, ASK, PERMISSIONS, MEMORY, SKILLS, REPORT, VOICE, WAYS, NOTCH, MOTION, TEACH, KEY, MORE, BATTERY, LINKS }
 
     private lateinit var ui: Style
     private lateinit var config: Config
@@ -85,13 +85,13 @@ class MainActivity : Activity() {
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
     @Deprecated("Deprecated in Java")
-    override fun onBackPressed() { back()?.let { open(it) } ?: super.onBackPressed() }
+    override fun onBackPressed() { if (page == Page.LINKS && linksView.back()) return; back()?.let { open(it) } ?: super.onBackPressed() }
 
     private fun back() = when (page) {
         Page.CHOOSE -> Page.WELCOME
         Page.ACCESS -> Page.CHOOSE
         Page.READY -> Page.ACCESS
-        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.REPORT, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE, Page.BATTERY -> came[page] ?: Page.HOME
+        Page.AI, Page.ASK, Page.PERMISSIONS, Page.MEMORY, Page.SKILLS, Page.REPORT, Page.PAST, Page.VOICE, Page.WAYS, Page.NOTCH, Page.MOTION, Page.MORE, Page.BATTERY, Page.LINKS -> came[page] ?: Page.HOME
         Page.TEACH -> Page.VOICE
         Page.KEY -> if (config.setupDone) Page.AI else Page.CHOOSE
         Page.WELCOME, Page.HOME -> null
@@ -247,6 +247,7 @@ class MainActivity : Activity() {
             Page.KEY -> key()
             Page.MORE -> more()
             Page.BATTERY -> battery()
+            Page.LINKS -> connections()
         }
         for (i in holder.childCount - 1 downTo 0) holder.getChildAt(i).let { if (it !== keep) { it.animate().cancel(); holder.removeView(it) } }
         holder.addView(ScrollView(this).apply {
@@ -567,7 +568,11 @@ class MainActivity : Activity() {
             tile(Glyph(context, Glyph.Kind.TRAIL, done.size), "History", done.lastOrNull()?.task ?: "Nothing yet") { open(Page.PAST) },
         ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
         val able = config.skills
-        addView(ui.row(tile(Glyph(context, Glyph.Kind.SKILL, able.size, config.learns), "Skills", able.lastOrNull()?.name ?: if (config.learns) "Learns from what works, and from you" else "Off") { open(Page.SKILLS) })
+        val on = Linked.of(this@MainActivity).connected
+        addView(ui.row(
+            tile(Glyph(context, Glyph.Kind.SKILL, able.size, config.learns), "Skills", able.lastOrNull()?.name ?: if (config.learns) "Learns as it goes" else "Off") { open(Page.SKILLS) },
+            tile(Glyph(context, Glyph.Kind.LINK, on.size), "Connections", if (on.isEmpty()) "Google, GitHub, more" else on.joinToString { it.name }) { open(Page.LINKS) },
+        )
             .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 10); clipChildren = false })
         addView(ui.row(ui.column(ui.text("How does it run on your phone?", 15, strong = true), ui.text("Tell us what works and what doesn’t. We fix problems first", 13, Tone.TEXT2)).apply { layoutParams = ui.lp(0, WRAP, 1f) }, chevron()).apply {
             setPadding(ui.dp(16), ui.dp(16), ui.dp(12), ui.dp(8)); layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, 5, 8, 5, 0)
@@ -1144,6 +1149,26 @@ class MainActivity : Activity() {
         Config.Listens.ALWAYS -> "In every app"
     }
 
+    /** The page comes from the library in links/. It is kept, so what is typed in it is still there after a visit to the browser. */
+    private val linksView by lazy {
+        com.stillm8.links.LinksView(this, Linked.of(this), com.stillm8.links.Look(
+            text = Tone.TEXT, soft = Tone.TEXT2, card = android.graphics.Color.argb(240, 24, 44, 88), line = Tone.LINE, field = Tone.WELL,
+            main = android.graphics.Color.WHITE, onMain = Tone.INK, good = Tone.OK, warn = Tone.WARN, round = 24,
+        )).apply {
+            onPage = { linksTitle.text = it.ifEmpty { CONNECTIONS }; (shown() as? ScrollView)?.scrollTo(0, 0) }
+            // The browser is in front then. See and tap lets the app come back by itself.
+            onReturn = { AgentService.running?.startActivity(Intent(this@MainActivity, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)) }
+        }
+    }
+    private lateinit var linksTitle: android.widget.TextView
+    private fun connections() = ui.column().apply {
+        setPadding(ui.dp(20), ui.dp(12), ui.dp(20), ui.dp(28)); clipChildren = false; clipToPadding = false
+        linksTitle = ui.text(linksView.title.ifEmpty { CONNECTIONS }, 25, strong = true).apply { layoutParams = ui.lp(0, WRAP, 1f, left = 14); letterSpacing = -0.026f }
+        addView(ui.row(ui.round(R.drawable.ic_back, "Back", size = 42) { @Suppress("DEPRECATION") onBackPressed() }.apply { (layoutParams as LinearLayout.LayoutParams).leftMargin = 0 }, linksTitle).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 18) })
+        (linksView.parent as? ViewGroup)?.removeView(linksView)
+        addView(linksView)
+    }
+
     private fun permissions() = sheet("Access", *accessRows(), *keepRows())
 
     /** Xiaomi's own switches that decide whether an app may stay running. Android has no way to read or set them. */
@@ -1241,5 +1266,6 @@ class MainActivity : Activity() {
         /** Opens the page that explains what is wrong. */
         const val FIX = "fix"
         private const val STARTING = 4000L
+        private const val CONNECTIONS = "Connections"
     }
 }

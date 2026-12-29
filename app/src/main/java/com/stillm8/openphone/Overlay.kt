@@ -1265,7 +1265,7 @@ class Overlay(private val context: Context, private val host: Host) {
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */
-    fun ask(question: String, target: Rect?, seconds: Int = 0, reply: (Boolean) -> Unit) {
+    fun ask(question: String, target: Rect?, seconds: Int = 0, lines: Int = 4, reply: (Boolean) -> Unit) {
         adding = false
         answer = reply
         fun done(yes: Boolean) { val a = answer; answer = null; a?.invoke(yes) }
@@ -1277,7 +1277,7 @@ class Overlay(private val context: Context, private val host: Host) {
             addView(bar(label(if (seconds > 0) "Stop it if this is wrong" else "Waiting for you", 1).apply { layoutParams = ui.lp(0, WRAP, 1f) }, ui.round(R.drawable.ic_stop, "Stop", Style.Kind.WHITE) { no() }))
             addView(ui.column(text).apply {
                 setPadding(dp(8), dp(8), dp(10), dp(10))
-                if (why.isNotEmpty()) addView(ui.text(why, 14, Tone.TEXT2, lines = 4).apply { layoutParams = ui.lp(WRAP, WRAP, top = 4) })
+                if (why.isNotEmpty()) addView(ui.text(why, 14, Tone.TEXT2, lines = lines).apply { layoutParams = ui.lp(WRAP, WRAP, top = 4) })
                 addView(ui.row(ui.button(if (seconds > 0) "Stop" else "Don’t allow") { no() }.stretch(), yes.stretch(9))
                     .apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 16) })
             })
