@@ -29,8 +29,9 @@ jobs:
         env:
           LINKS_GOOGLE_ID: ${{ secrets.LINKS_GOOGLE_ID }}
           LINKS_GOOGLE_SECRET: ${{ secrets.LINKS_GOOGLE_SECRET }}
-          LINKS_GITHUB_ID: ${{ secrets.LINKS_GITHUB_ID }}
-          LINKS_GITHUB_SECRET: ${{ secrets.LINKS_GITHUB_SECRET }}
+          # The ID is public. Its secret is kept under the name LINKS_GITHUB_ID.
+          LINKS_GITHUB_ID: Ov23liTC7K1kTv2P1NdR
+          LINKS_GITHUB_SECRET: ${{ secrets.LINKS_GITHUB_ID }}
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
