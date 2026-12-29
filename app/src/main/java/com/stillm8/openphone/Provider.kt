@@ -25,6 +25,27 @@ abstract class Model {
     /** [onText] gets everything written so far, each time more arrives. */
     abstract fun ask(prompt: String, pictures: List<String> = emptyList(), system: String = Protocol.SYSTEM, onText: (String) -> Unit = {}): String
 
+    /** Whether it can look things up on the internet, see [search]. */
+    open val searches: Boolean get() = false
+
+    /** Looks up [question] on the internet. */
+    open fun search(question: String, country: String): Web.Answer = throw Web.None("this AI has no search")
+
+    /** Asks for a streamed answer of the Responses API, with search switched on. */
+    protected fun searchOpenAi(url: String, model: String, effort: String, token: String, question: String, country: String, priority: Boolean = false): Web.Answer {
+        val body = JSONObject().put("model", model).put("instructions", Web.PROMPT)
+            .put("input", JSONArray().put(JSONObject().put("role", "user").put("content", JSONArray().put(JSONObject().put("type", "input_text").put("text", asked(question))))))
+            .put("store", false).put("stream", true).put("reasoning", JSONObject().put("effort", effort)).put("tools", JSONArray().put(Web.tool(country)))
+        if (priority) body.put("service_tier", "priority")
+        val cited = ArrayList<Web.Source>()
+        val text = post("$url/responses", body, token, 45_000, "text/event-stream") { c ->
+            c.bufferedReader().useLines { lines -> OAuth.readStream(lines.onEach { l -> if ("url_citation" in l) runCatching { cited += Web.cites(JSONObject(l.removePrefix("data:").trim())) } }) }
+        }
+        return Web.clean(text, cited)
+    }
+
+    protected fun asked(question: String) = "Now: ${Web.now()}\n$question"
+
     /** Opens the connection ahead of time. */
     open fun warmUp() = Unit
 
@@ -85,6 +106,17 @@ class PlanModel(
         chatGpt.models()
     }
 
+    override val searches get() = true
+
+    /** Little thinking is enough to read a few results, and quick. */
+    override fun search(question: String, country: String): Web.Answer {
+        fun go(quick: Boolean) = searchOpenAi(OAuth.RESOURCE, model, "low", chatGpt.accessToken(), question, country, quick)
+        return try { go(fast) } catch (e: Refused) {
+            if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
+            fast = false; onNoFast(); go(false)
+        }
+    }
+
     /** Not every model or plan has the fast lane. Then it goes on at normal speed instead of failing. */
     override fun ask(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String = try { send(prompt, pictures, system, onText) } catch (e: Refused) {
         if (!fast || !OAuth.refusesFast(e.code, e.body)) throw e
@@ -128,6 +160,23 @@ class Provider(
     private val apiKey: String,
     private val effort: String?,
 ) : Model() {
+    private val way = Web.way(baseUrl)
+    override val searches get() = way != Web.Way.NONE
+
+    override fun search(question: String, country: String): Web.Answer {
+        require(Policy.endpointAllowed(baseUrl)) { "Use an https address (http only for local models)" }
+        if (way == Web.Way.NONE) return super.search(question, country)
+        if (way == Web.Way.OPENAI) return searchOpenAi(baseUrl, model, "low", apiKey, question, country)
+        val body = JSONObject().put("model", model).put("messages", JSONArray().put(JSONObject().put("role", "system").put("content", Web.PROMPT)).put(JSONObject().put("role", "user").put("content", asked(question))))
+        if (way == Web.Way.OPENROUTER) body.put("plugins", JSONArray().put(JSONObject().put("id", "web").put("max_results", 5)))
+        var cited = emptyList<Web.Source>()
+        val text = post("$baseUrl/chat/completions", body, apiKey, 60_000, "application/json") { c ->
+            val m = JSONObject(c.bufferedReader().use { it.readText() }).getJSONArray("choices").getJSONObject(0).getJSONObject("message")
+            cited = Web.cites(m.optJSONArray("annotations")); m.getString("content")
+        }
+        return Web.clean(text, cited)
+    }
+
     override fun ask(prompt: String, pictures: List<String>, system: String, onText: (String) -> Unit): String {
         require(Policy.endpointAllowed(baseUrl)) { "Use an https address (http only for local models)" }
         val content = JSONArray().put(JSONObject().put("type", "text").put("text", prompt))

@@ -75,11 +75,21 @@ OpenPhone can also remember things you tell it to.
 - **From you.** Say "watch me", or "when I say good night, do this", do it once yourself and press **Done**.
 - **In games and other apps it can only see.** It compares the screen before and after each move, so it notices what worked. Games keep running while the AI thinks, and many online games don't allow automated play.
 
-- **As scripts.** When a task goes much the same way each time, its skill gets a script. Next time that runs in one go, and if you ask in the same words, without waiting for the AI at all. If an app has changed, it goes on step by step and puts the script right.
+- **As scripts, when it is worth it.** When a long task goes the same way each time, its skill gets the script that worked. One that nobody tried, or that saves nothing, isn't kept. Next time that runs in one go, and if you ask in the same words, without waiting for the AI at all. If an app has changed, it goes on step by step and puts the script right.
 - **It keeps order.** While your phone charges, at most once a day, it merges skills that belong together and puts away what wasn't used for a month. Nothing is lost, and you can undo it. This follows the skill curator of [Hermes Agent](https://github.com/NousResearch/hermes-agent). What you showed it is never merged or removed.
 - **In a notebook of its own.** It decides what to write down about an app, a gesture or a way that failed. Only the titles for the app in front go with a task; it looks up the rest when it needs it.
 
 Everything it has learned is listed under **Skills**, where you can read or remove it. It still asks before it sends, pays or deletes.
+
+## It looks things up
+
+Ask "who won the match yesterday" or "google the opening hours of the zoo", and it searches the web itself, without opening a browser, and shows the answer with its sources to tap. It also does that in the
+middle of a task, when it needs an address or doesn't know how an app works. This uses the search of your own AI: it works with a ChatGPT sign-in and with OpenAI, OpenRouter and Perplexity keys. With another AI it searches in your browser and reads the results there.
+
+## It waits, and thinks again
+
+- **It waits for pages.** While a page is loading or an answer is still being written, it waits, and reads long texts to the end. When something new arrives while the AI is thinking, it looks again before it decides.
+- **It doesn't give up right away.** When things don't work out, it gets a picture and more time to think, and has to say what it took for granted before it goes on another way. After that it asks you.
 
 ## Battery
 
@@ -87,7 +97,7 @@ Everything it has learned is listed under **Skills**, where you can read or remo
 
 ## Code mode
 
-When a task repeats itself or needs to be quick, the AI writes one short script instead of answering after every tap. The script runs on your phone: it can loop, check the screen,
+When something repeats many times or needs exact timing, the AI writes one short script instead of answering after every tap. The script runs on your phone: it can loop, check the screen,
 compare spots in a picture, and move several fingers at once, each with a cursor you can see. Scripts that worked can be saved and used again.
 
 A script has no internet and no access to your files. All it can do is what OpenPhone can do on the screen, each press goes through [the same checks](#what-it-asks-first), it ends after a minute, and **Stop** ends it at once.
@@ -151,6 +161,7 @@ These checks lower the risk, but an AI can still misread a screen. Keep an eye o
 
 - **Screen:** the text on your screen goes to the AI you chose while a task runs. While it works, a picture is sent only when the text isn't enough,
   never while a password field is showing, and you can turn pictures off. Either can include private content.
+- **Web searches:** what is looked up goes to the search of your AI provider, with your country and time zone but no finer location.
 - **Voice:** Google's online speech recognition is used by default. You can switch to your phone's own service under **Voice**.
 - **Wake phrase:** if you turn it on, sound is checked by a small model on the phone and thrown away. Nothing is recorded or sent until it hears the phrase.
 - **Memory:** saved only from what you say, never from your screen. It is sent to your AI with each task, and you can view, erase or turn it off.

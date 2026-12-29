@@ -69,7 +69,7 @@ object Policy {
     ): Level {
         val a = step.action
         if (a is Action.Done || a is Action.Point || a is Action.Wait || a is Action.Look || a is Action.Ask || a is Action.Own || a is Action.Review ||
-            a is Action.Remember || a is Action.Forget || a is Action.Recall || a is Action.Search || a is Action.Write) return Level.GO
+            a is Action.Remember || a is Action.Forget || a is Action.Recall || a is Action.Search || a is Action.Web || a is Action.Write) return Level.GO
         if (askEveryTime) return Level.ASK
         // Opening, going back and going home change nothing by themselves.
         if (a is Action.OpenApp || a == Action.Back || a == Action.Home) return if (step.risky) Level.ASK else Level.GO

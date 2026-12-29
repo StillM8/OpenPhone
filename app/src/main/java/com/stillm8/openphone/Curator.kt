@@ -16,7 +16,10 @@ object Curator {
     private const val ENOUGH = 3
 
     /** Puts away what hasn't been of use for a month. [Skill.at] is when it was made or last worked. */
-    fun sweep(all: List<Skill>, now: Long) = all.map { if (!it.shown && !it.away && now - it.at > UNUSED) it.copy(away = true) else it }
+    fun sweep(all: List<Skill>, now: Long) = all.map { s ->
+        // Scripts that were never tried in a week, or that do next to nothing, only make it hesitate.
+        if (s.shown) s else s.copy(scripts = s.scripts.filter { it.runs > 0 || Skill.worth(it.code) && now - s.at < 7 * DAY })
+    }.map { if (!it.shown && !it.away && now - it.at > UNUSED) it.copy(away = true) else it }
 
     /** The skills worth looking at together: the app with the most of them. */
     fun cluster(all: List<Skill>): List<Skill> = all.filter { !it.away && !it.shown && it.app.isNotEmpty() }.groupBy { it.app }.values

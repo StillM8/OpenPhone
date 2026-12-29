@@ -11,7 +11,8 @@ object Instant {
     private val OPEN = Regex("^(?:please )?(?:open|launch|start) (?:up )?(?:the )?(.+)$", I)
     private val THEN = Regex(",? (?:and then|and|then) |, ", I)
     private val PAGE = Regex("^(?:open|show|go to) (settings (?:and|then) (?:go to|open|show) )?(?:me )?(?:the )?(.+?)( page| settings)?$", I)
-    private val WEB = Regex("^(?:google|search (?:google|the web|online)(?: for)?|(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google)) (.+)$", I)
+    private val WEB = Regex("^(?:google|(?:do a )?(?:search|look) (?:(?:on |in )?google|(?:on )?the (?:web|internet)|online)(?: for)?) (.+)$", I)
+    private val CHROME = Regex("^(?:open )?(?:google )?chrome (?:and|then) (?:search(?: for)?|google) (.+)$", I)
     private val TUBE = Regex("^(?:search youtube for|open youtube (?:and|then) search(?: for)?) (.+)$", I)
     private val MAPS = Regex("^(?:navigate|(?:show me |give me |get )?directions|take me) to (.+)$", I)
     private val CALL = Regex("^(?:call|dial|ring) (\\+?[\\d -]{5,18})$", I)
@@ -54,6 +55,8 @@ object Instant {
         all(Action.Control("previous"), "previous song", "previous track")
     }
 
+    /** Google's own page for it. */
+    fun page(query: String) = Action.View("https://www.google.com/search?q=${enc(query)}")
     private fun enc(s: String) = URLEncoder.encode(s, "UTF-8")
 
     /** [isApp] says whether a name is exactly an installed app, so guesses are always left to the model. */
@@ -62,7 +65,8 @@ object Instant {
         PHRASES[t.lowercase()]?.let { return Match(it, false) }
         // Anything with a second instruction in it goes to the model.
         fun single(r: Regex) = r.find(t.removePrefix("please "))?.groupValues?.get(1)?.takeIf { !THEN.containsMatchIn(it) }
-        single(WEB)?.let { return Match(Action.View("https://www.google.com/search?q=${enc(it)}"), false) }
+        single(WEB)?.takeIf { !isApp(t) }?.let { return Match(Action.Web(it, true), false) }
+        single(CHROME)?.let { return Match(page(it), false) }
         single(TUBE)?.let { return Match(Action.View("https://www.youtube.com/results?search_query=${enc(it)}"), false) }
         single(MAPS)?.let { return Match(Action.View("https://www.google.com/maps/dir/?api=1&destination=${enc(it)}"), false) }
         PAGE.find(t)?.let { m ->

@@ -7,6 +7,7 @@ os.makedirs("out", exist_ok=True)
 asked, notes, problems = [], [], []
 plan = []  # answers for the next turns, when a test wants its own
 lessons = []  # and for the next notes to write
+webbed, delays = [], []  # what was looked up on the web, and how long the next answers take
 checks, verdicts = [], []  # looks at what a script did, and what to say about them
 
 
@@ -30,13 +31,23 @@ class FakeAI(BaseHTTPRequestHandler):
             shown = "has just shown it" in system
             reply = lessons.pop(0) if lessons else {"skill": {"name": "Say good night" if shown else "Play Dice Test", "when": "bedtime" if shown else "play the dice game",
                                "steps": ["Open \"Dice Test\"", "Tap the green button at 360,1300 until there are two dice", "Drag one onto the other"], "tips": ["Tapping the sky does nothing"]}}
+        elif system.startswith("You look things up"):
+            webbed.append(text)
+            message = {"role": "assistant", "content": "**Oak** is the answer. ([example.com](https://www.example.com/tree))",
+                       "annotations": [{"type": "url_citation", "url_citation": {"url": "https://www.example.com/tree", "title": "Trees", "start_index": 0, "end_index": 3}}]}
+            return self.send(message)
         elif system.startswith("You check"):
             checks.append((text, pictures))
             reply = verdicts.pop(0) if verdicts else {"ok": True}
         else:
             asked.append((text, pictures))
             reply = plan.pop(0) if plan else self.play(text, len(pictures))
-        body = json.dumps({"choices": [{"message": {"role": "assistant", "content": json.dumps(reply)}}]}).encode()
+            if delays:
+                time.sleep(delays.pop(0))
+        self.send({"role": "assistant", "content": json.dumps(reply)})
+
+    def send(self, message):
+        body = json.dumps({"choices": [{"message": message}]}).encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -144,7 +155,7 @@ adb("install", "-r", "-g", sys.argv[1])
 adb("install", "-r", "-g", sys.argv[2])
 idle()
 time.sleep(15)
-prefs = {"url": "http://10.0.2.2:8099/v1", "model": "fake", "setupDone": True, "lastVoice": False, "hideBubble": True, "screenshots": True}
+prefs = {"url": "http://10.0.2.2:8099/openrouter.ai/v1", "model": "fake", "setupDone": True, "lastVoice": False, "hideBubble": True, "screenshots": True}
 open("prefs.xml", "w").write("<map>" + "".join(f'<boolean name="{k}" value="{str(v).lower()}" />' if isinstance(v, bool) else f'<string name="{k}">{v}</string>' for k, v in prefs.items()) + "</map>")
 sh(f"input keyevent 82; wm dismiss-keyguard; settings put secure show_ime_with_hard_keyboard 1; dumpsys deviceidle whitelist +{PKG}; am force-stop {PKG}")
 adb("push", "prefs.xml", "/data/local/tmp/prefs.xml")
@@ -356,12 +367,12 @@ time.sleep(5)
 
 # One that no longer fits: it goes on by itself, and the script is put right.
 WIFI = "open('Settings'); if (!waitFor('Network', 5000)) throw new Error('No network row'); swipe('up'); swipe('down'); return 'fine'"
-lessons[:] = [lesson("See the network row", "network row", {"name": "Read network row", "args": "", "code": "open('Settings'); tap('Nowhere at all')"})]
-settings("where is my network row", {"steps": [{"action": "run", "what": "Read the page", "code": WIFI + " // first", "then": "It is {result}"}]})
-expect("a second skill", until(lambda: "1 scripts" in steps_done(), 60))
+lessons[:] = [lesson("See the network row", "network row", {"name": "Read network row", "args": "", "from": 1}, {"name": "A guess", "args": "", "code": "open('Settings'); tap('A'); tap('B')"})]
+settings("where is my network row", {"steps": [{"action": "run", "what": "Read the page", "code": "if (args.again) tap('Nowhere at all'); " + WIFI, "then": "It is {result}"}]})
+expect("a second skill, without the script nobody tried", until(lambda: "1 scripts" in steps_done(), 60))
 time.sleep(5)
 lessons[:] = [lesson("See the network row", "network row", {"name": "Read network row", "args": "", "from": 2})]
-settings("find the network row", {"steps": [{"action": "run", "what": "Read the page", "saved": "Read network row", "then": "It is {result}"}]},
+settings("find the network row", {"steps": [{"action": "run", "what": "Read the page", "saved": "Read network row", "args": {"again": True}, "then": "It is {result}"}]},
          {"steps": [{"action": "run", "what": "Read the page", "code": WIFI, "then": "It is {result}"}]})
 expect("when a script fails, the AI gets its code", until(lambda: len(asked) >= 2, 60) and "Nowhere at all" in asked[1][0] and "Its code:" in asked[1][0])
 expect("and the notes get what failed and what worked", until(lambda: notes, 40) and "it stopped with" in notes[0][1] and "it worked and returned fine" in notes[0][1] and "it failed the last time" in notes[0][1])
@@ -430,7 +441,7 @@ time.sleep(3)
 row = {"name": "Read a row in Settings", "when": "battery row, network row, display row", "steps": ['Open "Settings"', "For any row: run its script"]}
 lessons[:] = [{"skill": dict(row, steps=["Look at the page, word by word and line by line " * 4] * 14)}, {"skill": dict(row, tips=["If the row is gone, swipe up first"])}]
 LOST = {"steps": [{"action": "swipe", "direction": "up"}, {"action": "done", "ok": False, "summary": "The row is gone."}]}
-settings("the battery row is gone", LOST, LOST, LOST, LOST)
+settings("the battery row is gone", *[LOST] * 6)
 expect("it gets stuck", until(lambda: "Stuck, asking" in steps_done(), 60))
 time.sleep(2)
 say("no idea")
@@ -473,12 +484,47 @@ settings("open openphone app")
 expect("and opens it without AI", until(lambda: "Own page: home" in steps_done(), 20) and not asked)
 
 GIVE_UP = {"steps": [{"action": "done", "ok": False, "summary": "The page wants a code."}]}
-settings("open the secret page", GIVE_UP, GIVE_UP, {"steps": [{"action": "done", "summary": "It is open"}]})
-expect("when it is stuck, it asks", until(lambda: "Stuck, asking" in steps_done(), 40))
+settings("open the secret page", GIVE_UP, GIVE_UP, GIVE_UP, {"steps": [{"action": "done", "summary": "It is open"}]})
+expect("when it is stuck, it asks", until(lambda: "Stuck, asking" in steps_done(), 60))
+expect("but it thinks again first, with a picture", len(asked) == 3 and all("STOP AND THINK AGAIN" in t and p for t, p in asked[1:3]) and "STOP AND THINK" not in asked[0][0])
 time.sleep(3)
 shot("stuck")
 say("the code is on the fridge")
-expect("and goes on with what you say", until(lambda: len(asked) >= 3, 30) and "You were stuck: The page wants a code." in asked[2][0] and "on the fridge" in asked[2][0])
+expect("and goes on with what you say", until(lambda: len(asked) >= 4, 30) and "You were stuck: The page wants a code." in asked[3][0] and "on the fridge" in asked[3][0])
+time.sleep(4)
+
+# A page that takes its time: it waits, and reads all of it.
+def slow(words, *answers):
+    sh(f"am force-stop {GAME}")
+    settings(words, *answers)
+
+
+ASK = [{"action": "open_app", "name": "Slow Answer"}, {"action": "tap", "label": "Get answer"}]
+slow("ask for the word", {"steps": ASK}, {"steps": [{"action": "done", "summary": "The word is maple"}]})
+expect("it waits for a page that is loading, and reads to the end", until(lambda: len(asked) >= 2, 60) and "The word is maple" in asked[1][0].split("Elements:")[-1])
+expect("without asking in between", "Waiting for the page to load" in steps_done() and len(asked) == 2)
+shot("slow-answer")
+time.sleep(4)
+# This one doesn't say that it is loading, and the text comes while the AI is thinking.
+delays[:] = [0, 9]
+slow("ask for the quiet word", {"steps": [ASK[0], {"action": "tap", "label": "Ask quietly"}]}, {"steps": [{"action": "done", "ok": False, "summary": "There was no answer"}]}, {"steps": [{"action": "done", "summary": "It is birch"}]})
+expect("what came while it was thinking is read first", until(lambda: len(asked) >= 3, 80) and "The word is birch" in asked[2][0].split("Elements:")[-1] and "still filling in" in asked[2][0])
+time.sleep(4)
+delays.clear()
+slow("ask for the quiet word patiently", {"steps": [ASK[0], {"action": "tap", "label": "Ask quietly"}, {"action": "wait", "seconds": 20, "text": "The word is"}]}, {"steps": [{"action": "done", "summary": "It is birch"}]})
+expect("it can wait for a text", until(lambda: len(asked) >= 2, 60) and "The word is birch" in asked[1][0].split("Elements:")[-1])
+time.sleep(4)
+
+# Looking things up without a browser.
+webbed.clear()
+settings("google which tree is the strongest")
+expect("a search needs no browser and no other AI turn", until(lambda: "Searched the web" in steps_done(), 30) and len(webbed) == 1 and "which tree is the strongest" in webbed[0] and not asked)
+time.sleep(1)
+shot("web-answer")
+expect("and stays where it was", "com.android.chrome" not in sh("dumpsys window displays | grep mCurrentFocus"))
+time.sleep(3)
+settings("write down the strongest tree", {"steps": [{"action": "web", "query": "strongest tree"}]}, {"steps": [{"action": "done", "summary": "Oak"}]})
+expect("what it looks up is there for the next step", until(lambda: len(asked) >= 2, 40) and "Oak is the answer." in asked[1][0] and "example.com" in asked[1][0])
 time.sleep(4)
 
 # Added in the middle, and stopped with a word.

@@ -8,7 +8,11 @@ data class Element(val node: AccessibilityNodeInfo, val label: String, val bound
     val purpose: String get() = Policy.words((node.hintText?.toString().orEmpty()) + " " + node.viewIdResourceName.orEmpty().substringAfterLast('/'))
 }
 
-data class Screen(val pkg: String, val elements: List<Element>, val hasPassword: Boolean) {
+/** [loading]: it says or shows that more is coming. [web]: a web page, which fills in bit by bit. */
+data class Screen(val pkg: String, val elements: List<Element>, val hasPassword: Boolean, val loading: Boolean = false, val web: Boolean = false) {
+    /** How much there is to read. It grows while an answer is being written. */
+    val letters: Int by lazy { elements.sumOf { it.label.length } }
+
     /** Too little readable text to work from, such as a game, a map or a drawn page. */
     val unreadable: Boolean get() = elements.count { it.label.isNotBlank() } < 4
 
@@ -58,11 +62,31 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
     private fun Rect.sides() = intArrayOf(left, top, right, bottom)
 
     /** Positions are only useful next to a screenshot; leaving them out keeps requests small. In pixels of a picture [scale] times as large. */
-    fun describe(scale: Float?): String = elements.mapIndexed { i, e ->
-        "$i. ${e.kind} \"${e.label}\"" + if (scale == null) "" else e.bounds.sides().joinToString(",", " [", "]") { (it * scale).toInt().toString() }
-    }.joinToString("\n")
+    fun describe(scale: Float?): String { var room = LETTERS; return elements.mapIndexed { i, e ->
+        // Long texts are read in full until the page as a whole gets too long.
+        val label = if (e.label.length <= SHORT || room > 0) e.label else e.label.take(SHORT) + "…"
+        room -= label.length
+        "$i. ${e.kind} \"$label\"" + if (scale == null) "" else e.bounds.sides().joinToString(",", " [", "]") { (it * scale).toInt().toString() }
+    }.joinToString("\n") }
 
     companion object {
+        private const val SHORT = 120
+        private const val LONG = 1500
+        private const val LETTERS = 12_000
+        private const val NODES = 4000
+
+        private val BUSY = Regex("^(?:(?:still |now )?(?:loading|searching|generating|thinking|connecting|fetching|buffering|refreshing|processing|preparing|working on it|looking it up)|please wait|just a (?:moment|second|sec)|one moment|hang on|" +
+            "cargando|buscando|carregando|chargement|recherche|wird geladen|lädt|laden|caricamento|загрузка|yükleniyor|memuat|लोड हो रहा(?: है)?|لوڈ ہو رہا(?: ہے)?|جار[ٍي] التحميل|加载中|読み込み中)\\b?.{0,24}?(?:\\.{2,3}|…)?$", RegexOption.IGNORE_CASE)
+        private val WRITING = Regex("^(?:stop (?:generating|responding|streaming|response|answering)|cancel response)$", RegexOption.IGNORE_CASE)
+
+        /** Whether a short text says that something is on its way. "Loading dock" and "Searching for a job" are something else. */
+        fun busy(label: String): Boolean {
+            val l = label.trim()
+            if (l.isEmpty() || l.length > 48) return false
+            if (WRITING.matches(l)) return true
+            return BUSY.matches(l) && (l.endsWith("…") || l.endsWith("..") || l.none { it == ' ' } || Regex("^(?:please wait|just a|one moment|wird geladen|लोड|لوڈ|جار)", RegexOption.IGNORE_CASE).containsMatchIn(l))
+        }
+
         /** Sides are left, top, right, bottom. A button that holds all of [target] is its own row, so pressing that is right. */
         fun buried(target: IntArray, buttons: List<IntArray>): Boolean {
             val x = (target[0] + target[2]) / 2; val y = (target[1] + target[3]) / 2
@@ -74,7 +98,7 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
 
         fun read(root: AccessibilityNodeInfo?): Screen {
             val out = mutableListOf<Element>()
-            var password = false
+            var password = false; var loading = false; var web = false; var nodes = 0
             fun textUnder(n: AccessibilityNodeInfo, depth: Int): String {
                 if (n.isPassword) return ""
                 val own = (n.text ?: n.contentDescription)?.toString().orEmpty()
@@ -91,7 +115,7 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
                 }
             }
             fun walk(n: AccessibilityNodeInfo, depth: Int) {
-                if (depth > 40 || out.size >= 150) return
+                if (depth > 80 || out.size >= 220 || nodes++ > NODES) return
                 if (n.isPassword) password = true
                 val r = Rect().also { n.getBoundsInScreen(it) }
                 if (n.isVisibleToUser && !r.isEmpty) {
@@ -100,7 +124,10 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
                         n.isPassword -> "password field"
                         interactive -> textUnder(n, 0)
                         else -> (n.text ?: n.contentDescription)?.toString().orEmpty()
-                    }.replace('\n', ' ').take(120)
+                    }.replace('\n', ' ').take(if (interactive && !n.isEditable) SHORT else LONG)
+                    if (!interactive && busy(label) || n.isClickable && WRITING.matches(label.trim())) loading = true
+                    // A bar that shows how far something is, such as a song, isn't one that waits.
+                    if (n.className?.endsWith("ProgressBar") == true && n.rangeInfo.let { it == null || it.type == 3 }) loading = true
                     if (interactive || label.isNotBlank()) {
                         val switch = if (n.isClickable || n.isCheckable) toggle(n, 0) else null
                         val kind = when {
@@ -113,10 +140,13 @@ data class Screen(val pkg: String, val elements: List<Element>, val hasPassword:
                         out.add(Element(n, label, r, kind))
                     }
                 }
+                val page = n.className?.toString() == "android.webkit.WebView" && n.isVisibleToUser
+                val before = out.count { it.label.isNotBlank() }
                 for (i in 0 until n.childCount) n.getChild(i)?.let { walk(it, depth + 1) }
+                if (page) { web = true; if (out.size < 220 && out.count { it.label.isNotBlank() } == before) loading = true }
             }
             root?.let { walk(it, 0) }
-            return Screen(root?.packageName?.toString().orEmpty(), out, password)
+            return Screen(root?.packageName?.toString().orEmpty(), out, password, loading, web)
         }
     }
 }

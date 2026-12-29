@@ -127,6 +127,30 @@ class CoreTest {
         var all = emptyList<Lesson>(); repeat(20) { all = Lesson.add(all, l.copy(task = "t$it")) }; assertEquals(Lesson.MAX, all.size); assertEquals("t19", all.last().task)
     }
 
+    @Test fun waitsForWhatIsStillComing() {
+        listOf("Loading", "Loading…", "Loading results...", "Searching…", "Thinking", "Please wait", "Just a moment...", "Generating", "Stop generating", "Wird geladen").forEach { assertTrue(it, Screen.busy(it)) }
+        listOf("Loading dock 4", "Searching for a job", "Thinking fast and slow", "Processing fee", "Connecting flights", "Wait", "", "Refreshing drinks").forEach { assertFalse(it, Screen.busy(it)) }
+        assertTrue(Past.unsure("I didn’t see a response")); assertTrue(Past.unsure("Google shows no answer")); assertFalse(Past.unsure("It is 24 degrees in Rawalpindi"))
+        assertEquals(Action.Wait(1), Protocol.parse("""{"action":"wait"}""").action); assertEquals(Action.Wait(30, "Sent"), Protocol.parse("""{"action":"wait","seconds":90,"text":"Sent"}""").action)
+        assertEquals("It loads", Protocol.head("""{"think":"It loads"}""").think); assertEquals("medium", Thinking.harder("low")); assertEquals("high", Thinking.harder("high"))
+    }
+
+    @Test fun looksThingsUpItself() {
+        assertEquals(Action.Web("Who won", true), Protocol.parse("""{"action":"web","query":"Who won","tell":true}""").action)
+        val a = Web.clean("**Pakistan** won by 5 runs. ([espn.com](https://www.espn.com/a?x=1), [BBC](https://bbc.co.uk/s))\n\n- See [the card](https://www.espn.com/b)")
+        assertEquals("Pakistan won by 5 runs.\n\n• See the card", a.text); assertEquals(listOf("espn.com", "bbc.co.uk"), a.sources.map { it.host })
+        val j = JSONObject("""{"annotation":{"type":"url_citation","url":"https://x.org/1","title":"X"}}"""); assertEquals(listOf(Web.Source("X", "https://x.org/1")), Web.cites(j))
+        assertEquals(Web.Way.NONE, Web.way("https://generativelanguage.googleapis.com/v1beta/openai")); assertEquals(Web.Way.OPENROUTER, Web.way("https://openrouter.ai/api/v1"))
+    }
+
+    @Test fun keepsOnlyScriptsThatEarnedIt() {
+        val long = "open('A'); tap('B'); tap('C')"
+        assertTrue(Skill.worth(long)); assertFalse(Skill.worth("open('A'); tap('B')")); assertTrue(Skill.worth("for (const n of ['a','b']) tap(n)"))
+        val made = Skill("Do it", "", steps = listOf("a"), scripts = listOf(Routine("Tried", "", long, runs = 1), Routine("Guess", "", long), Routine("Tiny", "", "open('A')", runs = 1)))
+        assertEquals(listOf("Tried"), Skill.earned(made, emptyList()).scripts.map { it.name })
+        assertEquals(listOf("Tried", "Guess"), Skill.earned(made, listOf(Skill("Old", "", scripts = listOf(Routine("guess", "", "x"))))).scripts.map { it.name })
+    }
+
     @Test fun goesBackOverASitting() {
         listOf("go through each command I gave, what you did, and learn from it", "Now go over what we did and curate it better", "learn from this experience", "review everything you did", "learn from this", "go through what you’ve done").forEach { assertTrue(it, Skill.reviews(it)) }
         listOf("go through my inbox", "review this app on the play store", "go over to daraz", "learn from this video on youtube", "what did you do").forEach { assertFalse(it, Skill.reviews(it)) }
@@ -429,7 +453,8 @@ class CoreTest {
     @Test fun moreInstantCommands() {
         fun m(t: String) = Instant.match(t) { it.lowercase() in setOf("settings", "chrome", "youtube") }
         assertEquals(Action.View("https://www.google.com/search?q=weather+in+Rawalpindi"), m("Open Chrome and search for weather in Rawalpindi")?.action)
-        assertEquals(Action.View("https://www.google.com/search?q=cats"), m("google cats")?.action)
+        assertEquals(Action.Web("cats", true), m("google cats")?.action); assertEquals(Action.Web("the score", true), m("Search on Google for the score")?.action)
+        assertEquals(Action.Web("a plumber", true), m("look online for a plumber")?.action); assertNull(m("search google for cats and send it to Ali"))
         assertEquals(true, m("Open Chrome and search for cats and open the first result")?.rest)
         assertEquals(Action.SystemPage("android.intent.action.POWER_USAGE_SUMMARY"), m("Open Settings and go to the battery page")?.action)
         assertEquals(Action.SystemPage("android.settings.WIFI_SETTINGS"), m("open wifi settings")?.action)

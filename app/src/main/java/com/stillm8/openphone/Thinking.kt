@@ -26,6 +26,9 @@ object Thinking {
         return NAMES.keys.filter { it in found || it in off }.ifEmpty { COMMON }
     }
 
+    /** One step more careful, for a moment when something isn't working. */
+    fun harder(effort: String) = when (effort) { "none", "minimal", "low" -> "medium"; "medium" -> "high"; else -> effort }
+
     fun next(current: String, levels: List<String>): String = levels[(levels.indexOf(current) + 1) % levels.size]
 
     /** Longest silence to accept from the model before trying again. */

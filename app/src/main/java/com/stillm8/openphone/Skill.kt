@@ -194,6 +194,17 @@ data class Skill(
             return (old.steps + old.tips).filter(::gone)
         }
 
+        private val MOVE = Regex("\\b(?:tap|type|open|drag|flick|swipe|press|enter|back|together)\\s*\\(")
+
+        /** Whether a script saves anything: opening an app and pressing one thing is as quick without. */
+        fun worth(code: String) = MOVE.findAll(code).count() >= 3 || Regex("\\b(?:for|while)\\b").containsMatchIn(code) && MOVE.containsMatchIn(code)
+
+        /** Keeps only scripts that ran without a problem, or that put right one that [old] has. A script nobody tried is a guess. */
+        fun earned(made: Skill, old: List<Skill>): Skill {
+            val known = old.flatMap { it.scripts }.map { it.name.lowercase() }.toSet()
+            return made.copy(scripts = made.scripts.filter { it.code.isBlank() || it.name.lowercase() in known || it.runs > 0 && worth(it.code) })
+        }
+
         /** What the AI tells the user it learned. */
         fun learned(reply: String): List<String> = runCatching { lines(JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1)).optJSONArray("learned")).take(6) }.getOrDefault(emptyList())
 
@@ -265,8 +276,9 @@ data class Skill(
   something differs each time, such as a name or an amount, write <what goes there>. For an app without readable text, such as a game,
   give the rules and the order of play, and where things are on the screen in x,y with the size of the picture that belongs to.
 - tips: what went wrong and how to avoid it, and how to see that it worked. Leave it empty when there is nothing.
-- scripts: a script that does it in one go, so next time it is run instead of worked out step by step. Write one whenever the way is mostly
-  the same each time, and leave it out when every step depends on judging what is shown. Usually one; two or more only for separate things.
+- scripts: usually none, so leave it out. A script is only worth it when all of this is true: it already ran here and worked, or it puts right one that
+  exists; the user is likely to ask for the same again; it takes at least four moves or a loop; and no step depends on judging or reading
+  what is shown. Never for finding out, reading, searching or answering something, nor for what a few plain steps do. One that never ran is not kept.
   name: 2 to 5 words. args: what goes in, such as "who: name of the chat, text: the message", or "" for none; never a name, an address or
   a message of the user in the code itself. It begins with open(app), so it works from any screen, waits for each page with waitFor, uses the exact
   texts that were seen, throws an error when something isn't as expected, and returns what the user wants to know, if anything.
@@ -287,7 +299,7 @@ If you get notes that already exist for this, write the improved version under t
 place and keep what is still right. What the user said while it worked, or afterwards, on how they want it done is the most
 important part: it goes into the steps, above anything you would do yourself. If it was trivial, if it never got there, or if it
 isn't clear what worked, reply {"skill":null}. Opening one app or flipping one switch is trivial; finding a page or reading something in
-an app isn't.
+an app isn't. A question that was simply answered, or something done only this once, is no skill either.
 You may get pictures of the pages it passed, in order. They are there to see how the app works: what each page is called, what to wait for,
 and whether there is a shorter way, such as a search field. The small dark bar on them belongs to OpenPhone."""
 

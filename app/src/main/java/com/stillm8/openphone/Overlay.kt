@@ -75,6 +75,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onWatched(done: Boolean)
         /** The user wants to tell the makers that something went wrong. */
         fun onReport()
+        /** Opens a page an answer came from. */
+        fun onLink(url: String)
         fun onAnswer()
         /** Whether the microphone may open by itself right now. */
         fun mayListen(): Boolean
@@ -1162,9 +1164,9 @@ class Overlay(private val context: Context, private val host: Host) {
         alert()
     }
 
-    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, onClose: () -> Unit = { showBubble() }) {
+    fun showResult(text: String, stay: Boolean = false, hint: String = if (config.wake) "Ask, or say “Hey ${config.name}”" else "Ask a follow-up…", lines: List<Parts.Line> = emptyList(), failed: Boolean = false, listens: Boolean = false, sources: List<Web.Source> = emptyList(), onClose: () -> Unit = { showBubble() }) {
         adding = false
-        val result = label(text, 6).apply {
+        val result = label(text, if (sources.isEmpty()) 8 else 14).apply {
             layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 2, bottom = 8)
             setLineSpacing(0f, 1.15f); accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
@@ -1179,6 +1181,10 @@ class Overlay(private val context: Context, private val host: Host) {
             addView(result)
             wave?.let { addView(it) }
             if (lines.isNotEmpty()) addView(ui.column(*lines.map { row(it) }.toTypedArray()).apply { setPadding(dp(4), 0, dp(4), dp(6)) })
+            if (sources.isNotEmpty()) addView(android.widget.HorizontalScrollView(context).apply {
+                isHorizontalScrollBarEnabled = false
+                addView(ui.row(*sources.map { s -> chip(s.host) { showBubble(); host.onLink(s.url) }.apply { contentDescription = "Source: ${s.title.ifBlank { s.host }}" } }.toTypedArray()).apply { setPadding(dp(4), 0, 0, dp(6)) })
+            })
             if (failed) addView(ui.row(chip("Report this") { showBubble(); host.onReport() }).apply { setPadding(dp(4), 0, 0, dp(6)) })
         }
         open(view, minOf(screenW - dp(24), dp(if (notch() != null) 330 else 290)))
@@ -1191,7 +1197,7 @@ class Overlay(private val context: Context, private val host: Host) {
             view.postDelayed({ listenHere(view, words, wave, hint) }, 600)
         }
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L)
+        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L))
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */

@@ -28,6 +28,11 @@ data class Past(val at: Long, val task: String, val result: String, val did: Lis
         /** Only plain questions about the last task. "Show me the last message" is for the AI. */
         fun asksLast(task: String) = LAST.matches(plain(task))
 
+        private val UNSURE = Regex("\\b(?:no (?:answer|response|reply|result|results|information|sign)|nothing|not (?:find|found|see|visible|shown|available|there|clear|yet|load|loaded|respond|able)|could ?n['’]t|could not|can['’]?t|cannot|did ?n['’]t|did not|does ?n['’]t|unable|failed|still)\\b", I)
+
+        /** An ending that says something wasn't there, which is worth a second look when the page was still loading. */
+        fun unsure(summary: String) = UNSURE.containsMatchIn(summary)
+
         /** Said while it works, or as the answer to a question. "Stop the music" is something to do. */
         fun stops(words: String) = STOP.matches(plain(words))
 
