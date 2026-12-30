@@ -8,8 +8,6 @@ enum class Entry {
     TOKEN,
     /** The browser, with an app ID made on Google's website. */
     GOOGLE,
-    /** Its own app on this phone. There is nothing to sign in to. */
-    APP,
 }
 
 /** One address that offers tools. Most services have one; Google has one for each of its apps. */
@@ -22,11 +20,9 @@ data class Part(val id: String, val name: String, val url: String, val scopes: L
 data class Service(
     val id: String, val name: String, val about: String, val entry: Entry, val parts: List<Part>,
     val words: List<String> = emptyList(), val asksItself: Boolean = false, val own: Boolean = false,
-    /** For [Entry.APP]: which app that is. */
-    val app: String = "",
 )
 
-/** What is in the list. All but the ones on the phone are run by the service itself, and speak the same language: https://modelcontextprotocol.io */
+/** What is in the list. All are run by the service itself, and speak the same language: https://modelcontextprotocol.io */
 object Catalog {
     private const val G = "https://www.googleapis.com/auth/"
     private fun one(id: String, name: String, about: String, url: String, vararg words: String, entry: Entry = Entry.BROWSER) =
@@ -49,11 +45,8 @@ object Catalog {
     val GITHUB = one("github", "GitHub", "Repositories, issues and pull requests", "https://api.githubcopilot.com/mcp/",
         "repo", "repository", "issue", "pull request", "commit", "branch", "release", "workflow", entry = Entry.TOKEN)
 
-    val SPOTIFY = Service("spotify", "Spotify", "Music and podcasts", Entry.APP, listOf(Part("spotify", "Spotify", "")),
-        listOf("play", "music", "song", "album", "playlist", "podcast", "artist"), app = "com.spotify.music")
-
     val ALL = listOf(
-        GOOGLE, GITHUB, SPOTIFY,
+        GOOGLE, GITHUB,
         one("notion", "Notion", "Pages, notes and databases", "https://mcp.notion.com/mcp"),
         one("todoist", "Todoist", "To-dos and projects", "https://ai.todoist.net/mcp", "to-do", "todo"),
         one("linear", "Linear", "Issues and projects", "https://mcp.linear.app/mcp"),

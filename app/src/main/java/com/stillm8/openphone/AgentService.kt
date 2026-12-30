@@ -61,7 +61,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     override fun onServiceConnected() {
         overlay = Overlay(this, this)
         running = this
-        Log.i("OpenPhone", "Service connected")
+        main.postDelayed(::renew, 5000); Log.i("OpenPhone", "Service connected")
         onConnected?.invoke()
         if (!hears) { hears = true; registerReceiver(awake, IntentFilter(Intent.ACTION_SCREEN_ON).apply { addAction(Intent.ACTION_USER_PRESENT); addAction(Intent.ACTION_POWER_CONNECTED) }) }
         overlay.showBubble()
@@ -146,10 +146,11 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** Lets "Hey OpenPhone" sleep while the screen is off, and still be there right after unlocking. */
     private val awake = object : BroadcastReceiver() {
         override fun onReceive(c: Context, i: Intent) {
-            if (i.action == Intent.ACTION_POWER_CONNECTED) { soon(3000); return }
+            if (i.action == Intent.ACTION_POWER_CONNECTED) { soon(3000); renew(); return }
             if (wake != null) { main.removeCallbacks(whereAmI); main.post(whereAmI) }
         }
     }
+    private fun renew() { Thread { SpeechModel.renew(applicationContext) }.start() }
     override fun onInterrupt() { if (::overlay.isInitialized) stop() }
 
     private var wake: Wake? = null
@@ -276,7 +277,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
 
     override fun onDestroy() {
         Log.i("OpenPhone", "Service ended")
-        wake?.stop(); wake = null
+        wake?.stop(); wake = null; talker.end()
         if (hears) { hears = false; unregisterReceiver(awake) }
         main.removeCallbacks(callOver)
         if (Build.VERSION.SDK_INT >= 31) (calls as? AudioManager.OnModeChangedListener)?.let { getSystemService(AudioManager::class.java).removeOnModeChangedListener(it) }
@@ -306,7 +307,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             // A game goes on until it is stopped, so that is how one usually ends.
             if (moves >= GAME_MOVES) learnFrom("The user stopped it")
         }
-        working = false
+        working = false; talker.stop()
         run++
         paused = false
         cancelRequest()
@@ -391,7 +392,9 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private val version by lazy { packageManager.getPackageInfo(packageName, 0).versionName.orEmpty() }
 
     override fun onStop() = stop()
-    override fun onOpen() = warmUp()
+    override fun onOpen() { talker.stop(); if (Config(this).speaks) talker.prepare(); warmUp() }
+    override fun onHush() = talker.stop()
+    private val talker by lazy { Talker(this) }
     override fun onPause(paused: Boolean) { this.paused = paused }
     override fun onAdd(text: String, others: List<String>) {
         // "Watch me", in the middle of something that isn't working.
@@ -428,6 +431,10 @@ class AgentService : AccessibilityService(), Overlay.Host {
     /** For the page where the user fits the shape around the notch. */
     fun onFit() = overlay.refit()
     fun onDemo() = overlay.demo()
+    /** While the user fits the shape at the camera. */
+    fun onFitting(on: Boolean) { overlay.fitting = on }
+    /** The upper [height] pixels of the screen without what OpenPhone draws there. Takes a moment, so not on the main thread. */
+    fun topOfScreen(height: Int): Bitmap? = capture()?.let { b -> if (b.width > b.height || height !in 1..b.height) null else Bitmap.createBitmap(b, 0, 0, b.width, height) }
     fun onPreview(low: Boolean) = overlay.preview(low)
 
     fun onVoiceReady() { main.postDelayed({ overlay.voiceReady() }, 150) }
@@ -529,7 +536,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private var record: MutableList<Step>? = null
 
     private fun start(task: String, others: List<String> = emptyList()) {
-        val id = ++run
+        val id = ++run; talker.stop()
         watch = null
         cancelRequest()
         paused = false
@@ -613,16 +620,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
                     loop(id, task, others, null, null, history)
                 } else if (instant != null && instant.rest) {
                     val from = readScreen().pkg
-                    val used = (instant.action as? Action.Use)?.let { useNow(it) }
-                    if (id != run) return@execute
-                    // It plays, so there is nothing left to look at.
-                    if (used?.data?.optBoolean("playing") == true) return@execute finish(id, used.text)
-                    val ok = used?.ok ?: perform(instant.action, null)
-                    if (ok) {
-                        history.add(describe(instant.action, null))
-                        if (instant.action is Action.Use) history.add("Spotify is open with what it found. If the right one doesn't play yet, tap it. Finish as soon as it plays")
-                        else record = mutableListOf(Step(instant.action, "", false))
-                    }
+                    val ok = perform(instant.action, null)
+                    if (ok) { history.add(describe(instant.action, null)); record = mutableListOf(Step(instant.action, "", false)) }
                     loop(id, task, others, instant.action.takeIf { ok }, if (ok) settle(leaving = from) else null, history)
                 } else {
                     loop(id, task, others, null, null, history)
@@ -696,6 +695,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         remember(current, message + if (ok) "" else parts.summary())
         val lines = if (ok) emptyList() else parts.lines
         val offer = if (ok) offer() else null
+        if (Config(this).let { it.speaks && it.lastVoice } && mayListen()) talker.say(message)
         main.post { if (id == run) { overlay.popCursor(); overlay.showResult(message, lines = lines, failed = !ok, sources = sources, pictures = pictures, offer = offer) } }
     }
 
@@ -1184,6 +1184,19 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }
     }
 
+    /** The AI for what happens on the side. It may be another one, which thinks for longer, as nobody waits for it. */
+    private fun ponder(config: Config, prompt: String, pictures: List<String>, system: String): String {
+        val chatGpt = ChatGpt(this); val own = if (chatGpt.signedIn) config.studyChatModel else config.studyModel
+        if (own.isEmpty()) return persist { brain(config).ask(prompt, pictures, system) }
+        val other = if (chatGpt.signedIn) PlanModel(chatGpt, own, Thinking.DEEP) else Provider(config.baseUrl, own, config.apiKey, Thinking.DEEP.takeIf { config.effortChosen })
+        return try { persist { other.ask(prompt, pictures, system) } } catch (e: Refused) {
+            // Models come and go. Learning goes on with the one for commands.
+            if (e.code !in listOf(400, 403, 404)) throw e
+            Log.w("OpenPhone", "The model for learning was refused: ${e.code}")
+            persist { brain(config).ask(prompt, pictures, system) }
+        }
+    }
+
     /** Waits a little longer for the screen to become something other than [before]. */
     private fun change(id: Int, before: String): Screen? {
         val deadline = System.currentTimeMillis() + 1500
@@ -1587,12 +1600,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
         !config.remembers -> "Remembering is turned off in the app"
         action is Action.Forget -> {
             val before = config.memories
-            config.memories = Memory.forget(before, action.fact)
+            config.memories = Memory.forget(before, action.fact); config.memoriesBefore = null
             if (config.memories.size < before.size) "Forgotten: ${action.fact}" else "Nothing like that was remembered"
         }
         action is Action.Remember && Memory.allowed(action.fact) &&
             Memory.saidByUser(action.fact, said + "\n" + recentTurns().joinToString("\n") { it.task }) -> {
-            config.memories = Memory.add(config.memories, action.fact)
+            config.memories = Memory.add(config.memories, action.fact); config.memoriesBefore = null
             Log.i("OpenPhone", "Remembered something")
             "Remembered: ${action.fact}"
         }
@@ -2285,6 +2298,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
     private fun studyAll(asked: Boolean) {
         val config = Config(this)
         fun due() = config.learns && (asked || when (config.studies) { Config.Studies.DONE -> true; Config.Studies.CHARGING -> plugged(); Config.Studies.ASKED -> false })
+        // Memory has its own switch, so it is seen to without learning as well.
+        if (!asked && !due() && config.remembers && config.picksUp) { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) }
         if (studying || !due()) return
         if (config.lessons.isEmpty()) { if (asked) tidy() else { main.removeCallbacks(tidyUp); main.postDelayed(tidyUp, 60_000) }; return }
         if (working && !asked) return soon(5000)
@@ -2331,7 +2346,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         val pictures = look?.pictures.orEmpty(); val system = if (l.ok) Skill.LEARN else Skill.FAILED
         val app = if (packageManager.getLaunchIntentForPackage(l.app) == null) "" else l.app
         val max = if (l.game) Skill.GAME_TOKENS else Skill.TOKENS
-        fun ask(more: String) = persist { brain(config).ask(prompt + more, pictures, system) }
+        fun ask(more: String) = ponder(config, prompt + more, pictures, system)
         var reply = ask("")
         var made = Skill.parseAll(reply, app, false, System.currentTimeMillis(), l.scripts)
         if (made.any { it.squeeze(max) == null }) {
@@ -2388,7 +2403,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
         lessons.incrementAndGet(); boost()
         Thread {
             try {
-                val reply = persist { brain(config).ask("The task: $task\nWhat the user was told: $told\nThe script, with args ${a.args}:\n${r.code}", listOf(picture.jpeg(55)), Skill.CHECK) }
+                val reply = ponder(config, "The task: $task\nWhat the user was told: $told\nThe script, with args ${a.args}:\n${r.code}", listOf(picture.jpeg(55)), Skill.CHECK)
                 val o = org.json.JSONObject(reply.substring(reply.indexOf('{'), reply.lastIndexOf('}') + 1))
                 val ok = o.optBoolean("ok", true)
                 Log.i("OpenPhone", "Script checked, ok=$ok")
@@ -2412,7 +2427,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
             try {
                 synchronized(skillLock) { config.skills = Curator.sweep(config.skills, System.currentTimeMillis()) }
                 val some = Curator.cluster(config.skills).takeIf { l -> l.joinToString("\n") { it.name } != config.curated }.orEmpty()
-                val m = if (some.isEmpty()) null else Curator.parse(persist { brain(config).ask("The notes:\n\n" + some.joinToString("\n\n") { it.write() }, emptyList(), Curator.PROMPT) }, some, System.currentTimeMillis())
+                val m = if (some.isEmpty()) null else Curator.parse(ponder(config, "The notes:\n\n" + some.joinToString("\n\n") { it.write() }, emptyList(), Curator.PROMPT), some, System.currentTimeMillis())
                 if (some.isNotEmpty()) { config.curated = some.joinToString("\n") { it.name }; config.tidied = System.currentTimeMillis() }
                 val fits = m != null && synchronized(skillLock) {
                     // Something may have been learned in the meantime.
@@ -2424,9 +2439,39 @@ class AgentService : AccessibilityService(), Overlay.Host {
         }.start()
     }
 
+    @Volatile private var picking = false
+
+    /** Whether anything was asked since the history was last looked through. */
+    val toPickUp get() = Config(this).let { c -> c.past.count { it.at > c.pickedUp } }
+
+    /** Finds what is worth remembering about the user in what they asked and showed. Returns how many facts changed. */
+    fun pickUp(): Int {
+        val config = Config(this)
+        if (picking || !config.remembers) return 0
+        picking = true; lessons.incrementAndGet()
+        try {
+            val since = config.pickedUp; val now = System.currentTimeMillis()
+            val asked = config.past.filter { it.at > since }.map { it.task }
+            val skills = synchronized(skillLock) { config.skills }.filter { it.at > since && !it.away }
+            if (asked.isEmpty()) return 0
+            val before = config.memories
+            val reply = ponder(config, Memory.asked(asked, skills, before), emptyList(), Memory.PROMPT)
+            // Something may have been told or forgotten while the AI was thinking.
+            if (config.memories != before) return 0
+            val after = Memory.pickUp(before, reply, (asked + skills.filter { it.shown }.map { it.whenever }).joinToString("\n"))
+            config.pickedUp = now
+            if (after != before) { config.memoriesBefore = before; config.memories = after }
+            val changed = (after - before.toSet()).size
+            Log.i("OpenPhone", "Looked through ${asked.size} tasks for something to remember, changed: $changed")
+            return changed
+        } finally { picking = false; lessons.decrementAndGet() }
+    }
+
     private val tidyUp = Runnable {
         val config = Config(this); val now = System.currentTimeMillis()
-        if (config.learns && !working && learning == 0 && now - config.tidied > Curator.EVERY && plugged()) tidy()
+        if (config.remembers && config.picksUp && !working && now - config.pickedUp > Curator.EVERY && toPickUp >= 3 && plugged())
+            Thread { runCatching { pickUp() }.onFailure { Log.w("OpenPhone", "Nothing picked up: ${it.javaClass.simpleName}") } }.start()
+        if (config.learns && config.studies != Config.Studies.ASKED && !working && learning == 0 && now - config.tidied > Curator.EVERY && plugged()) tidy()
     }
 
     /** Tries again when the connection drops. */
@@ -2493,12 +2538,12 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val prompt = "The user now says: $asked\n\n$told" + (scene?.takeIf { game }?.let { "\n\nx,y are pixels of a picture of ${it.width}x${it.height}." } ?: if (game) "\n\nx,y are pixels of a picture 720 wide." else "") +
                 (if (near.isEmpty()) "" else "\n\nNotes that already exist:\n" + near.joinToString("\n") { it.write(full = true) })
             Log.i("OpenPhone", "Going through ${all.size} commands, pictures: ${pictures.size}, notes: ${near.size}")
-            var reply = persist { brain(config).ask(prompt, pictures, Skill.REVIEWED) }
+            var reply = ponder(config, prompt, pictures, Skill.REVIEWED)
             var made = Skill.parseAll(reply, app, true, System.currentTimeMillis(), all.flatMap { it.scripts }).map { Skill.earned(it, config.skills) }
             val learned = Skill.learned(reply)
             if (made.any { it.squeeze(max) == null }) {
                 Log.i("OpenPhone", "Too long to keep, asking for less")
-                reply = persist { brain(config).ask("$prompt\n\nYou wrote this, but each skill may be $max tokens long at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(12_000)}", pictures, Skill.REVIEWED) }
+                reply = ponder(config, "$prompt\n\nYou wrote this, but each skill may be $max tokens long at most, without scripts. Write it shorter, or split it into skills that each do one thing:\n${reply.take(12_000)}", pictures, Skill.REVIEWED)
                 made = Skill.parseAll(reply, app, true, System.currentTimeMillis(), all.flatMap { it.scripts }).map { Skill.earned(it, config.skills) }
             }
             made = made.mapNotNull { it.squeeze(max) }
@@ -2508,8 +2553,8 @@ class AgentService : AccessibilityService(), Overlay.Host {
             val unread = before.filterNot { o -> near.any { it.name == o.name } }
             if (lost.isNotEmpty() || unread.isNotEmpty()) {
                 Log.i("OpenPhone", "The rewrite lost ${lost.size} lines, notes it hadn't read: ${unread.size}. Asking again")
-                val again = persist { brain(config).ask("$prompt\n\nYou wrote this:\n${reply.take(12_000)}" + (if (unread.isEmpty()) "" else "\n\nThis note exists under the same name, so improve it instead of starting over:\n" + unread.joinToString("\n") { it.write(full = true) }) + (if (lost.isEmpty()) "" else "\n\nIt leaves out these lines of the notes that existed:\n" + lost.joinToString("\n") { "- $it" }) +
-                    "\nWrite it again with what is still right in those, with the numbers, except for what the user or a picture shows to be wrong. Say the rest shorter if you need the room.", pictures, Skill.REVIEWED) }
+                val again = ponder(config, "$prompt\n\nYou wrote this:\n${reply.take(12_000)}" + (if (unread.isEmpty()) "" else "\n\nThis note exists under the same name, so improve it instead of starting over:\n" + unread.joinToString("\n") { it.write(full = true) }) + (if (lost.isEmpty()) "" else "\n\nIt leaves out these lines of the notes that existed:\n" + lost.joinToString("\n") { "- $it" }) +
+                    "\nWrite it again with what is still right in those, with the numbers, except for what the user or a picture shows to be wrong. Say the rest shorter if you need the room.", pictures, Skill.REVIEWED)
                 val room = if (before.any { it.tokens > Skill.TOKENS * 4 / 5 }) Skill.GAME_TOKENS else max
                 val fuller = Skill.parseAll(again, app, true, System.currentTimeMillis(), all.flatMap { it.scripts }).map { Skill.earned(it, config.skills) }.mapNotNull { it.squeeze(room) }
                 if (fuller.isNotEmpty() && before.all { o -> fuller.any { it.name.equals(o.name, true) } } && before.sumOf { Skill.lost(it, fuller).size }.let { it < lost.size || it == 0 }) made = fuller
@@ -2586,7 +2631,7 @@ class AgentService : AccessibilityService(), Overlay.Host {
                 val prompt = "What the user will say to have this done: $goal\nWhat they did:\n${w.told()}" +
                     (if (sheets.isEmpty()) "" else "\nThe pictures are of ${launchable().firstOrNull { it.second == w.pkg }?.first ?: "the app"}, about a second apart, on a screen of ${resources.displayMetrics.let { "$PICTURE x ${it.heightPixels.toLong() * PICTURE / it.widthPixels}" }}; give x,y for a picture of that size. The small dark bar that says Watching belongs to OpenPhone.") +
                     (if (near.isEmpty()) "" else "\n\nNotes that already exist, to replace under the same name if they are about the same:\n" + near.first().write())
-                val skill = Skill.parse(persist { brain(config).ask(prompt, sheets, Skill.WATCHED) }, w.pkg, true, System.currentTimeMillis())
+                val skill = Skill.parse(ponder(config, prompt, sheets, Skill.WATCHED), w.pkg, true, System.currentTimeMillis())
                     // What the user said has to lead back to it.
                     ?.let { s -> goal.lineSequence().first().take(120).let { g -> if (s.whenever.contains(g, true)) s else s.copy(whenever = "$g; ${s.whenever}") } }
                 if (id != run) return@execute

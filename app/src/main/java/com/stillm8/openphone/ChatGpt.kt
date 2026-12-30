@@ -132,7 +132,7 @@ class ChatGpt(context: Context) {
         }.getOrDefault(false)
         config.setSecret("chatgpt", "")
         save(JSONObject().put("client_id", account.getString("client_id")))
-        config.chatModel = ""
+        config.chatModel = ""; config.studyChatModel = ""
         return revoked
     }
 

@@ -81,7 +81,6 @@ Links(context, "CallKeep", catalog = listOf(Catalog.GITHUB), onlyLooks = true)
 |---|---|
 | Google | Makes a personal app ID once, on one page of Google, then signs in. |
 | GitHub | Makes a key on GitHub's page, which is filled in beforehand, and pastes it. |
-| Spotify | Nothing. It plays through its own app on the phone, as [its rules](https://developer.spotify.com/policy) don't let an assistant use its sign-in. |
 | Notion, Todoist, Linear and the rest | Signs in. |
 | Something else | Gives the address of its MCP server, and signs in or pastes a key. |
 

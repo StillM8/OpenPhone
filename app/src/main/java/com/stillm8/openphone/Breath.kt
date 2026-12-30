@@ -1,11 +1,5 @@
 package com.stillm8.openphone
 
-import com.k2fsa.sherpa.onnx.FeatureConfig
-import com.k2fsa.sherpa.onnx.OfflineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineMoonshineModelConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
-import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
-import java.io.File
 import kotlin.math.sqrt
 
 /**
@@ -64,23 +58,6 @@ class Breath {
 
     companion object {
         private const val BEFORE = 25
-
-        /** Takes a moment to load, so it starts while the user is still talking. */
-        fun writer(at: File) = OfflineRecognizer(OfflineRecognizerConfig(
-            featConfig = FeatureConfig(sampleRate = Wake.RATE, featureDim = 80),
-            modelConfig = OfflineModelConfig(
-                moonshine = OfflineMoonshineModelConfig(encoder = "$at/encoder_model.ort", mergedDecoder = "$at/decoder_model_merged.ort"),
-                tokens = "$at/tokens.txt", numThreads = 4,
-            ),
-        ))
-
-        /** Writes [sound] down and lets go of [writer]. */
-        fun write(writer: OfflineRecognizer, sound: FloatArray): String {
-            try {
-                val stream = writer.createStream()
-                try { stream.acceptWaveform(sound, Wake.RATE); writer.decode(stream); return writer.getResult(stream).text.trim() } finally { stream.release() }
-            } finally { writer.release() }
-        }
 
         /** The task without the name in front of it. Null when nothing but the name was said. */
         fun task(heard: String, name: String): String? {

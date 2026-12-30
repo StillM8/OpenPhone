@@ -39,6 +39,7 @@ import android.view.WindowManager
 import android.view.inputmethod.EditorInfo
 import android.widget.EditText
 import android.widget.HorizontalScrollView
+import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
 import android.widget.TextView
@@ -57,6 +58,8 @@ class Overlay(private val context: Context, private val host: Host) {
         fun onTask(text: String, others: List<String> = emptyList())
         fun onStop()
         fun onOpen()
+        /** The user closed an answer, so it needn't be read out any further. */
+        fun onHush() {}
         fun onSettings()
         /** Voice needs a screen: to ask for the microphone, or to use the phone's own voice box. */
         fun onVoiceHelp(ask: Boolean)
@@ -273,7 +276,7 @@ class Overlay(private val context: Context, private val host: Host) {
         val d = context.resources.displayMetrics.density
         val hidden = config.notchStyle == NotchStyle.HIDDEN
         val from = if (hidden) Notch.place(context).shape(config.fitting, d).of(NotchStyle.CIRCLE, d) else rest(n)
-        return Morph(context, config.notchStyle, Morph.seen(config.notchStyle, from, d), view).also { morph = it; put(it, wholeScreen()) }
+        return Morph(context, config.notchStyle, Morph.seen(config.notchStyle, from, d), view, config.glow).also { morph = it; put(it, wholeScreen()) }
     }
 
     private fun around(v: View) = IntArray(2).also { v.getLocationOnScreen(it) }.let { Notch.Shape(it[0], it[1], v.width, v.height) }
@@ -393,19 +396,18 @@ class Overlay(private val context: Context, private val host: Host) {
     /** True while the panel is one that hangs from the notch. */
     private var atNotch = false
 
-    /** What rests around the notch. Tap to ask, hold to talk; the microphone, where there is one, talks at once. */
+    /** What rests around the notch, or an empty place to tap when that is hidden. Tap to ask, hold to talk; the microphone, where there is one, talks at once. */
     private fun showIsland(n: Notch.Shape) {
         val style = config.notchStyle
-        if (style == NotchStyle.HIDDEN) { clear(); lastSize = 0 to 0; return }
         val side = dp(Notch.SIDE)
-        fun end(res: Int, name: String, size: Int) = ImageView(context).apply {
-            setImageResource(res); contentDescription = name
+        fun end(picture: android.graphics.drawable.Drawable, name: String, size: Int) = ImageView(context).apply {
+            setImageDrawable(picture); contentDescription = name
             val p = (side - dp(size)) / 2; setPadding(p, p, p, p)
             layoutParams = LinearLayout.LayoutParams(side, side)
         }
         val talk = { host.onOpen(); showListening(false) }
-        val logo = end(R.drawable.logo, HOLD, 19)
-        val mic = end(R.drawable.ic_mic, "Talk", 17)
+        val logo = end(config.glow.logo(context), HOLD, 19)
+        val mic = end(context.getDrawable(R.drawable.ic_mic)!!, "Talk", 17)
         val view = if (!style.buttons) View(context).apply { contentDescription = HOLD }
             else ui.row(logo, View(context).apply { layoutParams = LinearLayout.LayoutParams(0, 1, 1f) }, mic)
         view.background = look(n)
@@ -416,7 +418,7 @@ class Overlay(private val context: Context, private val host: Host) {
         // The buttons come out from behind the camera; the other styles spread out from it.
         if (style.buttons) { slide(logo, side.toFloat(), 0f, wait); slide(mic, -side.toFloat(), 0f, wait) }
         // After a panel, the panel itself has just shrunk into this.
-        else if (!back) {
+        else if (!back && style != NotchStyle.HIDDEN) {
             view.pivotX = n.width / 2f; view.scaleX = 0.4f
             // A circle stays round on the way.
             if (style == NotchStyle.CIRCLE) { view.pivotY = n.height / 2f; view.scaleY = 0.4f }
@@ -427,7 +429,11 @@ class Overlay(private val context: Context, private val host: Host) {
         mic.setOnClickListener { talk() }
     }
 
-    private fun look(n: Notch.Shape) = NotchLook(config.notchStyle, context.resources.displayMetrics.density, n.top == 0)
+    private fun look(n: Notch.Shape) = NotchLook(config.notchStyle, context.resources.displayMetrics.density, n.top == 0, config.glow, guide = fitting)
+
+    /** While the page to fit it is open, a hidden one shows its outline. */
+    var fitting = false
+        set(v) { if (field != v) { field = v; if (config.notchStyle == NotchStyle.HIDDEN) refit() } }
 
     private fun card(gravity: Int, focusable: Boolean) =
         params(minOf(screenW - dp(24), dp(380)), gravity or Gravity.CENTER_HORIZONTAL, focusable).apply { y = dp(12) }
@@ -543,7 +549,7 @@ class Overlay(private val context: Context, private val host: Host) {
         bubble?.let { drop(it) }; bubble = null
         recognizer?.destroy(); recognizer = null
         hearing = false; idle = false
-        hideBin()
+        dropViewer(); hideBin()
         mark?.let { drop(it) }; mark = null
         panel?.let { drop(it) }; panel = null
         atNotch = false
@@ -763,7 +769,7 @@ class Overlay(private val context: Context, private val host: Host) {
         rollUp()
         idle = true
         if (config.hideBubble || onCall) return
-        val view = ui.logo(44).apply { alpha = 0.94f; contentDescription = "$HOLD, drag down to hide" }
+        val view = ui.logo(44).apply { setImageDrawable(config.glow.logo(context)); alpha = if (config.glow == Glow.OFF) 0.86f else 0.94f; contentDescription = "$HOLD, drag down to hide" }
         if (put(view, atEdge().apply { width = dp(44); height = dp(44) })) bubble = view
         movable(view, anchor = true, floats = true, onHold = { host.onOpen(); showListening(false) }, onHide = { host.onHide() }) { showControls() }
     }
@@ -935,11 +941,12 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun showListening(add: Boolean, online: Boolean = !config.speechOnPhone, again: Boolean = false) {
         // The call has the microphone, and what is said there is not for us.
         if (onCall) { Toast.makeText(context, "The microphone is busy with your call, so type it", Toast.LENGTH_SHORT).show(); return showType(add) }
-        config.lastVoice = true
+        config.lastVoice = true; host.onHush()
         if (add) { adding = true; host.onPause(true) }
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return voiceHelp(add, ask = true)
         val service = if (online) Speech.online(context) else null
-        val own = WakeModel.hears(context)
+        val own = SpeechModel.ready(context)
+        if (!online && !again && own) return ownEar(add, "Listening…")
         if (online && Ear.cutOff(context)) return if (own) ownEar(add, "Listening…") else voiceHelp(add, ask = false)
         if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return if (own) ownEar(add, "Listening…") else voiceHelp(add, ask = false)
         val (view, heard, wave) = listeningPanel(add, if (again) "Say that again" else "Listening…")
@@ -983,7 +990,7 @@ class Overlay(private val context: Context, private val host: Host) {
         ear?.stop()
         ear = Ear(context, { panel === view }, { level -> view.post { wave.target = level } }) { text -> view.post {
             if (panel === view) if (text == null) failed() else if (text.isEmpty()) nothing()
-            else onSaid(text, listOf("$text (written down by a small model that often gets words wrong)"))
+            else onSaid(text, listOf("$text (written down by a small model that can get names wrong)"))
         } }
     }
     private var ear: Ear? = null
@@ -1032,6 +1039,7 @@ class Overlay(private val context: Context, private val host: Host) {
     private fun listenHere(view: View, words: TextView, wave: WaveView, hint: String, round: Int = 1, online: Boolean = !config.speechOnPhone) {
         if (panel !== view) return
         val service = if (online) Speech.online(context) else null
+        val own = !online && SpeechModel.ready(context)
         fun quiet() {
             if (panel !== view) return
             recognizer?.destroy(); recognizer = null
@@ -1040,6 +1048,7 @@ class Overlay(private val context: Context, private val host: Host) {
             // The name works from here on.
             host.onAnswer()
         }
+        if (own) return hear(view, wave, { said, others -> send(said, false, others) }, ::quiet, ::quiet)
         if (service == null && !SpeechRecognizer.isRecognitionAvailable(context)) return quiet()
         Log.i("OpenPhone", "Voice: listening for an answer, round $round")
         var ready = false; var over = false
@@ -1047,10 +1056,10 @@ class Overlay(private val context: Context, private val host: Host) {
         fun fallBack(why: String) = next {
             Log.w("OpenPhone", "Voice: $why, online: ${service != null}")
             if (service != null && why in NETWORK) Ear.failed()
-            if (WakeModel.hears(context)) hear(view, wave, { said, others -> send(said, false, others) }, ::quiet, ::quiet)
+            if (SpeechModel.ready(context)) hear(view, wave, { said, others -> send(said, false, others) }, ::quiet, ::quiet)
             else if (service != null) listenHere(view, words, wave, hint, round, online = false) else quiet()
         }
-        if (online && Ear.cutOff(context) && WakeModel.hears(context)) return fallBack("cut off a moment ago")
+        if (online && Ear.cutOff(context) && SpeechModel.ready(context)) return fallBack("cut off a moment ago")
         view.postDelayed({ if (!ready) fallBack("no answer") }, 3000)
         view.postDelayed({ next(::quiet) }, 60_000)
         // The question takes a moment to read, so it listens a few times before it leaves it to a tap.
@@ -1216,7 +1225,7 @@ class Overlay(private val context: Context, private val host: Host) {
         val view = box().apply {
             addView(bar(
                 words,
-                ui.round(R.drawable.ic_close, "Close") { onClose() },
+                ui.round(R.drawable.ic_close, "Close") { host.onHush(); onClose() },
                 ui.round(R.drawable.ic_mic, "Talk", Style.Kind.MIC) { host.onOpen(); showListening(false) },
             ))
             addView(result)
@@ -1240,7 +1249,9 @@ class Overlay(private val context: Context, private val host: Host) {
             view.postDelayed({ listenHere(view, words, wave, hint) }, 600)
         }
         // Long enough to read and follow up, then back to the bubble.
-        if (!stay) view.postDelayed({ if (panel === view) showBubble() }, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L) + (if (pictures.isEmpty()) 0L else 15_000L) + (if (offer == null) 0L else 10_000L))
+        // A picture that is being looked at isn't taken away.
+        fun end() { if (panel === view) { if (viewer == null) showBubble() else view.postDelayed(::end, 6000) } }
+        if (!stay) view.postDelayed(::end, (if (config.wake) 20_000L else 12_000L) + text.length * 50L + lines.size * 1000L + (if (sources.isEmpty()) 0L else 10_000L) + (if (pictures.isEmpty()) 0L else 15_000L) + (if (offer == null) 0L else 10_000L))
     }
 
     /** Offers to connect the app a task was just done in. One tap goes to the sign-in. */
@@ -1261,7 +1272,7 @@ class Overlay(private val context: Context, private val host: Host) {
         return card
     }
 
-    /** Pictures from the web, one at a time and [wide] at most. A swipe shows the next, a tap opens the page it is from. */
+    /** Pictures from the web, one at a time and [wide] at most. A swipe shows the next, a tap makes it large. */
     private fun gallery(all: List<WebPicture>, wide: Int): View {
         val high = dp(200); var at = 0
         // The next one looks in from the side, which shows that there is more.
@@ -1288,11 +1299,57 @@ class Overlay(private val context: Context, private val host: Host) {
                 layoutParams = ui.lp((high * image.width / image.height).coerceIn(minOf(most, dp(130)), most), high, right = if (i < all.size - 1) 8 else 0)
                 outlineProvider = object : ViewOutlineProvider() { override fun getOutline(v: View, o: Outline) = o.setRoundRect(0, 0, v.width, v.height, dp(14).toFloat()) }
                 clipToOutline = true
-                if (p.page.startsWith("http")) setOnClickListener { showBubble(); host.onLink(p.page) }
+                setOnClickListener { enlarge(all, i, saved) { at -> show(at) } }
             }
         }.toTypedArray())
         show(0)
         return ui.column(Strip(context, row, ::show), ui.row(from, save).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 6) }).apply { setPadding(dp(4), 0, dp(4), dp(8)) }
+    }
+
+    private var viewer: View? = null
+    private fun dropViewer() { viewer?.let { drop(it) }; viewer = null }
+
+    /** The pictures over the whole screen, beginning with [first]. [saved] says what was kept already. */
+    private fun enlarge(all: List<WebPicture>, first: Int, saved: HashMap<Int, String>, onSaved: (Int) -> Unit) {
+        dropViewer()
+        val from = ui.text("", 14, Tone.TEXT2, lines = 2).apply { layoutParams = ui.lp(0, WRAP, 1f, right = 10) }
+        lateinit var save: TextView; lateinit var page: TextView; lateinit var large: LargeView
+        fun tell(i: Int) {
+            from.text = listOf(if (all.size > 1) "${i + 1} of ${all.size}" else "", all[i].caption.ifEmpty { Web.Source("", all[i].page).host }).filter { it.isNotEmpty() }.joinToString("  ")
+            save.text = saved[i] ?: "Save"; save.isEnabled = i !in saved
+            page.visibility = if (all[i].page.startsWith("http")) View.VISIBLE else View.GONE
+        }
+        save = chip("Save") {}
+        save.setOnClickListener {
+            val i = large.at
+            saved[i] = "Saving…"; tell(i)
+            host.onKeep(i + 1) { ok -> if (ok) saved[i] = "Saved" else saved.remove(i); onSaved(i); if (large.at == i) { tell(i); if (!ok) save.text = "Try again" } }
+        }
+        page = chip("Open page") { val url = all[large.at].page; dropViewer(); showBubble(); host.onLink(url) }
+        large = LargeView(context, all, first, ::tell) { dropViewer() }
+        val view = object : FrameLayout(context) {
+            override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+                if (e.keyCode != android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+                if (e.action == android.view.KeyEvent.ACTION_UP) dropViewer()
+                return true
+            }
+        }.apply {
+            setBackgroundColor(Color.argb(242, 4, 8, 18))
+            addView(large, FrameLayout.LayoutParams(FILL_WIDTH, FILL_WIDTH))
+            addView(ui.round(R.drawable.ic_close, "Close the picture", size = 44) { dropViewer() }, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.TOP or Gravity.RIGHT))
+            addView(ui.row(from, page, save).apply { setPadding(dp(18), dp(10), dp(12), dp(10)) }, FrameLayout.LayoutParams(FILL_WIDTH, WRAP, Gravity.BOTTOM))
+            setOnApplyWindowInsetsListener { _, i ->
+                val b = i.getInsets(android.view.WindowInsets.Type.systemBars() or android.view.WindowInsets.Type.displayCutout())
+                (getChildAt(1).layoutParams as FrameLayout.LayoutParams).setMargins(0, b.top + dp(8), b.right + dp(12), 0)
+                (getChildAt(2).layoutParams as FrameLayout.LayoutParams).setMargins(b.left, 0, b.right, b.bottom)
+                requestLayout(); i
+            }
+        }
+        val p = wholeScreen().apply { flags = flags and (WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE).inv() }
+        if (!put(view, p)) return
+        viewer = view; tell(first)
+        view.alpha = 0f; view.animate().alpha(1f).setDuration(160).start()
+        large.open()
     }
 
     /** With [seconds] it goes ahead by itself after a countdown, unless the user stops it. */
@@ -1359,6 +1416,7 @@ class Overlay(private val context: Context, private val host: Host) {
         panel?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         mark?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
         cursor?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
+        viewer?.visibility = if (visible) View.VISIBLE else View.INVISIBLE
     }
 
     /** Reacts to the finger coming down. While moves follow each other quickly, Android may take the touch away before it is lifted. */

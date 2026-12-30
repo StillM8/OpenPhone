@@ -18,7 +18,7 @@ OpenPhone uses your apps for you. Say or type a task, and it reads the screen, t
 - **Use any app.** "Search YouTube for bread recipes", "Message Ali that I'm running 10 minutes late".
 - **Do simple things at once.** Timers, torch, volume and opening apps don't wait for an AI.
 - **Look things up.** It searches the web and answers with its sources.
-- **Connect.** Google, GitHub and Spotify, [and you can ask for more](docs/guide.md#connections).
+- **Connect.** Google and GitHub, [and you can ask for more](docs/guide.md#connections).
 - **Learn.** It keeps what worked, takes corrections, and can [watch you do it once](docs/guide.md#it-learns).
 - **Open your way.** A bubble, the camera notch, a wake phrase, a widget or [your assistant button](docs/guide.md#ways-to-open-it).
 

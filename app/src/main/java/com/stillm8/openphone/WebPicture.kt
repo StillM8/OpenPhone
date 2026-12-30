@@ -145,6 +145,9 @@ data class WebPicture(val url: String, val thumb: String, val page: String, val 
             } finally { pool.shutdownNow() }
         }
 
+        /** A sharper version of one, for the whole screen. */
+        fun large(p: WebPicture): Bitmap? = fetch(p.url, LARGE)?.let { decode(it.first, 2048) }
+
         /** All of them in one picture, numbered from 1, for the AI. */
         fun sheet(all: List<WebPicture>): String = Scene.sheet(all.mapNotNull { p -> p.image?.let { i ->
             val by = 360f / maxOf(i.width, i.height)

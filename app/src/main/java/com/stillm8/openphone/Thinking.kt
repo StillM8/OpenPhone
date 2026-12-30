@@ -5,6 +5,8 @@ import org.json.JSONObject
 /** How much the model reasons before each step. More is more careful but slower and uses more of the plan. */
 object Thinking {
     const val DEFAULT = "low"
+    /** For what nobody waits for. */
+    const val DEEP = "medium"
     private val NAMES = linkedMapOf(
         "none" to "Off (fastest)", "minimal" to "Minimal", "low" to "Low", "medium" to "Medium",
         "high" to "High", "xhigh" to "Extra high", "max" to "Max (slowest)",

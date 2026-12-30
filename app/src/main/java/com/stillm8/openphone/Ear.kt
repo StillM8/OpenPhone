@@ -22,7 +22,7 @@ class Ear(private val context: Context, private val wanted: () -> Boolean, priva
     private fun listen(): String? {
         val least = AudioRecord.getMinBufferSize(Wake.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val mic = AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, Wake.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(least, Wake.RATE))
-        val breath = Breath(); val writer = FutureTask { WakeModel.writer(context) }
+        val breath = Breath(); val writer = FutureTask { Writer(context) }
         try {
             if (mic.state != AudioRecord.STATE_INITIALIZED) return null
             mic.startRecording()
@@ -43,7 +43,7 @@ class Ear(private val context: Context, private val wanted: () -> Boolean, priva
             if (!alive || !wanted() || !talking) { if (talking) runCatching { writer.get().release() }; return "" }
         } finally { runCatching { mic.stop() }; mic.release() }
         val began = System.currentTimeMillis()
-        return WakeModel.write(context, writer.get(), breath.sound()).orEmpty().also { Log.i("OpenPhone", "Voice: own ear, written in ${System.currentTimeMillis() - began} ms, words: ${it.isNotEmpty()}") }
+        return Breath.task(writer.get().write(breath.sound()), Config(context).name).orEmpty().also { Log.i("OpenPhone", "Voice: own ear, written in ${System.currentTimeMillis() - began} ms, words: ${it.isNotEmpty()}") }
     }
 
     companion object {

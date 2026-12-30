@@ -48,7 +48,7 @@ Everything OpenPhone does, in more detail than the [front page](../README.md).
   <img src="images/notch.png" alt="OpenPhone beside the camera hole: resting, working and showing an answer" width="100%">
 </p>
 
-**Made to fit your notch.** OpenPhone can rest around the camera, with or without the bubble, and open below the clock and icons while it works. Choose from six styles, then drag the shape until it fits your camera.
+**Made to fit your notch.** OpenPhone can rest around the camera, with or without the bubble, and open below the clock and icons while it works. Choose from six styles, then drag the shape or any of its four edges until it fits your camera. Tap a style again to turn it off. **Hidden** shows nothing, but a tap there still opens it. How much it glows, with the bubble, is up to you: off, soft or bright.
 
 ## Ways to open it
 
@@ -59,7 +59,7 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 | **Bubble** | Tap to ask, hold to talk |
 | **Notch** | Choose a style under **Ways to open > Notch**. Tap to ask, hold to talk |
 | **Notification** | Talk, Type and Open, always one swipe away. Off by default |
-| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on under **Voice**. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or switch to "say it all in one go" (107 MB more, English). It listens on the phone only, and only on your home screen, while a task runs or while an answer is open, unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
+| **"Hey OpenPhone"** | Off by default, and downloads 14 MB when you turn it on under **Voice**. Tap the name to change it to any other, then say it three times so it knows your voice. Pause after the name, or switch to "say it all in one go" (about 40 MB more, in most languages). It listens on the phone only, and only on your home screen, while a task runs or while an answer is open, unless you choose otherwise, such as also for a number of seconds you set after you unlock, because Android shows a green microphone while any app listens |
 | **Top panel button** | Next to Wi-Fi and Bluetooth |
 | **Home screen bar** | Type or talk from your home screen |
 | **App icon** | Hold it, then choose Talk or Type |
@@ -73,13 +73,12 @@ Choose any of these under **Ways to open**. The bubble is optional: drag it onto
 
 ## Connections
 
-Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, Tasks), GitHub and Spotify. OpenPhone then uses them directly, in the background, instead of opening their apps: "any mail from the bank today?", "make an issue for the slow login page".
+Under **Connections** you can connect Google (Gmail, Calendar, Drive, Contacts, Tasks) and GitHub. OpenPhone then uses them directly, in the background, instead of opening their apps: "any mail from the bank today?", "make an issue for the slow login page".
 
 - You sign in with the service itself, in your browser. OpenPhone never sees your password.
 - Reading goes ahead. Changes are asked about first, with what exactly will be sent. Google asks this itself when others would notice, and drafts and the like you asked for go ahead.
 - **Only look** makes a connection unable to change anything.
 - Tap **Sign in**, choose your account and agree. Builds you make yourself have no app IDs for Google and GitHub, and show how to make them.
-- Spotify works through its own app on your phone, with nothing to sign in to: "play Blinding Lights on Spotify" finds the song there and taps it.
 
 After a task in an app that can be connected, a card under the answer offers it. **Dismiss** and it won't ask for that app again.
 
@@ -107,7 +106,7 @@ Everything it has learned is listed under **Skills**, where you can read or remo
 Ask "who won the match yesterday" or "google the opening hours of the zoo", and it searches the web itself, without opening a browser, and shows the answer with its sources to tap. It also does that in the
 middle of a task, when it needs an address or doesn't know how an app works. This uses the search of your own AI: it works with a ChatGPT sign-in and with OpenAI, OpenRouter and Perplexity keys. With another AI it searches in your browser and reads the results there.
 
-Say "show me pictures of the Faisal Mosque" and swipe through them. A tap opens the page a picture is from, and Save puts it in your gallery.
+Say "show me pictures of the Faisal Mosque" and swipe through them. A tap makes a picture large, to zoom in and swipe on. **Open page** goes to where it is from, and **Save** puts it in your gallery.
 
 ## It waits, and thinks again
 
@@ -126,11 +125,13 @@ A script has no internet and no access to your files. All it can do is what Open
 - Common requests, such as opening apps, searches, timers, torch and volume, run without waiting for an AI.
 - It starts the first step while the AI is still writing the rest.
 - A task that worked before can be replayed without the AI, unless it changed a setting or needed approval.
-- You choose how much it thinks. **Low** is the default, and **More > Your AI > Time each model** compares the models you can use.
+- You choose how much it thinks. **Low** is the default, and **More > Your AI > Time each model** compares the models you can use. Under **Your AI** you can also give learning and memory a model of their own.
 
 ## Battery
 
 **More > Battery** shows whether each setting costs hardly anything, a little or more, how long your last tasks took and what the whole phone used meanwhile. When you change a setting that makes a difference, OpenPhone says so. The levels are estimates, because Android doesn't tell an app what it uses.
+
+To have answers read out when you ask by voice, turn that on under **Voice**. It uses the voice your phone came with.
 
 Without a wake phrase, OpenPhone does nothing until you open it. When a task has a question, the microphone opens for your answer, unless you switch that off under **Voice**. With a wake phrase, the microphone is on while it listens, but only sounds are checked, not silence. It never listens with the screen off or locked.
 The shorter the time it listens under **Voice**, the less it uses.

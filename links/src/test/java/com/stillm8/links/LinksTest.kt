@@ -282,15 +282,9 @@ class LinksTest {
         ready.setAppId("github", AppId("mine")); assertFalse(ready.canSignIn("github")); assertFalse(ready.hasOwnId("github")); ready.setAppId("github", null)
     }
 
-    @Test fun anAppOnThePhone() {
-        val tools = OnPhone.TOOLS.map { Tool.read(it, "spotify", "spotify") }
-        assertTrue(tools.all { it.reads }); assertEquals("play(what: string, kind?: song|artist|album|playlist|podcast): Finds a song, artist, album, playlist or podcast by name in its app and says whether it plays or still has to be tapped", tools[0].line())
-        assertFalse(links.isThere(Catalog.SPOTIFY)); assertThrows(IllegalStateException::class.java) { links.connect("spotify") {} }; assertFalse(links.isConnected("spotify"))
-    }
-
     @Test fun theListMakesSense() {
         assertEquals(Catalog.ALL.size, Catalog.ALL.map { it.id }.toSet().size)
-        assertTrue(Catalog.ALL.filter { it.entry != Entry.APP }.flatMap { it.parts }.all { it.url.startsWith("https://") })
+        assertTrue(Catalog.ALL.flatMap { it.parts }.all { it.url.startsWith("https://") })
     }
 
     /** With LINKS_LIVE=1: the real ones, as far as that goes without an account. */

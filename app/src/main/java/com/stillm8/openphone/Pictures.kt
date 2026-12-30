@@ -151,7 +151,7 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         // A soft light behind it, breathing slowly.
         val breath = (0.5 + 0.5 * sin(SystemClock.uptimeMillis() / 1900.0)).toFloat()
         paint.style = Paint.Style.FILL
-        paint.color = Color.BLACK; paint.shader = RadialGradient(width / 2f, height * 0.5f, minOf(width, height) * 0.5f, Color.argb((46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
+        paint.color = Color.BLACK; paint.shader = RadialGradient(width / 2f, height * 0.5f, minOf(width, height) * 0.5f, Color.argb((if (config.glow == Glow.OFF) 34f else 46 + 26 * breath).toInt(), 80, 170, 255), Color.TRANSPARENT, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), paint)
         paint.color = Color.BLACK; paint.shader = LinearGradient(0f, body.top, 0f, body.bottom, intArrayOf(Color.rgb(20, 40, 92), Color.rgb(38, 92, 176), Color.rgb(92, 160, 222)), floatArrayOf(0f, 0.62f, 1f), Shader.TileMode.CLAMP)
         c.drawRoundRect(body, round, round, paint); paint.shader = null
@@ -161,7 +161,7 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         val hole = u * 0.045f; val cy = body.top + u * 0.09f
         val halfW = if (style.buttons) u * 0.2f else u * 0.075f
         c.save(); c.clipRect(body)
-        NotchLook(style, d * 0.6f, style != NotchStyle.CIRCLE).apply {
+        NotchLook(style, d * 0.6f, style != NotchStyle.CIRCLE, config.glow).apply {
             if (style == NotchStyle.CIRCLE) setBounds((body.centerX() - u * 0.07f).toInt(), (cy - u * 0.07f).toInt(), (body.centerX() + u * 0.07f).toInt(), (cy + u * 0.07f).toInt())
             else setBounds((body.centerX() - halfW).toInt(), body.top.toInt(), (body.centerX() + halfW).toInt(), (cy + u * 0.07f).toInt())
         }.draw(c)
@@ -169,7 +169,7 @@ class PhoneView(context: Context, private val config: Config, private val onMove
         paint.style = Paint.Style.FILL; paint.color = Color.rgb(4, 8, 20); c.drawCircle(body.centerX(), cy, hole, paint)
         if (!config.hideBubble) {
             val s = u * 0.15f; val x = if (config.anchorRight) body.right - s * 1.15f else body.left + s * 0.15f; val y = body.top + body.height() * config.anchorY.coerceIn(0.25f, 0.7f)
-            paint.color = Color.BLACK; paint.shader = LinearGradient(x, y, x + s, y + s, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP)
+            paint.color = Color.BLACK; paint.shader = if (config.glow == Glow.OFF) LinearGradient(x, y, x + s, y + s, Color.rgb(74, 98, 146), Color.rgb(34, 50, 86), Shader.TileMode.CLAMP) else LinearGradient(x, y, x + s, y + s, Tone.ICE, Tone.INDIGO, Shader.TileMode.CLAMP)
             c.drawRoundRect(x, y, x + s, y + s, s * 0.3f, s * 0.3f, paint); paint.shader = null
         }
         val h = held

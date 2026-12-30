@@ -115,7 +115,7 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
     private fun goOn(mic: AudioRecord, chunk: ShortArray, breath: Breath, ago: Float): Boolean {
         breath.named(ago)
         var talking = false
-        val writer = FutureTask { WakeModel.writer(context) }
+        val writer = FutureTask { Writer(context) }
         while (alive) {
             val n = mic.read(chunk, 0, chunk.size)
             if (n <= 0) break
@@ -129,7 +129,7 @@ class Wake(private val context: Context, private val wanted: () -> Boolean, priv
         if (!talking) return false
         mic.stop()
         val began = System.currentTimeMillis()
-        val text = runCatching { WakeModel.write(context, writer.get(), breath.sound()) }
+        val text = runCatching { Breath.task(writer.get().write(breath.sound()), Config(context).name) }
             .onFailure { Log.w("OpenPhone", "Writing it down failed: ${it.javaClass.simpleName} ${it.message}") }.getOrNull()
         Log.i("OpenPhone", "Voice: written on the phone in ${System.currentTimeMillis() - began} ms, words: ${text != null}")
         events.onBreathText(text)

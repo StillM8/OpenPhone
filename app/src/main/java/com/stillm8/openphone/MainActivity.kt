@@ -74,6 +74,7 @@ class MainActivity : Activity() {
     override fun onResume() {
         super.onResume()
         AgentService.onConnected = { if (page != Page.KEY) render() }
+        strip = null; AgentService.running?.onFitting(page == Page.NOTCH)
         if (page != Page.KEY) render()
         askUnlimitedOnce()
         if (screenOn && AgentService.running == null) holder.postDelayed({ if (stopped && page != Page.KEY && !isDestroyed) render() }, STARTING)
@@ -84,7 +85,7 @@ class MainActivity : Activity() {
         // The tests add a service of their own.
         if (BuildConfig.DEBUG && new.hasExtra("add")) linksView.add()
     }
-    override fun onPause() { AgentService.onConnected = null; super.onPause() }
+    override fun onPause() { AgentService.onConnected = null; AgentService.running?.onFitting(false); super.onPause() }
     override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { changed(); render() }
 
     @Deprecated("Deprecated in Java")
@@ -177,6 +178,7 @@ class MainActivity : Activity() {
         val old = shown()
         if (!closing && from != to && config.setupDone && from != Page.KEY && from != Page.TEACH) came[to] = from
         page = to
+        if (to != from || to == Page.NOTCH) { strip = null; AgentService.running?.onFitting(to == Page.NOTCH) }
         problem = ""
         sky.climb(when (to) { Page.WELCOME -> 0f; Page.CHOOSE, Page.KEY -> 0.35f; Page.ACCESS -> 0.65f; Page.READY -> 1f; Page.HOME -> 0.5f; else -> 0.62f }, animate)
         if (!animate || old == null || from == to) render() else {
@@ -622,7 +624,11 @@ class MainActivity : Activity() {
         addView(hint(if (config.notch) "Tap one to see it for real." else "Tap one to see it for real. For the top, turn on the notch first."))
     }
 
+    /** Which of the two models the page shows: the one for commands, or the one for what happens on the side. */
+    private var side = false
+
     private fun pick(m: ChatGpt.ModelInfo) {
+        if (side) { config.studyChatModel = m.slug; render(); return }
         config.chatModel = m.slug
         config.efforts = m.efforts
         if (config.effort !in m.efforts) config.effort = m.efforts.first()
@@ -634,8 +640,11 @@ class MainActivity : Activity() {
         if (chatGpt.signedIn) {
             box.addView(item("ChatGPT", chatGpt.email.ifEmpty { "Signed in" }, start = dot(StatusDot.State.OK)) {})
             models?.let { list ->
-                box.addView(section("Model"))
-                val current = config.chatModel.ifEmpty { list.firstOrNull()?.slug.orEmpty() }
+                box.addView(section("Model for"))
+                box.addView(options(option("Your commands", !side) { side = false; render() }, option("Learning and memory", side) { side = true; render() }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 6) })
+                box.addView(hint(if (side) "Works in the background, so it can be slower and think longer." else "Answers while you wait, so a quick one feels best."))
+                if (side) box.addView(choice("Same as your commands", "", config.studyChatModel.isEmpty()) { config.studyChatModel = ""; render() })
+                val current = if (side) config.studyChatModel else config.chatModel.ifEmpty { list.firstOrNull()?.slug.orEmpty() }
                 list.forEach { m ->
                     val time = speeds[m.slug]?.let { "%.1f s, the slower of two tries".format(it / 1000.0) }.orEmpty()
                     val fastest = speeds.isNotEmpty() && speeds.minByOrNull { it.value }?.key == m.slug
@@ -766,6 +775,7 @@ class MainActivity : Activity() {
                 openFirst(Intent("miui.intent.action.APP_PERM_EDITOR").setPackage("com.miui.securitycenter").putExtra("extra_pkgname", packageName))
             })
         }
+        if (!config.hideBubble || config.notch && config.notchStyle != NotchStyle.HIDDEN) addView(glowing().apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, left = 2, top = 8, bottom = 16) })
         addView(tile(Glyph(context, Glyph.Kind.VOICE, on = config.wake), "Your voice", if (config.wake) "“Hey ${config.name}”" else "Off") { open(Page.VOICE) }.apply { layoutParams = ui.lp(FILL_WIDTH, WRAP) })
         addView(hint("You can also hold the app icon and choose Talk or Type."))
     }
@@ -806,9 +816,26 @@ class MainActivity : Activity() {
         }.start()
     }
 
-    private fun startBreath(on: Boolean) {
-        config.oneBreath = on && WakeModel.speechReady(this)
-        if (on && !config.oneBreath) background("Downloading what it needs to write down speech, ${WakeModel.SPEECH_MB} MB") { WakeModel.downloadSpeech(this); config.oneBreath = true }
+    /** Turns something on that writes speech down on the phone, after downloading what that takes. */
+    private fun startWriting(on: () -> Unit) {
+        if (SpeechModel.ready(this)) { on(); render() }
+        else background("Downloading what it needs to write down speech, ${SpeechModel.MB} MB") { SpeechModel.download(this); on() }
+    }
+
+    private fun startBreath(on: Boolean) { config.oneBreath = false; if (on) startWriting { config.oneBreath = true } }
+
+    /** Google, or the phone: with our own model where there is one for the language, and otherwise with whatever the phone has. */
+    private fun startOnPhone(on: Boolean) { config.speechOnPhone = on && !SpeechModel.can(this); if (on && !config.speechOnPhone) startWriting { config.speechOnPhone = true } }
+
+    /** Another language can need another model. */
+    private fun speak(tag: String) {
+        config.speechLanguage = tag
+        if ((config.oneBreath || config.speechOnPhone) && SpeechModel.can(this) && !SpeechModel.ready(this)) startWriting {}
+    }
+
+    private fun startVoice(v: Config.Voice) {
+        if (v == Config.Voice.PHONE || Mouth.ready(this)) { config.voiceOut = v; return }
+        background("Downloading its voice, ${Mouth.MB} MB") { Mouth.download(this); config.voiceOut = v }
     }
 
     private fun teach(): View {
@@ -875,19 +902,51 @@ class MainActivity : Activity() {
         NotchStyle.entries.chunked(3).forEach { some ->
             addView(ui.row(*some.map { s ->
                 val on = config.notch && s == config.notchStyle
-                style(s.title, on, NotchTile(this@MainActivity, s, on)) { config.notch = true; config.notchStyle = s; changed(); render() }
+                style(s.title, on, NotchTile(this@MainActivity, s, on, config.glow)) { if (on) config.notch = false else { config.notch = true; config.notchStyle = s }; changed(); render() }
+                    .apply { contentDescription = s.title; stateDescription = if (on) "On. Tap to turn it off" else "Off" }
             }.toTypedArray()).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, 0f, -4, 0, -4, 12); clipChildren = false })
         }
         if (!config.notch) { addView(hint("Choose one to have OpenPhone live around your camera.")); return@apply }
         val fit = NotchFitView(this@MainActivity, config, place) { AgentService.running?.onFit() }
+        fit.real = strip
+        if (strip == null) look(place, fit)
         addView(fit.apply { layoutParams = ui.lp(FILL_WIDTH, ui.dp(200), top = 6) })
-        addView(hint("Drag it to fit your camera. The real one follows along." + if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
+        addView(hint((if (config.notchStyle == NotchStyle.HIDDEN) "Nothing shows there, but a tap inside the dotted line opens it, and holding it lets you talk. Drag it to where you want that." else "Drag it to fit your camera. The real one follows along.") + " Tap the style again to turn it off." + if (place.hole.width() == 0) " Your phone doesn’t say where its camera is, so go by the top of the screen." else ""))
         addView(options(
             option("See it work", true) { AgentService.running?.onDemo() ?: toast("Turn on See and tap first, under Access") },
             option("Reset the fit", false) { config.fitting = Notch.Fitting(); fit.refit(); AgentService.running?.onFit() },
-            option("Take it away", false) { config.notch = false; changed(); render() },
         ).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 8, bottom = 24) })
+        if (config.notchStyle != NotchStyle.HIDDEN || !config.hideBubble) addView(glowing().apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, bottom = 14) })
         addView(Sentence(this@MainActivity, ui) { listOf("When it opens, it ", Word(if (config.clearBar) "stays below" else "covers") { config.clearBar = !config.clearBar; changed() }, " the clock and icons.") })
+    }
+
+    /** How much the bubble and what is at the camera shine. */
+    private fun glowing(): Sentence {
+        val levels = { options(*Glow.entries.map { g -> option(g.title.replaceFirstChar(Char::uppercase), g == config.glow) { config.glow = g; changed(); render() } }.toTypedArray()) }
+        return Sentence(this, ui) { listOf("Its glow is ", Word(config.glow.title, levels), ".") }
+    }
+
+    /** The top of the screen as it is right now, for the page that fits the shape. Taken anew each time that page opens. */
+    private var strip: android.graphics.Bitmap? = null
+    private var looking = false
+    private fun look(place: Notch.Place, fit: NotchFitView) {
+        if (looking || place.bar <= 0) return
+        looking = true
+        // Once the page has stopped moving.
+        holder.postDelayed({
+            val service = AgentService.running
+            if (service == null || page != Page.NOTCH || !hasWindowFocus()) { looking = false; return@postDelayed }
+            Thread {
+                val picture = runCatching { service.topOfScreen(place.bar) }.getOrNull()
+                runOnUiThread {
+                    looking = false
+                    // Another app or another page may have come up in the meantime.
+                    if (picture == null || page != Page.NOTCH || !hasWindowFocus() || isDestroyed) return@runOnUiThread
+                    strip = picture
+                    if (fit.isAttachedToWindow) fit.real = picture else render()
+                }
+            }.start()
+        }, 700)
     }
 
     private fun addTile() {
@@ -952,7 +1011,8 @@ class MainActivity : Activity() {
 
     private fun memory() = plain("Memory").apply {
         lateinit var line: Sentence
-        line = Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.remembers) "remembers" else "doesn’t remember") { config.remembers = !config.remembers }, " what I tell it about me.") }
+        line = Sentence(this@MainActivity, ui) { listOf("It ", Word(if (config.remembers) "remembers" else "doesn’t remember") { config.remembers = !config.remembers; render() }, " what I tell it about me") +
+            (if (config.remembers) listOf(", and ", Word(if (config.picksUp) "picks up" else "doesn’t pick up") { config.picksUp = !config.picksUp; render() }, " more from what I ask it to do.") else listOf(".")) }
         addView(line)
         val list = config.memories
         if (list.isNotEmpty()) addView(Flow(context, ui.dp(8)).apply {
@@ -962,7 +1022,7 @@ class MainActivity : Activity() {
                 addView(ui.text(fact, 15).apply {
                     background = ui.pressable(glass(20), 20); setPadding(ui.dp(15), ui.dp(10), ui.dp(15), ui.dp(10)); contentDescription = "$fact. Double tap to forget"
                 }.also { v -> v.springy {
-                    if (sure) v.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(220).withEndAction { config.memories = config.memories - fact; render() }.start()
+                    if (sure) v.animate().alpha(0f).scaleX(0.6f).scaleY(0.6f).setDuration(220).withEndAction { config.memories = config.memories - fact; config.memoriesBefore = null; render() }.start()
                     else { sure = true; v.text = "Tap again to forget this"; v.setTextColor(Tone.WARN); v.postDelayed({ sure = false; v.text = fact; v.setTextColor(Tone.TEXT) }, 2600) }
                 } })
             }
@@ -973,14 +1033,23 @@ class MainActivity : Activity() {
         field.setOnFocusChangeListener(null)
         fun save(): Boolean {
             val fact = field.text.toString().trim()
-            when { fact.isEmpty() -> Unit; !Memory.allowed(fact) -> warn.visibility = View.VISIBLE; else -> { config.memories = Memory.add(config.memories, fact); render() } }
+            when { fact.isEmpty() -> Unit; !Memory.allowed(fact) -> warn.visibility = View.VISIBLE; else -> { config.memories = Memory.add(config.memories, fact); config.memoriesBefore = null; render() } }
             return true
         }
         field.setOnEditorActionListener { _, _, _ -> save() }
         addView(ui.row(field.apply { layoutParams = ui.lp(0, WRAP, 1f); textSize = 17f }, ui.round(R.drawable.ic_plus, "Remember this", Style.Kind.MIC, 42) { save() }).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 28) })
         addView(warn)
         addView(hint("Kept encrypted on this phone and sent to your AI with each task.").apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 14) })
-        if (list.size > 1) addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); render() })
+        if (config.remembers && config.picksUp) addView(hint("Once a day, while your phone charges, your AI goes through what you asked for and what you taught it. It adds what will still matter later and joins facts that say the same. What was on your screen isn’t part of that."))
+        val service = AgentService.running
+        if (config.remembers && config.picksUp && service != null && service.toPickUp > 0 && (hasAi)) addView(ui.button("Do it now", false, 44) {
+            background("Looking through what you asked") { val n = service.pickUp(); runOnUiThread { toast(if (n == 0) "Nothing new to remember" else if (n == 1) "Remembered 1 thing" else "Remembered $n things") } }
+        }.apply { layoutParams = ui.lp(WRAP, WRAP, top = 6, bottom = 6) })
+        config.memoriesBefore?.takeIf { it != list }?.let { before ->
+            val new = list - before.toSet(); val gone = before - list.toSet()
+            addView(careful("Undo what it picked up", (new.map { "Added: $it" } + gone.map { "Replaced: $it" }).take(6).joinToString("\n"), "Tap again to undo it") { config.memories = before; config.memoriesBefore = null; render() })
+        }
+        if (list.size > 1) addView(careful("Forget everything", "", "Tap again to forget everything") { config.memories = emptyList(); config.memoriesBefore = null; render() })
     }
 
     private fun skills() = plain("Skills").apply {
@@ -1124,7 +1193,9 @@ class MainActivity : Activity() {
         ) }
         val when_ = { options(*Config.Listens.entries.map { l -> pick(if (l == Config.Listens.BOTH) "Home screen, and after I unlock" else place(l), l == config.listens) { config.listens = l; changed() } }.toTypedArray()) }
         val seconds = { ui.row(blank(config.listenSeconds.toString(), Config.LISTEN_SECONDS.toString(), "Seconds after you unlock", true, 3) { config.listenSeconds = it.toIntOrNull()?.takeIf { n -> n > 0 } ?: Config.LISTEN_SECONDS; line.refresh() }, ui.text("seconds", 15, Tone.TEXT2).apply { layoutParams = ui.lp(WRAP, WRAP, left = 10) }) }
-        val speaks = { options(*Speech.LANGUAGES.map { (tag, name) -> pick(name, tag == config.speechLanguage) { config.speechLanguage = tag } }.toTypedArray()) }
+        val speaks = { options(*Speech.LANGUAGES.map { (tag, name) -> pick(name, tag == config.speechLanguage) { speak(tag) } }.toTypedArray()) }
+        val voices = listOf(Config.Voice.PHONE to "My phone’s voice", Config.Voice.MAN to "A man’s voice", Config.Voice.WOMAN to "A woman’s voice")
+        val voiced = { options(*voices.map { (v, name) -> pick(name, v == config.voiceOut) { startVoice(v) } }.toTypedArray()) }
         line = Sentence(this@MainActivity, ui) {
             var all = listOf<Any>()
             if (config.wake) {
@@ -1132,7 +1203,9 @@ class MainActivity : Activity() {
                 if (config.listens == Config.Listens.BOTH || config.listens == Config.Listens.UNLOCK) all += listOf(if (config.listens == Config.Listens.BOTH) ", and " else ", ", Word("${config.listenSeconds} seconds", seconds), " after I unlock")
                 all += listOf(".\n\nI’ll ", Word(if (config.oneBreath) "say it all in one go" else "pause after the name") { startBreath(!config.oneBreath) }, ". ", Word("Stop listening for it") { config.wake = false; changed() }, ".\n\n")
             } else all += listOf("It listens only when I open it. ", Word("Let me call it by name") { startWake() }, ".\n\n")
-            all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { config.speechOnPhone = !config.speechOnPhone }, " writes it down.\n\nWhen it has a question, it ", Word(if (config.answersByVoice) "opens the microphone" else "waits for my tap") { config.answersByVoice = !config.answersByVoice }, ".")
+            all += listOf("I speak ", Word(Speech.LANGUAGES.first { it.first == config.speechLanguage }.second.let { if (config.speechLanguage.isEmpty()) "my phone’s language" else it }, speaks), ", and ", Word(if (config.speechOnPhone) "my phone" else "Google") { startOnPhone(!config.speechOnPhone) }, " writes it down.\n\nWhen it has a question, it ", Word(if (config.answersByVoice) "opens the microphone" else "waits for my tap") { config.answersByVoice = !config.answersByVoice }, ". When I ask out loud, it ", Word(if (config.speaks) "reads the answer out" else "only shows the answer") { config.speaks = !config.speaks })
+            if (config.speaks && Mouth.can()) all += listOf(" in ", Word(voices.first { it.first == config.voiceOut }.second.replaceFirstChar(Char::lowercase), voiced))
+            all += "."
             all
         }
         addView(WaveView(context).apply { target = if (config.wake) 0.35f else 0.05f; layoutParams = ui.lp(FILL_WIDTH, ui.dp(64), bottom = 14) })
@@ -1140,8 +1213,9 @@ class MainActivity : Activity() {
         addView(hint(listOfNotNull(
             "Your phone is giving it silence instead of sound right now.".takeIf { config.wake && Wake.muted },
             "It also works while a task runs, to add something or say stop, and while an answer is open. The name is heard on this phone only. Android shows a green microphone while it listens.".takeIf { config.wake },
-            "“All in one go” is English only and makes more mistakes.".takeIf { config.wake },
-            if (config.speechOnPhone) "Your phone’s own service usually keeps your voice here, but makes more mistakes." else "Google understands best. What you say to it goes to Google.",
+            "“All in one go” is written down on this phone, which makes more mistakes.".takeIf { config.wake },
+            "The two voices of its own speak English. Other languages use your phone’s voice.".takeIf { config.speaks && config.voiceOut != Config.Voice.PHONE },
+            if (config.speechOnPhone) (if (SpeechModel.ready(this@MainActivity)) "What you say stays on this phone. Google still gets names and short commands right more often." else "Your phone’s own service usually keeps your voice here, but makes more mistakes.") else "Google understands best. What you say to it goes to Google.",
         ).joinToString(" ")).apply { layoutParams = ui.lp(FILL_WIDTH, WRAP, top = 22) })
     }
 
@@ -1228,10 +1302,12 @@ class MainActivity : Activity() {
     private fun key(): View {
         val (a, url) = input("Address", config.baseUrl)
         val (b, model) = input("Model name", config.model)
+        val (s, study) = input("Model for learning and memory", config.studyModel)
+        study.hint = "Leave empty to use the same"
         val (c, key) = input("Key", "", true)
         key.hint = if (config.apiKey.isEmpty()) "Paste your key" else "Saved. Leave empty to keep it"
         val warn = hint("").apply { setTextColor(Tone.WARN); visibility = View.GONE }
-        return sheet("Key or your own server", a, b, c, hint("Your key is encrypted on this phone. The address above receives your tasks and screen text."), warn,
+        return sheet("Key or your own server", a, b, s, c, hint("Your key is encrypted on this phone. The address above receives your tasks and screen text."), warn,
             ui.row(gap(), ui.button("Save", primary = true) {
                 when {
                     !Policy.endpointAllowed(url.text.toString()) -> { warn.text = "Use an address that starts with https. Plain http works only on your own network."; warn.visibility = View.VISIBLE }
@@ -1241,6 +1317,7 @@ class MainActivity : Activity() {
                         if (url.text.toString().trim().trimEnd('/') != config.baseUrl) config.apiKey = ""
                         config.baseUrl = url.text.toString()
                         config.model = model.text.toString()
+                        config.studyModel = study.text.toString()
                         if (key.text.isNotEmpty()) config.apiKey = key.text.toString()
                         toast("Saved")
                         open(if (config.setupDone) Page.AI else Page.ACCESS)

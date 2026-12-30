@@ -606,10 +606,39 @@ class CoreTest {
         // However far the finger goes, the shape stays on the screen and keeps room for both buttons.
         for (part in Notch.Part.values()) for (by in listOf(-900f, 900f)) for (start in listOf(none, moved)) {
             val f = p.drag(part, start, by, by, d); val e = p.shape(f, d)
-            assertTrue(e.left >= 0 && e.left + e.width <= 1080 && e.width >= 180 && e.height >= 90)
+            assertTrue(e.left >= 0 && e.left + e.width <= 1080 && e.width >= 180 && e.height >= Notch.LEAST * 3)
             // Dragging back always works at once, without a dead stretch first.
             if (part == Notch.Part.RIGHT) assertTrue(p.shape(p.drag(part, f, -by / 90, 0f, d), d).width != e.width)
         }
+    }
+
+    @Test fun draggingTheTopEdge() {
+        val p = Notch.Place(Notch.Hole(498, 0, 582, 90), 1080); val d = 3f; val tall = Notch.Fitting(taller = 20)
+        val s = p.shape(tall, d)
+        // The lower edge stays, and going back up gives the same shape again.
+        val f = p.drag(Notch.Part.TOP, tall, 0f, 12f, d); val e = p.shape(f, d)
+        assertEquals(36, e.top); assertEquals(s.top + s.height, e.top + e.height); assertEquals(tall, p.drag(Notch.Part.TOP, f, 0f, -12f, d))
+        assertEquals(tall, p.drag(Notch.Part.TOP, f, 0f, -11f, d))
+        for (start in listOf(Notch.Fitting(), tall, Notch.Fitting(taller = -20, down = 10), Notch.Fitting(taller = 40, down = 48))) for (by in listOf(-900f, -3f, 3f, 900f)) {
+            val a = p.shape(start, d); val b = p.shape(p.drag(Notch.Part.TOP, start, 0f, by, d), d)
+            assertEquals(a.top + a.height, b.top + b.height); assertTrue(b.top >= 0 && b.height >= Notch.LEAST * 3)
+        }
+    }
+
+    @Test fun picksUpWhatWasSaid() {
+        val said = "call my brother Ali on WhatsApp\norder biryani from Foodpanda\norder biryani from Foodpanda again"
+        val known = listOf("Lives in Lahore", "Orders food from Foodpanda", "Likes Foodpanda for food")
+        fun up(json: String, now: List<String> = known) = Memory.pickUp(now, "Sure:\n$json", said)
+        assertEquals(known + "His brother Ali is on WhatsApp", up("""{"add":["His brother Ali is on WhatsApp"],"join":[]}"""))
+        // Not said, a secret, known already, or not an answer at all: nothing changes.
+        assertEquals(known, up("""{"add":["Works at a bank in Dubai","brother Ali password is WhatsApp","Orders from Foodpanda"]}""")); assertEquals(known, up("no")); assertEquals(known, up("""{"add":[],"join":[{"from":[9],"fact":"Ali"}]}"""))
+        assertEquals(listOf("Lives in Lahore", "Orders biryani from Foodpanda"), up("""{"join":[{"from":[2,3],"fact":"Orders biryani from Foodpanda"}]}"""))
+        // One fact alone is only replaced by what the user said, and two that have nothing in common never.
+        assertEquals(known, up("""{"join":[{"from":[1],"fact":"Lives in Karachi"}]}""")); assertEquals(known, up("""{"join":[{"from":[1,2],"fact":"Orders food from Foodpanda"}]}"""))
+        // A full memory keeps what it has.
+        val full = List(Memory.MAX) { "Fact number$it" }; assertEquals(full, up("""{"add":["His brother Ali is on WhatsApp"]}""", full))
+        val prompt = Memory.asked(listOf("call Ali", "my pin is 1234"), emptyList(), known)
+        assertTrue("call Ali" in prompt && "1. Lives in Lahore" in prompt); assertFalse("1234" in prompt)
     }
 
     @Test fun panelsLeaveTheClockInView() {
@@ -699,6 +728,20 @@ class CoreTest {
         // Time to breathe in "do this … and that".
         assertEquals(Breath.State.TALKING, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(10) { 0.001f }).last())
         assertEquals(Breath.State.DONE, run(0.1f, 0.1f, 0.1f, 0.1f, *FloatArray(11) { 0.001f }).last())
+    }
+
+    @Test fun languagesFindTheirModel() {
+        assertEquals("en-ru-uk", TinyEar.pack(TinyEar.language("en-PK")!!)); assertEquals("hi-mr-ur", TinyEar.pack(TinyEar.language("ur-PK")!!))
+        assertEquals("pa", TinyEar.language("pa-Guru-IN")); assertEquals("no", TinyEar.language("nb-NO")); assertEquals("yue", TinyEar.language("zh-Hant-HK")); assertEquals("zh", TinyEar.language("zh-CN"))
+        assertEquals(null, TinyEar.language("xx-YY"))
+        assertEquals("Open YouTube, then stop.", TinyEar.words("[{\"text\":\"Open YouTube,\",\"start\":0.1,\"end\":1.0}]\n[{\"text\":\" then stop.\",\"start\":1.0,\"end\":2.0}]\n"))
+        assertEquals("", TinyEar.words(""))
+    }
+
+    @Test fun answersAreReadOutPlainly() {
+        assertEquals("It is 5 degrees. See the weather page.", Mouth.plain("**It is 5 degrees**\n- See [the weather page](https://example.com/a) https://example.com"))
+        assertTrue(Mouth.plain("One more sentence here. ".repeat(90)).let { it.length <= 900 && it.endsWith(".") })
+        assertEquals(null, Mouth.script("Open YouTube")); assertEquals("ur", Mouth.script("موسم ٹھیک ہے")); assertEquals("hi", Mouth.script("मौसम ठीक है")); assertEquals("ja", Mouth.script("これはテストです"))
     }
 
     @Test fun aStuckConnectionIsOvertaken() {
@@ -800,14 +843,7 @@ class CoreTest {
         // The app it worked in last counts, a mail app of another maker doesn't, and nobody is asked twice after a no.
         assertEquals("calendar", Linked.offer(listOf("com.google.android.calendar", gmail), emptySet(), all)!!.part)
         assertNull(Linked.offer(listOf("com.zoho.mail"), emptySet(), all)); assertNull(Linked.offer(listOf(gmail), setOf("gmail"), all))
-        assertNull(Linked.offer(listOf(gmail), emptySet()) { _, part -> part != "gmail" }); assertNull(Linked.offer(listOf("com.spotify.music"), emptySet(), all))
-    }
-
-    @Test fun songsOnSpotify() {
-        fun m(t: String) = Instant.match(t) { false }?.action
-        assertEquals(Action.Use("spotify", "play", """{"what":"Blinding Lights"}"""), m("Play Blinding Lights on Spotify.")); assertEquals(Action.Use("spotify", "play", """{"what":"lofi beats"}"""), m("please play lofi beats from spotify"))
-        assertTrue(Instant.match("play Hello on spotify") { false }!!.rest)
-        assertNull(m("play chess")); assertNull(m("play Hello on spotify and turn the volume up on spotify")); assertEquals(Action.Control("play pause"), m("play"))
+        assertNull(Linked.offer(listOf(gmail), emptySet()) { _, part -> part != "gmail" }); assertNull(Linked.offer(listOf("com.example.music"), emptySet(), all))
     }
 
     @Test fun questionsAboutDefaultApps() {

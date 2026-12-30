@@ -48,6 +48,14 @@ class Config(context: Context) {
         get() = prefs.getString("chatModel", "")!!
         set(v) = prefs.edit().putString("chatModel", v).apply()
 
+    /** The model for what happens in the background: learning, memory and checks. Empty means the one for commands. */
+    var studyChatModel: String
+        get() = prefs.getString("studyChatModel", "")!!
+        set(v) = prefs.edit().putString("studyChatModel", v).apply()
+    var studyModel: String
+        get() = prefs.getString("studyModel", "")!!
+        set(v) = prefs.edit().putString("studyModel", v.trim()).apply()
+
     /** Thinking levels the chosen ChatGPT model accepts. */
     var efforts: List<String>
         get() = prefs.getString("efforts", "")!!.split(',').filter { it.isNotEmpty() }.ifEmpty { Thinking.COMMON }
@@ -71,6 +79,14 @@ class Config(context: Context) {
         set(v) = prefs.edit().putString("motionBottom", v.name).apply()
 
     /** Understand a task said in the same breath as the name. It needs a bigger download. */
+    /** Whether answers are read out when the question was spoken. */
+    var speaks: Boolean
+        get() = prefs.getBoolean("speaks", false)
+        set(v) = prefs.edit().putBoolean("speaks", v).apply()
+    enum class Voice { PHONE, MAN, WOMAN }
+    var voiceOut: Voice
+        get() = runCatching { Voice.valueOf(prefs.getString("voiceOut", "")!!) }.getOrDefault(Voice.PHONE)
+        set(v) = prefs.edit().putString("voiceOut", v.name).apply()
     var oneBreath: Boolean
         get() = prefs.getBoolean("oneBreath", false)
         set(v) = prefs.edit().putBoolean("oneBreath", v).apply()
@@ -116,6 +132,11 @@ class Config(context: Context) {
     var notchStyle: NotchStyle
         get() = NotchStyle.entries.firstOrNull { it.name == prefs.getString("notchStyle", null) } ?: NotchStyle.BUTTONS
         set(v) = prefs.edit().putString("notchStyle", v.name).apply()
+
+    /** How brightly the bubble and what rests at the camera shine. */
+    var glow: Glow
+        get() = Glow.entries.firstOrNull { it.name == prefs.getString("glow", null) } ?: Glow.OFF
+        set(v) = prefs.edit().putString("glow", v.name).apply()
 
     /** At the notch, open below the clock and icons instead of over them. */
     var clearBar: Boolean
@@ -183,6 +204,19 @@ class Config(context: Context) {
     var memories: List<String>
         get() = runCatching { JSONArray(secret("memory")).let { a -> (0 until a.length()).map(a::getString) } }.getOrDefault(emptyList())
         set(v) = setSecret("memory", if (v.isEmpty()) "" else JSONArray(v).toString())
+
+    /** Also picks up what is worth remembering from what was asked, by itself. */
+    var picksUp: Boolean
+        get() = prefs.getBoolean("picksUp", true)
+        set(v) = prefs.edit().putBoolean("picksUp", v).apply()
+    /** Up to when the history was looked through for that. What was forgotten doesn't come back out of older tasks. */
+    var pickedUp: Long
+        get() = prefs.getLong("pickedUp", 0)
+        set(v) = prefs.edit().putLong("pickedUp", v).apply()
+    /** What was remembered before the last time it did, or null when there is nothing to undo. */
+    var memoriesBefore: List<String>?
+        get() = secret("memoryBefore").takeIf { it.isNotEmpty() }?.let { s -> runCatching { JSONArray(s).let { a -> (0 until a.length()).map(a::getString) } }.getOrNull() }
+        set(v) = setSecret("memoryBefore", v?.let { JSONArray(it).toString() }.orEmpty())
 
     /** When a task has a question, the microphone opens by itself. */
     var answersByVoice: Boolean

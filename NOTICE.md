@@ -38,8 +38,10 @@ both under the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0)
 Names other than "OpenPhone" are looked up in a pronunciation list from the same model, which is based on the
 [CMU Pronouncing Dictionary](http://www.speech.cs.cmu.edu/cgi-bin/cmudict), Copyright (c) 1993-2015 Carnegie Mellon University.
 
-The switch "Say it all in one go" downloads [Moonshine Base](https://github.com/moonshine-ai/moonshine), Copyright (c) 2025 Useful Sensors, Inc. (dba Moonshine AI), whose English
-models are under the MIT License. The license comes with the download. `OfflineRecognizer.kt` is shortened from sherpa-onnx as well.
+"Say it all in one go" and "my phone writes it down" download [TinyASR](https://github.com/dkaraush/tinyasr) and one of its models, under the
+[Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), and [Silero VAD](https://github.com/snakers4/silero-vad), Copyright (c) 2020-present Silero Team, under the MIT License.
+
+`.github/emulator/sound/en.flac`, only used in tests, is a recording from [LibriSpeech](https://www.openslr.org/12) by Vassil Panayotov and others, under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Connections
 

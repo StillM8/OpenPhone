@@ -7,7 +7,6 @@ import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.KeywordSpotter
 import com.k2fsa.sherpa.onnx.KeywordSpotterConfig
-import com.k2fsa.sherpa.onnx.OfflineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineModelConfig
 import com.k2fsa.sherpa.onnx.OnlineRecognizer
 import com.k2fsa.sherpa.onnx.OnlineRecognizerConfig
@@ -62,13 +61,18 @@ object WakeModel {
         if (ready(context)) return
         val kind = Build.SUPPORTED_ABIS.firstOrNull()
         val sum = SUMS[kind] ?: throw IOException("This phone’s processor isn’t supported for “Hey OpenPhone”.")
-        val packed = File(context.cacheDir, "wake.zip")
+        packed(context, "$FROM/wake-$kind.zip", sum) { f -> f.inputStream().use { install(it, folder(context)) } }
+    }
+
+    /** Downloads [url], and only hands it on when it is exactly the file it should be. */
+    fun packed(context: Context, url: String, sum: String, use: (File) -> Unit) {
+        val packed = File(context.cacheDir, "download.part")
         try {
-            val found = try { fetch("$FROM/wake-$kind.zip", packed) } catch (e: IOException) {
+            val found = try { fetch(url, packed, 90_000_000L) } catch (e: IOException) {
                 throw IOException("Couldn’t download it. Check your connection and try again.", e)
             }
             if (found != sum) throw IOException("The download was damaged. Try again.")
-            packed.inputStream().use { install(it, folder(context)) }
+            use(packed)
         } finally { packed.delete() }
     }
 
@@ -107,32 +111,23 @@ object WakeModel {
         if (!temp.renameTo(folder)) throw IOException("Couldn’t save it. Check your free storage.")
     }
 
-    /** Writes down what was said in the same breath as the name. English only, and only downloaded when someone turns that on. */
-    private const val SPEECH_SUM = "591072417567296ab91ef3075fc98c8c0317745f71488139559786a408c825c9"
-    const val SPEECH_MB = 107
-    private val SPEECH = listOf("encoder_model.ort", "decoder_model_merged.ort", "tokens.txt")
-    private fun speech(context: Context) = File(context.filesDir, "speech-1")
-    fun speechReady(context: Context) = speech(context).isDirectory
-    fun writes(context: Context) = Config(context).let { it.oneBreath && speechReady(context) && Speech.language(context, it).startsWith("en") }
-
-    /** Whether it can also listen without Google, with what is on the phone already. */
-    fun hears(context: Context) = speechReady(context) && ready(context) && Speech.language(context, Config(context)).startsWith("en")
-
-    @Synchronized
-    fun downloadSpeech(context: Context) {
-        if (speechReady(context)) return
-        val packed = File(context.cacheDir, "speech.zip")
-        try {
-            val found = try { fetch("$FROM/speech-1.zip", packed, 200_000_000L) } catch (e: IOException) {
-                throw IOException("Couldn’t download it. Check your connection and try again.", e)
+    /** Unpacks a download with folders in it. */
+    fun unpack(from: File, to: File) {
+        val temp = File(to.path + ".new").apply { deleteRecursively(); mkdirs() }
+        ZipInputStream(from.inputStream().buffered()).use { zip ->
+            while (true) {
+                val entry = zip.nextEntry ?: break
+                val f = File(temp, entry.name)
+                if (!f.canonicalPath.startsWith(temp.canonicalPath + File.separator)) throw IOException("The download was damaged. Try again.")
+                if (entry.isDirectory) f.mkdirs() else { f.parentFile!!.mkdirs(); f.outputStream().use { zip.copyTo(it) }; f.setReadOnly() }
             }
-            if (found != SPEECH_SUM) throw IOException("The download was damaged. Try again.")
-            packed.inputStream().use { install(it, speech(context), SPEECH) }
-        } finally { packed.delete() }
+        }
+        to.deleteRecursively()
+        if (!temp.renameTo(to)) throw IOException("Couldn’t save it. Check your free storage.")
     }
 
-    fun writer(context: Context): OfflineRecognizer { load(folder(context)); return Breath.writer(speech(context)) }
-    fun write(context: Context, writer: OfflineRecognizer, sound: FloatArray): String? = Breath.task(Breath.write(writer, sound), Config(context).name)
+    /** Whether a task in the same breath as the name is written down here. */
+    fun writes(context: Context) = Config(context).oneBreath && SpeechModel.ready(context)
 
     private var loaded = false
 

@@ -130,7 +130,6 @@ page(); shot("2-connections")
 expect("Google opens", press("Google")); shot("3-google")
 expect("Google needs one tap", "Sign in with Google" in screen() and "Client ID" not in screen())
 press("Choose what it may use"); expect("parts of it can be left out", "Gmail" in screen()); shot("4-google-parts"); back()
-expect("Spotify opens", press("Spotify")); expect("without its app, it says where to get it", "Get Spotify" in screen()); shot("5-spotify"); back()
 expect("GitHub opens", press("GitHub")); expect("GitHub needs one tap", "Sign in with GitHub" in screen()); shot("5-github")
 press("Sign in with GitHub"); expect("GitHub's own page opens", until(lambda: "com.android.chrome" in sh("dumpsys window displays | grep mCurrentFocus"), 20)); time.sleep(6); shot("5-github-page"); page(); press("Cancel"); page(); back() if "Sign in with GitHub" in screen() else None
 expect("only these three", "Notion" not in screen() and "Something else" not in screen())

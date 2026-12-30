@@ -1,0 +1,52 @@
+# Builds what writes speech down (TinyASR) and what speaks (NeuTTS Mini) for phones. The app downloads them when someone turns that on.
+name: Voices
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  TINYASR: c2e03f26442ab2e4b9e14c3919a85eede2f86d84
+  NEUTTS: dfd1c3c88297c190f69ca6b7f7b3431373a211fa
+jobs:
+  ear:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git init -q t; cd t; git remote add o https://github.com/dkaraush/tinyasr.git; git fetch -q --depth 1 o $TINYASR; git checkout -q FETCH_HEAD; cd ..
+          NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1); BIN=$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin; echo $NDK; mkdir -p out
+          one() {
+            rustup target add $2; up=$(echo $2 | tr a-z- A-Z_); export CARGO_TARGET_${up}_LINKER=$BIN/$3-clang
+            (cd t; case $1 in armeabi*) export RUSTFLAGS="-C target-feature=+neon";; esac; cargo build --release --features c-api --target $2)
+            mkdir -p $1; $BIN/$3-clang -O2 -shared -fPIC -fvisibility=hidden -Wl,--exclude-libs,ALL -Wl,-z,max-page-size=16384 -Wl,--gc-sections -It/include native/ear.c t/target/$2/release/libtinyasr.a -lm -ldl -llog -o $1/libear.so
+            $BIN/llvm-strip --strip-unneeded $1/libear.so; gunzip -c t/models/silero_vad.onnx.gz > $1/silero_vad.onnx; cp t/LICENSE $1/; ls -la $1; $BIN/llvm-nm -D --defined-only $1/libear.so
+            (cd $1; zip -qX ../out/ear-$1.zip *)
+          }
+          one arm64-v8a aarch64-linux-android aarch64-linux-android30
+          one armeabi-v7a armv7-linux-androideabi armv7a-linux-androideabi30
+          one x86_64 x86_64-linux-android x86_64-linux-android30
+          sha256sum out/*; ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: ear, path: out }
+  mouth:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+      - env:
+          NEUTTS_TELEMETRY_DEFAULT: "-1"
+          NEUTTS_TELEMETRY_URL: ""
+        run: |
+          sudo apt-get install -yq ninja-build >/dev/null
+          git init -q n; cd n; git remote add o https://github.com/neuphonic/neutts.git; git fetch -q --depth 1 o $NEUTTS; git checkout -q FETCH_HEAD; git submodule update --init --recursive --depth 1
+          export ANDROID_NDK=$(ls -d $ANDROID_HOME/ndk/* | sort -V | tail -1); BIN=$ANDROID_NDK/toolchains/llvm/prebuilt/linux-x86_64/bin
+          runtime/scripts/build_android.sh --abi arm64-v8a,x86_64 --out $PWD/../lib; cd ..; mkdir -p out
+          for p in arm64-v8a:aarch64-linux-android30 x86_64:x86_64-linux-android30; do
+            a=${p%%:*}; mkdir -p $a; cp lib/libs/$a/libneutts.so $a/
+            $BIN/${p##*:}-clang -O2 -shared -fPIC -Wl,-z,max-page-size=16384 -Ilib/include native/voice.c -L$a -lneutts -o $a/libmouth.so; $BIN/llvm-strip --strip-unneeded $a/libmouth.so
+            cp -r lib/neutts-data lib/LICENSE lib/THIRD_PARTY_NOTICES.md lib/licenses $a/; cp n/neutts/voices/arthur.mtv n/neutts/voices/nora.mtv n/neutts/voices/VOICES.md $a/; find $a -type f | xargs ls -la; (cd $a; zip -qrX ../out/mouth-$a.zip .)
+          done
+          sha256sum out/*; ls -la out
+      - uses: actions/upload-artifact@v4
+        with: { name: mouth, path: out }

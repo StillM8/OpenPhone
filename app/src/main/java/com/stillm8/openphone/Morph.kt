@@ -21,7 +21,7 @@ import android.view.animation.Interpolator
  * and spreads into a pill. Backwards, the pill flows in again. It only draws; the panel itself appears at the end.
  */
 @SuppressLint("ViewConstructor")
-class Morph(context: Context, private val style: NotchStyle, private val small: Notch.Shape, private val panel: View) : View(context) {
+class Morph(context: Context, private val style: NotchStyle, private val small: Notch.Shape, private val panel: View, private val glow: Glow = Glow.BRIGHT) : View(context) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val d = resources.displayMetrics.density
     private val now = RectF()
@@ -85,13 +85,13 @@ class Morph(context: Context, private val style: NotchStyle, private val small: 
         val fade = (255 * (1 - part) * (1 - part)).toInt()
         when (style) {
             NotchStyle.SKY -> {
-                paint.shader = LinearGradient(now.left, 0f, now.right, now.bottom, Tone.INDIGO, Tone.SKY, Shader.TileMode.CLAMP); paint.alpha = fade
+                paint.shader = LinearGradient(now.left, 0f, now.right, now.bottom, glow.shade(Tone.INDIGO, NAVY), glow.shade(Tone.SKY, NAVY_LOW), Shader.TileMode.CLAMP); paint.alpha = fade
                 c.drawPath(whole, paint)
             }
             NotchStyle.LINE -> { paint.shader = null; paint.color = Color.WHITE; paint.alpha = fade; c.drawPath(whole, paint) }
             NotchStyle.RING, NotchStyle.CIRCLE -> {
                 paint.style = Paint.Style.STROKE; paint.strokeWidth = 2 * d
-                paint.shader = LinearGradient(now.left, small.top.toFloat(), now.right, now.bottom, Tone.ICE, Tone.SKY, Shader.TileMode.CLAMP); paint.alpha = (255 * (1 - part * part)).toInt()
+                paint.shader = LinearGradient(now.left, small.top.toFloat(), now.right, now.bottom, glow.shade(Tone.ICE, RIM), glow.shade(Tone.SKY, RIM), Shader.TileMode.CLAMP); paint.alpha = (255 * (1 - part * part)).toInt()
                 c.drawPath(whole, paint)
             }
             else -> Unit

@@ -156,7 +156,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         if (problem.isNotEmpty()) add(text(problem, 15, look.warn).apply { accessibilityLiveRegion = ACCESSIBILITY_LIVE_REGION_POLITE }, bottom = 14)
         if (links.isConnected(s.id) && !links.isStale(s.id) && !changing) connected(s) else {
             if (links.isStale(s.id)) add(text("The sign-in ran out.", 15, look.warn), bottom = 14)
-            when (s.entry) { Entry.GOOGLE -> google(s); Entry.TOKEN -> key(s); Entry.BROWSER -> browser(s); Entry.APP -> phone(s) }
+            when (s.entry) { Entry.GOOGLE -> google(s); Entry.TOKEN -> key(s); Entry.BROWSER -> browser(s) }
             if (links.isStale(s.id)) add(disconnect(s), top = 18)
         }
         if (s.own && !links.isConnected(s.id)) add(sure("Remove ${s.name}", "Tap again to remove it") { work("Removing", done = { at = null; onPage(title) }) { links.remove(s.id) } }, top = 18)
@@ -165,11 +165,11 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
     private fun connected(s: Service) {
         val tools = links.tools(s.id); val reads = tools.count { it.reads }
         val only = links.readsOnly(s.id)
-        if (!links.onlyLooks && s.entry != Entry.APP) add(card(listOf(
+        if (!links.onlyLooks) add(card(listOf(
             choice("Look and change", "It asks you before anything that matters", !only) { links.setReadsOnly(s.id, false); draw() }, rule(),
             choice("Only look", "It can’t change, send or delete anything there", only) { links.setReadsOnly(s.id, true); draw() },
         )), bottom = 12)
-        feed?.takeIf { s.entry != Entry.APP }?.let { f ->
+        feed?.let { f ->
             val state = f.state(s.id)
             add(card(listOf(switch("Show in ${links.app}", when (state) {
                 Feed.State.ON, Feed.State.READY -> feedAbout
@@ -178,7 +178,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
             }, state == Feed.State.ON) { when (state) { Feed.State.ON -> { f.hide(s.id); draw() }; Feed.State.NEEDS_KEY -> { waiting = s.id; open(AI) }; else -> show(f, s) } })), bottom = 12)
         }
         val open = column().apply { visibility = GONE }
-        add(card(listOf(line("What it can do", if (s.entry == Entry.APP) tools.joinToString { it.title.lowercase() }.replaceFirstChar(Char::uppercase) else (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
+        add(card(listOf(line("What it can do", (if (reads == 1) "1 way to look" else "$reads ways to look") + if (tools.size == reads) "" else ", ${tools.size - reads} to change") {
             if (open.childCount == 0) { for ((part, list) in tools.groupBy { it.part }) {
                 if (s.parts.size > 1) open.addView(label(s.parts.first { it.id == part }.name).apply { setPadding(0, dp(12), 0, dp(2)) })
                 open.addView(text(list.joinToString("\n") { (if (it.reads) "" else "• ") + it.title.ifEmpty { it.name.replace('_', ' ').replaceFirstChar(Char::uppercase) } }, 14, look.soft).apply { setLineSpacing(0f, 1.35f) })
@@ -225,12 +225,6 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
                 if (!a.endsWith(".apps.googleusercontent.com")) { id.error = "It ends in .apps.googleusercontent.com" } else if (b.isEmpty()) { secret.error = "Copy this one too" } else { links.setAppId(s.id, AppId(a, b)); signIn(s) }
             }),
         ), 18))
-    }
-
-    private fun phone(s: Service) {
-        val there = links.isThere(s)
-        add(note(if (there) "${links.app} uses the ${s.name} app on this phone. There is nothing to sign in to." else "${links.app} uses the ${s.name} app, and it isn’t on this phone yet.", 15), bottom = 16)
-        add(buttons(if (there) button("Use ${s.name}", true) { work("One moment") { links.connect(s.id) {} } } else button("Get ${s.name}", true) { go("https://play.google.com/store/apps/details?id=${s.app}") }))
     }
 
     private fun key(s: Service) {
@@ -464,7 +458,7 @@ class LinksView(context: Context, private val links: Links, private val look: Lo
         const val GITHUB_KEY = "https://github.com/settings/personal-access-tokens/new?expires_in=90&contents=write&issues=write&pull_requests=write&actions=read&name="
         val BOLD: Typeface = if (android.os.Build.VERSION.SDK_INT >= 28) Typeface.create(Typeface.DEFAULT, 600, false) else Typeface.DEFAULT_BOLD
         val FLUID = PathInterpolator(0.22f, 1f, 0.3f, 1f)
-        val LOGOS = mapOf("google" to (R.drawable.links_google to Color.WHITE), "github" to (R.drawable.links_github to 0xFF24292F.toInt()), "spotify" to (R.drawable.links_spotify to 0xFF121212.toInt()))
+        val LOGOS = mapOf("google" to (R.drawable.links_google to Color.WHITE), "github" to (R.drawable.links_github to 0xFF24292F.toInt()))
         val COLORS = mapOf("notion" to 0xFF4A4A48, "todoist" to 0xFFD1453B, "linear" to 0xFF5E6AD2, "clickup" to 0xFF7B5CF0, "monday" to 0xFFD83A6B, "atlassian" to 0xFF1D63D8,
             "airtable" to 0xFF1F9DB8, "dropbox" to 0xFF0A5FE0, "canva" to 0xFF0FA3B1, "zapier" to 0xFFE0561B, "stripe" to 0xFF635BFF, "vercel" to 0xFF333333, "cloudflare" to 0xFFDB6B14, "sentry" to 0xFF5A4478, "supabase" to 0xFF2A8C5F,
             "netlify" to 0xFF1B8A8F, "paypal" to 0xFF0A4DA6, "square" to 0xFF3A3A3A, "intercom" to 0xFF2F6BFF, "webflow" to 0xFF2457E0, "wix" to 0xFF3D3D45).mapValues { it.value.toInt() }

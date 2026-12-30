@@ -39,11 +39,13 @@ object Notch {
 
     /** The room each of the two buttons gets, in dp. */
     const val SIDE = 30
+    /** The least it can be high, in dp, so that it can still be tapped. */
+    const val LEAST = 22
 
     /** What the user changed, in dp, on top of what the phone reports. */
     data class Fitting(val wider: Int = 0, val taller: Int = 0, val across: Int = 0, val down: Int = 0)
 
-    enum class Part { LEFT, RIGHT, BOTH, BOTTOM, ALL }
+    enum class Part { LEFT, RIGHT, BOTH, TOP, BOTTOM, ALL }
 
     data class Hole(val left: Int, val top: Int, val right: Int, val bottom: Int) {
         fun width() = right - left
@@ -59,7 +61,7 @@ object Notch {
 
         fun shape(f: Fitting, density: Float): Shape {
             fun px(dp: Int) = (dp * density).toInt()
-            return shape(hole.left, hole.right, hole.bottom, screen, px(SIDE), px(f.wider), px(f.taller), px(f.across), px(f.down))
+            return shape(hole.left, hole.right, hole.bottom, screen, px(SIDE), px(f.wider), px(f.taller), px(f.across), px(f.down), px(LEAST))
         }
 
         /** The fitting after dragging [part] by [dx] and [dy] dp, starting at [from]. The opposite side stays where it is. */
@@ -80,8 +82,18 @@ object Notch {
                     return from.copy(wider = fit(width + grow - plain, Config.Fit.WIDTH), across = fit(offset + move, Config.Fit.SIDE))
                 }
                 Part.BOTTOM -> {
-                    val tall = maxOf(s.height / density + dy, SIDE.toFloat())
+                    val tall = maxOf(s.height / density + dy, LEAST.toFloat())
                     return from.copy(taller = fit(tall - hole.bottom / density, Config.Fit.HEIGHT))
+                }
+                Part.TOP -> {
+                    // The lower edge stays where it is, so what goes down at the top comes off the height.
+                    val low = LEAST - hole.bottom / density
+                    val tall = maxOf(from.taller.toFloat(), low)
+                    val least = maxOf(Config.Fit.DOWN.from - from.down.toFloat(), tall - Config.Fit.HEIGHT.to)
+                    val most = maxOf(least, minOf(Config.Fit.DOWN.to - from.down.toFloat(), tall - maxOf(low, Config.Fit.HEIGHT.from.toFloat())))
+                    var by = dy.coerceIn(least, most).roundToInt()
+                    if (snap && from.down + by < 2 && -from.down >= least) by = -from.down
+                    return from.copy(taller = fit(tall - by, Config.Fit.HEIGHT), down = fit(from.down + by.toFloat(), Config.Fit.DOWN))
                 }
                 Part.ALL -> {
                     val least = width / 2 - middle
@@ -128,16 +140,27 @@ object Notch {
         return Place(if (r != null) Hole(r.left, r.top, r.right, r.bottom) else Hole(screen / 2, 0, screen / 2, bar), screen, bar)
     }
 
+    /** The outline of the notch or camera hole as this phone draws it, or null when it only gives a box around it. */
+    fun outline(context: Context): android.graphics.Path? {
+        if (android.os.Build.VERSION.SDK_INT < 31) return null
+        val cut = runCatching { context.getSystemService(WindowManager::class.java).maximumWindowMetrics.windowInsets.displayCutout }.getOrNull() ?: return null
+        val path = runCatching { cut.cutoutPath }.getOrNull()?.takeIf { !it.isEmpty && !it.isRect(null) } ?: return null
+        val top = cut.boundingRectTop.takeIf { !it.isEmpty } ?: return null
+        val b = android.graphics.RectF().also { path.computeBounds(it, true) }
+        // Some phones describe more than the top here, or something else altogether.
+        return path.takeIf { abs(b.centerX() - top.exactCenterX()) < 12 && b.width() <= top.width() + 12 && b.bottom <= top.bottom + 12 }
+    }
+
     /**
      * [holeLeft], [holeRight] and [holeBottom] are what the phone reports; a phone without a notch passes the middle of
      * the screen and its status bar height. The rest is the user's own fitting. There is always room for a button on each side.
      */
     fun shape(
         holeLeft: Int, holeRight: Int, holeBottom: Int, screen: Int, side: Int,
-        wider: Int = 0, taller: Int = 0, across: Int = 0, down: Int = 0,
+        wider: Int = 0, taller: Int = 0, across: Int = 0, down: Int = 0, least: Int = side,
     ): Shape {
         val width = (holeRight - holeLeft + 2 * side + wider).coerceIn(2 * side, screen)
-        val height = maxOf(holeBottom + taller, side)
+        val height = maxOf(holeBottom + taller, least)
         val left = ((holeLeft + holeRight) / 2 + across - width / 2).coerceIn(0, screen - width)
         return Shape(left, maxOf(0, down), width, height)
     }

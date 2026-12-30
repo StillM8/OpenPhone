@@ -11,7 +11,7 @@ import org.json.JSONObject
 object Linked {
     @Volatile private var made: Links? = null
     fun of(context: Context): Links = made ?: synchronized(this) {
-        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), IDS, listOf(Catalog.GOOGLE, Catalog.GITHUB, Catalog.SPOTIFY))
+        made ?: Links(context.applicationContext, "OpenPhone", context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty(), IDS, listOf(Catalog.GOOGLE, Catalog.GITHUB))
             .also { made = it; Thread { runCatching { it.tidy() } }.start() }
     }
 
